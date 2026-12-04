@@ -791,7 +791,9 @@ histograms from both runs — or notes naming why a pick has none
 — plus the step's per-op histogram comparison under
 `histogram_comparison` on each sweep entry, with `rows` carrying
 the same per-op numbers or `notes` naming why there is none —
-the same per-step sections `--best-worst-json` carries, built
+plus the same pick per operation type that ran in the step
+under `per_op` on each sweep entry — the same per-step
+sections `--best-worst-json` carries, built
 from the same shared helper, so a script reading the trend JSON
 sees what the best/worst views show for the same step. Like
 `--trend-out`, `--trend-json` without `--trend` is rejected
@@ -849,7 +851,15 @@ with a per-op histogram comparison between its best and worst
 runs — each op's p50 and p99 in the two steps, the p99 change,
 and the bucket drift — built from the same shared rows as the
 overall comparison, so a p99 move in a step shows how each
-op's latency shape moved. A step record carries no per-op
+op's latency shape moved — followed by the same table per
+operation type that ran in the step: each op's own best and
+worst runs by that op's step ops/sec, so a slow-write step
+that still won overall still shows up as the worst SET step,
+each followed by that op's histograms for its own best and
+worst runs and that op's own histogram comparison table. A
+step record carries no per-op ops/sec, so each op's step
+ops/sec is its histogram sample count over the step's elapsed
+time (step ops over step ops/sec). A step record carries no per-op
 percentile fields, so the step's p50 and p99 are read off its
 histogram buckets (the upper edge of the bucket holding the
 percentile rank). A step recorded before
@@ -858,7 +868,8 @@ per-op latencies carries an empty mapping, and a step whose
 recorded histograms are malformed carries something else — each
 renders a note naming the reason instead of a block, and a step
 recorded in only one run renders a note instead of a
-comparison table. With
+comparison table — and a step with no usable histograms
+carries no per-op sections at all. With
 `--compare-same-workload` only runs whose workload matches the
 latest recorded run's are considered — the same
 apples-to-apples rule `--compare-history` uses, so a quick smoke
@@ -884,7 +895,12 @@ both runs — `histograms_by_op` on the best and worst step
 picks — or `notes` naming why a pick has none — plus the
 step's per-op histogram comparison under `histogram_comparison`
 on each sweep entry, with `rows` carrying the same per-op
-numbers or `notes` naming why there is none, so a script
+numbers or `notes` naming why there is none — plus the same
+pick per operation type that ran in the step under `per_op`
+on each sweep entry, with the best and worst runs by that op's
+step ops/sec, the deltas, the op's histogram bucket list on
+each pick under `histogram`, and the op's own histogram
+comparison under `histogram_comparison`, so a script
 reading the JSON sees what the Markdown table shows), so a
 script can read the spread without parsing the table. Both need
 `--best-worst` (exit 2 otherwise), like `--trend-out` needs

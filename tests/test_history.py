@@ -3948,6 +3948,133 @@ class TestBestWorstSweepSteps(unittest.TestCase):
         self.assertEqual(step["best"]["histograms_by_op"]["SET"],
                          [{"upper_ms": 0.1, "count": 500}])
 
+    def test_step_per_op_tables_render(self):
+        # The core of the feature: each sweep-step section also
+        # carries the same table per operation type that ran in
+        # the step — each op's own best and worst runs by that
+        # op's step ops/sec. The fixture's step runs 1000 ops:
+        # at 40,000 ops/sec SET's 500 samples are 20,000
+        # ops/sec and GET's 400 are 16,000; at 60,000 ops/sec
+        # SET's 300 are 18,000 and GET's 400 are 24,000 — so
+        # SET's best run is the run that lost the step overall,
+        # while GET's best is the run that won it.
+        entries = [
+            self._step_record(40000.0, set_count=500),
+            self._step_record(60000.0, set_count=300),
+        ]
+        text = format_best_worst(entries)
+        self.assertIn("#### Keyspace sweep — 100 keys — SET", text)
+        self.assertIn("| Ops/sec | 20,000 | 18,000 | +11.1% |", text)
+        self.assertIn("#### Keyspace sweep — 100 keys — GET", text)
+        self.assertIn("| Ops/sec | 24,000 | 16,000 | +50.0% |", text)
+        # Each per-op section carries that op's histograms for
+        # its own best and worst runs — SET's best block is the
+        # 500-sample shape from the run that lost overall.
+        self.assertIn(
+            "#### Keyspace sweep — 100 keys — SET — latency "
+            "histogram (best run)", text)
+        self.assertIn(
+            "#### Keyspace sweep — 100 keys — SET — latency "
+            "histogram (worst run)", text)
+        self.assertIn("SET (500 ops)", text)
+        self.assertIn("SET (300 ops)", text)
+        # And each op's own histogram comparison table.
+        self.assertIn(
+            "#### Keyspace sweep — 100 keys — SET histogram "
+            "comparison — best vs worst run", text)
+        self.assertIn(
+            "| SET | 0.100 | 0.100 | 0.100 | 0.100 | +0.0% | "
+            "+0.0 pp (<= 0.1 ms) |", text)
+        self.assertIn(
+            "#### Keyspace sweep — 100 keys — GET histogram "
+            "comparison — best vs worst run", text)
+
+    def test_step_per_op_single_run_has_note(self):
+        # One run of a step is both its best and its worst for
+        # each op too, so the per-op tables show 0.0% deltas and
+        # a note names that instead of a comparison table.
+        entries = [self._step_record(50000.0, set_count=500)]
+        text = format_best_worst(entries)
+        self.assertIn("#### Keyspace sweep — 100 keys — SET", text)
+        self.assertIn("| Ops/sec | 20,000 | 20,000 | +0.0% |", text)
+        self.assertIn(
+            "The best and worst runs for SET in Keyspace sweep — "
+            "100 keys are the same run, so there is no "
+            "best-vs-worst histogram comparison for SET in this "
+            "step.", text)
+        self.assertNotIn(
+            "SET histogram comparison — best vs worst run", text)
+
+    def test_json_step_per_op_pick_is_per_op_not_per_step(self):
+        # The core of the JSON side: each sweep entry carries
+        # the same pick per operation under "per_op" — SET's
+        # best run is the run that lost the step overall
+        # (20,000 vs 18,000 ops/sec), GET's best is the run
+        # that won it (24,000 vs 16,000) — with the deltas, the
+        # op's histogram bucket list on each pick, and the op's
+        # own histogram comparison.
+        entries = [
+            self._step_record(40000.0, set_count=500),
+            self._step_record(60000.0, set_count=300),
+        ]
+        step = best_worst_comparison(entries)["backends"][0][
+            "sweeps"][0]
+        per_op = step["per_op"]
+        self.assertEqual(sorted(per_op), ["GET", "SET"])
+        set_pick = per_op["SET"]
+        self.assertEqual(set_pick["best"]["ops_per_sec"], 20000.0)
+        self.assertEqual(set_pick["worst"]["ops_per_sec"], 18000.0)
+        self.assertAlmostEqual(set_pick["ops_sec_delta_pct"],
+                               11.11111111111111)
+        self.assertAlmostEqual(set_pick["p99_delta_pct"], 0.0)
+        self.assertEqual(set_pick["best"]["histogram"],
+                         [{"upper_ms": 0.1, "count": 500}])
+        self.assertEqual(set_pick["worst"]["histogram"],
+                         [{"upper_ms": 0.1, "count": 300}])
+        self.assertEqual(
+            set_pick["histogram_comparison"]["rows"][0]["op"],
+            "SET")
+        self.assertTrue(
+            set_pick["histogram_comparison"][
+                "percentiles_from_histograms"])
+        get_pick = per_op["GET"]
+        self.assertEqual(get_pick["best"]["ops_per_sec"], 24000.0)
+        self.assertEqual(get_pick["worst"]["ops_per_sec"], 16000.0)
+        self.assertAlmostEqual(get_pick["ops_sec_delta_pct"], 50.0)
+        self.assertEqual(
+            get_pick["histogram_comparison"]["rows"][0]["op"],
+            "GET")
+
+    def test_json_step_per_op_before_0_49_is_empty(self):
+        # A step with no histograms_by_op key was recorded
+        # before 0.49.0: it carries no per-op picks at all, and
+        # the Markdown view renders no per-op sections for it.
+        entries = [self._step_record(40000.0, histograms="missing"),
+                   self._step_record(50000.0, histograms="missing")]
+        step = best_worst_comparison(entries)["backends"][0][
+            "sweeps"][0]
+        self.assertEqual(step["per_op"], {})
+        self.assertNotIn("Keyspace sweep — 100 keys — SET",
+                         format_best_worst(entries))
+
+    def test_all_five_sweep_kinds_render_per_op(self):
+        entries = [
+            self._step_record(40000.0, keys=100, clients=4,
+                              value_size=128, pipeline=5,
+                              mix="90:10"),
+            self._step_record(50000.0, keys=100, clients=4,
+                              value_size=128, pipeline=5,
+                              mix="90:10"),
+        ]
+        text = format_best_worst(entries)
+        for heading in (
+                "#### Keyspace sweep — 100 keys — SET",
+                "#### Client sweep — 4 clients — SET",
+                "#### Value size sweep — 128 byte values — SET",
+                "#### Pipeline sweep — 5 commands — SET",
+                "#### Mix sweep — 90:10 read:write — SET"):
+            self.assertIn(heading, text)
+
     def test_json_all_five_sweep_kinds(self):
         entries = [
             self._step_record(40000.0, keys=100, clients=4,

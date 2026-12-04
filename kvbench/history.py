@@ -107,6 +107,15 @@ worst and best runs, the p99 change, and the bucket drift —
 in both the Markdown and JSON views, built from the same
 shared rows as the overall comparison, so the per-op numbers
 agree with the overall table's row for that op.
+Since 0.78.0 each per-step section in the best/worst view also
+carries the same pick per operation type that ran in the step —
+each op's best and worst runs by that op's step ops/sec, with
+the op's histogram for its own picks and the op's own
+histogram comparison — in both the Markdown and JSON views,
+built from the same shared picks, so the two views cannot
+disagree. A step record carries no per-op ops/sec, so each
+op's ops/sec is its histogram sample count over the step's
+elapsed time (step ops over step ops/sec).
 """
 
 import json
@@ -1699,10 +1708,15 @@ def _run_numbers(entry, histograms=None):
 def _delta_pct(best, worst):
     """Percentage change of ``best`` versus ``worst``.
 
-    None when the worst value is zero or missing — there is no
-    meaningful percentage change from nothing.
+    None when either value is missing or not a number, or when
+    the worst value is zero — there is no meaningful percentage
+    change from nothing, or to a percentile the histogram
+    buckets cannot report (a rank that lands in the overflow
+    bucket has no upper edge).
     """
-    if not worst:
+    if (not isinstance(best, (int, float))
+            or not isinstance(worst, (int, float))
+            or not worst):
         return None
     return (best - worst) / worst * 100
 
@@ -1853,6 +1867,50 @@ def _sweep_step_per_op(histograms):
             for op, buckets in histograms.items()}
 
 
+def _sweep_step_op_numbers(step, timestamp):
+    """Per-op throughput numbers for one sweep step, derived from its histograms.
+
+    A step record carries no per-op ops/sec — only its overall
+    ops/sec and the per-op histogram bucket lists — so each op's
+    ops/sec is the op's sample count (the bucket counts sum to
+    the op's op count, one latency sample per op) over the step's
+    elapsed time (step ops over step ops/sec), and its p99 is
+    read off its own buckets with :func:`_sweep_step_per_op`.
+    Returns ``{op: numbers}`` with the run's timestamp, the op's
+    ops/sec and p99, and the op's bucket list under
+    ``"histogram"``, or None when the step carries no usable
+    histograms or no numeric overall ops/sec — a step recorded
+    before 0.49.0, one recorded with no per-op latencies, or one
+    with malformed histograms has no per-op numbers to pick
+    from. An op with no samples in its buckets is left out.
+    """
+    cleaned, _reason = _sweep_step_histograms(step)
+    if cleaned is None:
+        return None
+    ops = step.get("ops")
+    ops_per_sec = step.get("ops_per_sec")
+    if (not isinstance(ops, (int, float))
+            or not isinstance(ops_per_sec, (int, float))
+            or not ops_per_sec):
+        return None
+    elapsed_s = ops / ops_per_sec
+    if not elapsed_s:
+        return None
+    per_op = _sweep_step_per_op(cleaned)
+    numbers = {}
+    for op, buckets in cleaned.items():
+        count = sum(bucket["count"] for bucket in buckets)
+        if not count:
+            continue
+        numbers[op] = {
+            "timestamp": timestamp,
+            "ops_per_sec": count / elapsed_s,
+            "p99_ms": per_op[op]["p99_ms"],
+            "histogram": buckets,
+        }
+    return numbers or None
+
+
 def _best_worst_sweep_histogram_comparison(label, step_label,
                                            best_entry, worst_entry,
                                            best_step, worst_step):
@@ -1917,6 +1975,92 @@ def _best_worst_sweep_histogram_comparison(label, step_label,
             cleaned["worst"], cleaned["best"],
             _sweep_step_per_op(cleaned["worst"]),
             _sweep_step_per_op(cleaned["best"])),
+        "notes": [],
+        "percentiles_from_histograms": True,
+    }
+
+
+def _best_worst_sweep_per_op_histogram_comparison(
+        label, step_label, best_entry, worst_entry,
+        best_step, worst_step, op):
+    """The best-vs-worst histogram comparison for one op in one sweep step.
+
+    ``best_step``/``worst_step`` are the step dicts from the
+    op's best and worst runs for this step (see
+    :func:`_best_worst_sweep_pairs`); ``label``/``step_label``
+    name the step in the notes. Returns a JSON-serializable
+    dict with ``"from": "worst"`` and ``"to": "best"``: ``rows``
+    is the shared :func:`_histogram_comparison_rows_from`
+    table filtered to ``op`` — that op's p50/p99 in its worst
+    and best runs' steps, the p99 change, and the bucket drift —
+    with ``notes`` empty and
+    ``percentiles_from_histograms`` True, or ``rows`` is None
+    and ``notes`` names why there is no comparison: the op's
+    best and worst runs are the same run (a step recorded in
+    only one run, or every run's ops/sec for the op is
+    identical), or one of the steps was recorded before
+    0.49.0, recorded no per-op latencies, or carries malformed
+    histograms, or neither run carries histogram buckets for
+    the op. The Markdown and JSON views both build from this
+    one helper, so the two views cannot disagree. The p50/p99
+    in the rows are read off the steps' histogram buckets
+    (see :func:`_sweep_step_per_op`), because a step record
+    carries no per-op percentile fields — the flag says so,
+    so a script reading the JSON does not mistake them for
+    the exact percentiles a whole run's ``per_op`` carries.
+    """
+    if best_entry is worst_entry:
+        return {
+            "from": "worst",
+            "to": "best",
+            "rows": None,
+            "notes": [f"The best and worst runs for {op} in "
+                      f"{label} — {step_label} are the same run, "
+                      "so there is no best-vs-worst histogram "
+                      f"comparison for {op} in this step."],
+        }
+    notes = []
+    cleaned = {}
+    for pick, entry, step in (("best", best_entry, best_step),
+                              ("worst", worst_entry, worst_step)):
+        step_cleaned, reason = _sweep_step_histograms(step)
+        if step_cleaned is not None:
+            cleaned[pick] = step_cleaned
+            continue
+        timestamp = entry.get("timestamp", "")[:19].replace("T", " ")
+        notes.append(
+            f"{label} — {step_label} — {op} ({pick} run, "
+            f"{timestamp}): "
+            f"{_SWEEP_STEP_HISTOGRAM_REASONS[reason]} No "
+            "best-vs-worst histogram comparison is shown for "
+            f"{op} in this step.")
+    if notes:
+        return {
+            "from": "worst",
+            "to": "best",
+            "rows": None,
+            "notes": notes,
+        }
+    rows = [row for row in _histogram_comparison_rows_from(
+        cleaned["worst"], cleaned["best"],
+        _sweep_step_per_op(cleaned["worst"]),
+        _sweep_step_per_op(cleaned["best"]))
+        if row["op"] == op]
+    if not rows:
+        return {
+            "from": "worst",
+            "to": "best",
+            "rows": None,
+            "notes": [f"Neither the worst nor the best run for "
+                      f"{op} in {label} — {step_label} carries "
+                      f"histogram buckets for {op}, so there is "
+                      "no best-vs-worst histogram comparison "
+                      f"for {op} in this step."],
+        }
+    return {
+        "from": "worst",
+        "to": "best",
+        "rows": rows,
         "notes": [],
         "percentiles_from_histograms": True,
     }
@@ -2002,12 +2146,22 @@ def _best_worst_sweep_pairs(runs):
     unit, its raw value and the step label the report renders,
     the best and worst runs for that step by the step's own
     ops/sec with the percentage changes between them, and the
-    history entries those picks came from. The Markdown and JSON
-    views both build from these picks, so the two views cannot
-    disagree. A step recorded in only one run has that run as
-    both best and worst, with 0.0% deltas; a step that never ran
-    gets no entry at all, and a step whose recorded ops/sec is
-    not a number is skipped instead of crashing the comparison.
+    history entries those picks came from — plus the same pick
+    per operation type that ran in the step, under ``per_op``
+    (op name to best/worst numbers, the percentage changes
+    between them, and the history entries those picks came
+    from): each op's best and worst runs by that op's step
+    ops/sec, derived from the step's per-op histograms (see
+    :func:`_sweep_step_op_numbers`), so a slow-write step that
+    still won overall still shows up as the worst SET step.
+    The Markdown and JSON views both build from these picks, so
+    the two views cannot disagree. A step recorded in only one
+    run has that run as both best and worst, with 0.0% deltas;
+    a step that never ran gets no entry at all, and a step
+    whose recorded ops/sec is not a number is skipped instead
+    of crashing the comparison. A step recorded before 0.49.0,
+    one recorded with no per-op latencies, or one whose
+    recorded histograms are malformed carries no per-op picks.
     """
     for kind, step_key, label, unit in _SWEEP_KINDS:
         steps = sorted({
@@ -2026,6 +2180,7 @@ def _best_worst_sweep_pairs(runs):
             else:
                 step_label = f"{step_value:,} {unit}"
             pairs = []
+            op_runs = {}
             for entry in runs:
                 step = _sweep_step_entry(entry, kind, step_key,
                                          step_value)
@@ -2039,6 +2194,20 @@ def _best_worst_sweep_pairs(runs):
                 numbers["timestamp"] = entry.get(
                     "timestamp", "")[:19].replace("T", " ")
                 pairs.append((entry, numbers))
+                # Per-op numbers for this step, derived from
+                # its per-op histograms — a step record carries
+                # no per-op ops/sec of its own — so each op's
+                # best and worst runs are picked by that op's
+                # step ops/sec, independently of the overall
+                # pick. A step with no usable histograms
+                # contributes no per-op runs.
+                op_numbers = _sweep_step_op_numbers(
+                    step, numbers["timestamp"])
+                if op_numbers is None:
+                    continue
+                for op, op_number in op_numbers.items():
+                    op_runs.setdefault(op, []).append(
+                        (entry, op_number))
             pair = _best_worst_pair(pairs)
             if pair is None:
                 continue
@@ -2047,9 +2216,27 @@ def _best_worst_sweep_pairs(runs):
                               if numbers is best)
             worst_entry = next(entry for entry, numbers in pairs
                                if numbers is worst)
+            per_op = {}
+            for op in ("SET", "GET", "INCR", "DEL"):
+                if op not in op_runs:
+                    continue
+                op_pair = _best_worst_pair(op_runs[op])
+                if op_pair is None:
+                    continue
+                op_best, op_worst, op_ops_delta, op_p99_delta = \
+                    op_pair
+                op_best_entry = next(
+                    entry for entry, numbers in op_runs[op]
+                    if numbers is op_best)
+                op_worst_entry = next(
+                    entry for entry, numbers in op_runs[op]
+                    if numbers is op_worst)
+                per_op[op] = (op_best, op_worst, op_ops_delta,
+                              op_p99_delta, op_best_entry,
+                              op_worst_entry)
             yield (kind, step_key, label, unit, step_value,
                    step_label, best, worst, ops_delta, p99_delta,
-                   best_entry, worst_entry)
+                   best_entry, worst_entry, per_op)
 
 
 def _best_worst_sweep_lines(runs):
@@ -2071,14 +2258,22 @@ def _best_worst_sweep_lines(runs):
     between its best and worst runs (each op's p50/p99 in the
     two steps, the p99 change, and the bucket drift), built
     from the same shared helper the JSON view uses, so the
-    views cannot disagree. The picks come from the shared
-    ``_best_worst_sweep_pairs`` helper the JSON view uses too.
+    views cannot disagree — followed by the same table per
+    operation type that ran in the step, each followed by that
+    op's histograms for its own best and worst runs — the
+    per-op picks are independent of the overall pick, so a
+    slow-write step that still won overall shows its own shape
+    — and that op's own per-op histogram comparison table, or
+    a note naming why there is no comparison for the op. The
+    picks come from the shared ``_best_worst_sweep_pairs``
+    helper the JSON view uses too.
     A step recorded in only one run has that run as both
     best and worst, with 0.0% deltas, and renders a note
     naming that instead of a comparison table; a step recorded
     before 0.49.0, one recorded with no per-op latencies, or
     one whose recorded histograms are malformed renders a note
-    naming the reason instead of a block or a table. A step
+    naming the reason instead of a block or a table, and
+    carries no per-op sections at all. A step
     that never ran gets no section at all, and a step whose
     recorded ops/sec is not a number is skipped instead of
     crashing the comparison.
@@ -2086,7 +2281,8 @@ def _best_worst_sweep_lines(runs):
     lines = []
     for (kind, step_key, label, unit, step_value, step_label,
          best, worst, ops_delta, p99_delta,
-         best_entry, worst_entry) in _best_worst_sweep_pairs(runs):
+         best_entry, worst_entry, per_op) in \
+            _best_worst_sweep_pairs(runs):
         lines.extend(_best_worst_lines(
             f"{label} — {step_label}", best, worst,
             ops_delta, p99_delta))
@@ -2123,6 +2319,64 @@ def _best_worst_sweep_lines(runs):
             for note in comparison["notes"]:
                 lines.append(f"- {note}")
             lines.append("")
+        # The same table per operation type that ran in the
+        # step — each op's own best and worst runs by that op's
+        # step ops/sec, so a slow-write step that still won
+        # overall still shows up as the worst SET step — each
+        # followed by that op's histograms for its own best and
+        # worst runs, and that op's own histogram comparison
+        # table, or a note naming why there is none.
+        for op in ("SET", "GET", "INCR", "DEL"):
+            pick = per_op.get(op)
+            if pick is None:
+                continue
+            (op_best, op_worst, op_ops_delta, op_p99_delta,
+             op_best_entry, op_worst_entry) = pick
+            lines.extend(_best_worst_lines(
+                f"{label} — {step_label} — {op}",
+                op_best, op_worst, op_ops_delta, op_p99_delta))
+            # That op's histogram for its own best and worst
+            # runs — the per-op picks are independent of the
+            # overall picks, so their shapes live here, not in
+            # the overall blocks above.
+            for pick_label, op_numbers in (
+                    ("best", op_best), ("worst", op_worst)):
+                histogram = op_numbers.get("histogram")
+                if histogram is None:
+                    continue
+                lines.extend(_per_op_histogram_block(
+                    f"#### {label} — {step_label} — {op} — "
+                    f"latency histogram ({pick_label} run)",
+                    {op: histogram}))
+            # That op's own histogram comparison — its p50/p99
+            # in its worst and best runs' steps, the p99 change
+            # and the bucket drift, from the same shared helper
+            # the JSON carries for the op, so the table's
+            # numbers agree with the JSON and with the step
+            # comparison's row for the op. When there is
+            # nothing to compare — the same run is both best
+            # and worst for the op, or a step recorded before
+            # 0.49.0, with no per-op latencies, or with
+            # malformed histograms — a note names the reason
+            # instead of a table.
+            op_comparison = \
+                _best_worst_sweep_per_op_histogram_comparison(
+                    label, step_label, op_best_entry,
+                    op_worst_entry,
+                    _sweep_step_entry(op_best_entry, kind,
+                                      step_key, step_value),
+                    _sweep_step_entry(op_worst_entry, kind,
+                                      step_key, step_value),
+                    op)
+            if op_comparison["rows"] is not None:
+                lines.extend(_histogram_comparison_table_lines(
+                    f"#### {label} — {step_label} — {op} "
+                    "histogram comparison — best vs worst run",
+                    "worst", "best", op_comparison["rows"]))
+            else:
+                for note in op_comparison["notes"]:
+                    lines.append(f"- {note}")
+                lines.append("")
     return lines
 
 
@@ -2142,20 +2396,30 @@ def _best_worst_sweep_entries(runs):
     op's p50/p99 in the worst and best runs' steps, the p99
     change, and the bucket drift, or notes naming why there is
     none — the same comparison the Markdown view renders, built
-    from the same shared helper). A pick whose step carries no
-    drawable histograms contributes a note under ``notes``
+    from the same shared helper). Each entry also carries the
+    same pick per operation type that ran in the step under
+    ``per_op`` — op name to the best and worst runs by that
+    op's step ops/sec, the percentage changes between them,
+    the op's histogram bucket list on each pick under
+    ``histogram``, and the op's own histogram comparison under
+    ``histogram_comparison`` — the same per-op sections the
+    Markdown view renders, built from the same shared picks,
+    so the two views cannot disagree. A pick whose step carries
+    no drawable histograms contributes a note under ``notes``
     naming the reason instead — recorded before 0.49.0, no
     per-op latencies, or malformed histograms — the same reasons
     the Markdown view renders, built from the same shared
     helper, so a script reading the JSON sees what the table
-    shows. The picks come from the shared
+    shows. A step with no usable histograms carries no
+    ``per_op`` picks at all. The picks come from the shared
     ``_best_worst_sweep_pairs`` helper the Markdown view uses
     too, so the two views cannot disagree.
     """
     entries = []
     for (kind, step_key, label, unit, step_value, step_label,
          best, worst, ops_delta, p99_delta,
-         best_entry, worst_entry) in _best_worst_sweep_pairs(runs):
+         best_entry, worst_entry, per_op_pairs) in \
+            _best_worst_sweep_pairs(runs):
         best_numbers = dict(best)
         worst_numbers = dict(worst)
         notes = []
@@ -2176,6 +2440,25 @@ def _best_worst_sweep_entries(runs):
                     f"{label} — {step_label} ({pick} run, "
                     f"{timestamp}): "
                     f"{_SWEEP_STEP_HISTOGRAM_REASONS[reason]}")
+        per_op = {}
+        for op, (op_best, op_worst, op_ops_delta, op_p99_delta,
+                 op_best_entry, op_worst_entry) in \
+                per_op_pairs.items():
+            per_op[op] = {
+                "best": op_best,
+                "worst": op_worst,
+                "ops_sec_delta_pct": op_ops_delta,
+                "p99_delta_pct": op_p99_delta,
+                "histogram_comparison":
+                    _best_worst_sweep_per_op_histogram_comparison(
+                        label, step_label, op_best_entry,
+                        op_worst_entry,
+                        _sweep_step_entry(op_best_entry, kind,
+                                          step_key, step_value),
+                        _sweep_step_entry(op_worst_entry, kind,
+                                          step_key, step_value),
+                        op),
+            }
         entries.append({
             "kind": kind,
             "label": label,
@@ -2185,6 +2468,7 @@ def _best_worst_sweep_entries(runs):
             "worst": worst_numbers,
             "ops_sec_delta_pct": ops_delta,
             "p99_delta_pct": p99_delta,
+            "per_op": per_op,
             "histogram_comparison": _best_worst_sweep_histogram_comparison(
                 label, step_label, best_entry, worst_entry,
                 best_step, worst_step),
@@ -2235,10 +2519,15 @@ def best_worst_comparison(entries, workload=None):
     pick has none) — plus the step's per-op histogram
     comparison under ``histogram_comparison`` (each op's p50/p99
     in the worst and best runs' steps, the p99 change, and the
-    bucket drift, or notes naming why there is none) — the same
-    sections the Markdown view renders, built from the same
-    shared picks, so the JSON and Markdown views cannot
-    disagree. When ``workload`` is given (a
+    bucket drift, or notes naming why there is none) — plus
+    the same pick per operation type that ran in the step
+    under ``per_op`` (each op's best and worst runs by that
+    op's step ops/sec, derived from the step's per-op
+    histograms, with the deltas, the op's histogram bucket
+    list on each pick, and the op's own histogram comparison)
+    — the same sections the Markdown view renders, built from
+    the same shared picks, so the JSON and Markdown views
+    cannot disagree. When ``workload`` is given (a
     workload dict in the shape of a history record's
     ``workload``), only runs whose workload matches it are
     considered — the same apples-to-apples rule
@@ -2406,7 +2695,11 @@ def format_best_worst(entries, workload=None):
     in a step names the op whose latency shape moved — followed
     by the step's per-op histogram comparison between its best
     and worst runs, built from the same shared helper the JSON
-    view uses. A backend
+    view uses — followed by the same table per operation type
+    that ran in the step, each followed by that op's histograms
+    for its own best and worst runs by that op's step ops/sec
+    and that op's own histogram comparison table, or a note
+    naming why there is none. A backend
     with a single run, or runs without usable histograms, gets a
     note naming the reason instead of a comparison table. When
     ``workload`` is given, only runs matching it were compared,
