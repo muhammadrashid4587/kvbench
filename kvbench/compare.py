@@ -481,46 +481,60 @@ def _sweep_step_histogram_comparison(current_step, baseline_step,
     }
 
 
-def _sweep_step_best_worst(current_step, baseline_step, step_value):
-    """Best/worst op picks for one sweep step, or None.
+def _sweep_step_per_op_deltas(current_step, baseline_step):
+    """Per-op ops/sec and p99 deltas for one sweep step, or None.
 
     ``current_step``/``baseline_step`` are the step dicts for
-    the same step value in the two runs; ``step_value`` names
-    the step in the notes. The picks come from per-op delta
-    rows built from the steps' own per-op numbers — each op's
-    ops/sec derived from its histogram sample count over the
-    step's elapsed time and its p50/p99 read off its buckets
-    (see :func:`kvbench.history._sweep_step_op_numbers`) —
-    fed to the shared :func:`_best_worst_per_op` helper, so the
-    picks, the histogram blocks and the comparison table agree
-    with the step's per-op histogram comparison, and a step
-    that slowed down also names the op that moved most. The
-    p50/p99 in the rows are read off the buckets, so the dict
-    flags that with ``percentiles_from_histograms``. Returns
-    None when a side carries no usable per-op numbers — a step
-    recorded before 0.49.0, one recorded with no per-op
-    latencies, or one with malformed histograms — the step's
-    per-op histogram comparison already carries the note
-    naming the reason, so the Markdown view renders nothing
-    extra for the step.
+    the same step value in the two runs; ``baseline_step`` may
+    be None for a step the baseline never ran. One row per op
+    that ran in the step — the same row shape
+    :func:`_per_op_deltas` returns for the main comparison, so
+    the Markdown view renders the step's table with the same
+    helper — with the current and baseline ops/sec and p99 and
+    the percentage change of each, plus each side's p50, so a
+    step that slowed down shows which op's throughput moved,
+    not just its tail. Each op's ops/sec is its histogram
+    sample count over the step's elapsed time and its p50/p99
+    are read off its buckets (see
+    :func:`kvbench.history._sweep_step_op_numbers`), so the
+    numbers are the same ones the step's best/worst picks and
+    per-op histogram comparison are built from, and the views
+    cannot disagree. A step the baseline never ran keeps its
+    current numbers with the baseline fields and deltas None,
+    like :func:`_per_op_deltas` does for an op the baseline
+    never ran. Returns None when a side carries no usable
+    per-op numbers — a step recorded before 0.49.0, one
+    recorded with no per-op latencies, or one with malformed
+    histograms — so there is no per-op table for the step, and
+    the step's per-op histogram comparison already carries the
+    note naming the reason.
     """
     now_numbers = _sweep_step_op_numbers(current_step, "")
-    prev_numbers = _sweep_step_op_numbers(baseline_step, "")
-    if now_numbers is None or prev_numbers is None:
+    if now_numbers is None:
         return None
+    if baseline_step is None:
+        prev_numbers = None
+        prev_cleaned = None
+    else:
+        prev_numbers = _sweep_step_op_numbers(baseline_step, "")
+        if prev_numbers is None:
+            return None
+        prev_cleaned, _reason = _sweep_step_histograms(baseline_step)
     now_cleaned, _reason = _sweep_step_histograms(current_step)
-    prev_cleaned, _reason = _sweep_step_histograms(baseline_step)
     now_p50 = _sweep_step_per_op(now_cleaned)
-    prev_p50 = _sweep_step_per_op(prev_cleaned)
+    prev_p50 = (_sweep_step_per_op(prev_cleaned)
+                if prev_cleaned is not None else None)
     per_op = []
     for op in ("SET", "GET", "INCR", "DEL"):
         if op not in now_numbers:
             continue
-        baseline = prev_numbers.get(op)
+        baseline = (prev_numbers or {}).get(op)
         now_p99 = now_numbers[op]["p99_ms"]
         base_p99 = baseline["p99_ms"] if baseline else None
         per_op.append({
             "op": op,
+            "ops": sum(bucket["count"]
+                       for bucket in now_cleaned[op]),
             "ops_per_sec": now_numbers[op]["ops_per_sec"],
             "baseline_ops_per_sec": (
                 baseline["ops_per_sec"] if baseline else None),
@@ -538,6 +552,36 @@ def _sweep_step_best_worst(current_step, baseline_step, step_value):
                 if now_p99 is not None and base_p99 is not None
                 else None),
         })
+    return per_op
+
+
+def _sweep_step_best_worst(current_step, baseline_step, step_value):
+    """Best/worst op picks for one sweep step, or None.
+
+    ``current_step``/``baseline_step`` are the step dicts for
+    the same step value in the two runs; ``step_value`` names
+    the step in the notes. The picks come from per-op delta
+    rows built from the steps' own per-op numbers — each op's
+    ops/sec derived from its histogram sample count over the
+    step's elapsed time and its p50/p99 read off its buckets
+    (see :func:`_sweep_step_per_op_deltas`) — fed to the shared
+    :func:`_best_worst_per_op` helper, so the picks, the
+    histogram blocks and the comparison table agree with the
+    step's per-op histogram comparison, and a step that slowed
+    down also names the op that moved most. The p50/p99 in
+    the rows are read off the buckets, so the dict flags that
+    with ``percentiles_from_histograms``. Returns None when a
+    side carries no usable per-op numbers — a step recorded
+    before 0.49.0, one recorded with no per-op latencies, or
+    one with malformed histograms — the step's per-op histogram
+    comparison already carries the note naming the reason, so
+    the Markdown view renders nothing extra for the step.
+    """
+    per_op = _sweep_step_per_op_deltas(current_step, baseline_step)
+    if per_op is None:
+        return None
+    now_cleaned, _reason = _sweep_step_histograms(current_step)
+    prev_cleaned, _reason = _sweep_step_histograms(baseline_step)
     best_worst = _best_worst_per_op(
         per_op, current_histograms=now_cleaned,
         baseline_histograms=prev_cleaned)
@@ -562,6 +606,15 @@ def _sweep_step_deltas(current_steps, baseline_steps, step_key):
     ran but this run did not gets a note instead of a row. A
     baseline with no steps of the kind at all returns no rows
     and a note saying so instead. Each row also carries a
+    per-op ops/sec and p99 delta table under ``per_op`` — one
+    row per op that ran in the step, with the current and
+    baseline ops/sec and p99 and the percentage change of
+    each, from the step's own per-op numbers (see
+    :func:`_sweep_step_per_op_deltas`) — or None when a side
+    carries no usable per-op numbers, so a step that slowed
+    down also shows which op's throughput moved, not just its
+    tail; a step the baseline never ran carries its current
+    numbers with n/a deltas there too. Each row also carries a
     per-op histogram comparison under
     ``per_op_histogram_comparison`` — each op's p50/p99 in the
     previous and current runs' steps, the p99 change, and the
@@ -619,6 +672,11 @@ def _sweep_step_deltas(current_steps, baseline_steps, step_key):
                     "prev_histograms_by_op": None,
                     "now_histograms_by_op": now_cleaned,
                 },
+                # The step's per-op deltas, with the current
+                # numbers and n/a deltas — there is no baseline
+                # step to compare against, so the table still
+                # shows what this run measured for the step.
+                "per_op": _sweep_step_per_op_deltas(step, None),
                 # No baseline step to pick against: there is no
                 # best or worst op for this step.
                 "best_worst": None,
@@ -640,6 +698,12 @@ def _sweep_step_deltas(current_steps, baseline_steps, step_key):
             "per_op_histogram_comparison":
                 _sweep_step_histogram_comparison(
                     step, baseline, step[step_key]),
+            # The step's per-op ops/sec and p99 deltas — one row
+            # per op that ran in the step — from the step's own
+            # per-op numbers, so a step that slowed down also
+            # shows which op's throughput moved. None when a
+            # side carries no usable per-op numbers.
+            "per_op": _sweep_step_per_op_deltas(step, baseline),
             # The op whose ops/sec rose most and the op whose
             # p99 fell most within this step, and the other end
             # of each — the same picks the main comparison
@@ -1059,13 +1123,16 @@ def compare_results(results, baseline_doc, current_workload,
     baseline ops/sec and p99 and the percentage change of each,
     so a step that slowed down reads at a glance even when the
     overall ops/sec moved the other way; each row also carries
-    a per-op histogram comparison for that step — each op's
-    p50/p99 in the previous and current runs' steps, the p99
-    change, and the bucket drift, read off the steps' per-op
-    histograms — so a step that slowed down also shows which
-    op's latency shape moved. A kind the baseline never swept
-    carries a note naming the reason instead of rows, and a run
-    that swept nothing carries {} there. Backends
+    a per-op ops/sec and p99 delta table under ``per_op`` — one
+    row per op that ran in the step, from the step's own
+    per-op numbers — and a per-op histogram comparison for that
+    step — each op's p50/p99 in the previous and current runs'
+    steps, the p99 change, and the bucket drift, read off the
+    steps' per-op histograms — so a step that slowed down also
+    shows which op's throughput and latency shape moved. A kind
+    the baseline never swept carries a note naming the reason
+    instead of rows, and a run that swept nothing carries {}
+    there. Backends
     present in only one of the two runs are listed as unmatched
     instead of being silently dropped.
     ``source`` is ``"report"`` for a baseline loaded from a JSON

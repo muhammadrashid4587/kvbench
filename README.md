@@ -1034,6 +1034,14 @@ ops/sec and p99 and the percentage change of each — under
 `comparison.entries[].sweeps` in JSON and as a table per kind in
 Markdown, so a step that slowed down reads at a glance even when
 the overall ops/sec moved the other way; each step's row also
+carries a per-op ops/sec and p99 delta table — one row per op
+that ran in the step, with the current and baseline ops/sec and
+p99 and the percentage change of each, under `per_op` on the row
+in JSON and as a table under the step's sweep table in Markdown,
+built from the step's own per-op numbers (each op's ops/sec from
+its histogram sample count over the step's elapsed time, its
+p50/p99 read off its buckets), so a step that slowed down also
+shows which op's throughput moved; each step's row also
 carries a per-op histogram comparison for that step — each op's
 p50 and p99 in the previous and current runs' steps, the p99
 change, and the bucket drift, read off the steps' per-op
@@ -1049,9 +1057,11 @@ histograms from both runs and a per-op histogram comparison
 table for the picked ops — under `best_worst` on the row in
 JSON and as a section under the step's blocks in Markdown, so a
 step that slowed down also names the op that moved most; a step
-the baseline never ran, or a step that carries no per-op histograms
-(a report written before 0.33.0, or a history record before
-0.49.0), renders a note naming the reason instead of a table.
+the baseline never ran carries no best/worst picks but still
+shows its per-op numbers with n/a deltas, and a step that
+carries no per-op histograms (a report written before 0.33.0,
+or a history record before 0.49.0) renders a note naming the
+reason instead of a table.
 A history baseline
 compares steps the same way when its record carries them
 (records since 0.37.0 do), a kind the baseline never swept
@@ -1800,6 +1810,23 @@ make test
   carry it too, since they write the same comparison dict. A
   step with no usable per-op numbers, or one that ran in only
   one of the two runs, carries no picks. Done in 0.84.0.
+  Next: a per-op ops/sec and p99 delta table per sweep step
+  in the `--compare` output — each sweep-step comparison row
+  carries one row per op that ran in the step, with the
+  current and baseline ops/sec and p99 and the percentage
+  change of each, under `per_op` on the row in JSON and as a
+  table under the step's sweep table in Markdown, built from
+  the step's own per-op numbers — each op's ops/sec derived
+  from its histogram sample count over the step's elapsed
+  time, its p50/p99 read off its buckets, the same rows the
+  step's best/worst picks come from — so the JSON and Markdown
+  views cannot disagree and a step that slowed down also shows
+  which op's throughput moved, not just its tail; the
+  `--compare-file-json` and `--compare-history-json` exports
+  carry it too, since they write the same comparison dict. A
+  step the baseline never ran carries its current numbers with
+  n/a deltas, and a step with no usable per-op numbers carries
+  no table. Done in 0.85.0.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

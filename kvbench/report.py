@@ -1837,6 +1837,60 @@ def _best_worst_op_lines(name, best_worst):
     return lines
 
 
+def _per_op_delta_table_lines(heading, per_op,
+                              baseline_missing_note=None):
+    """Per-op ops/sec and p99 delta table, or [].
+
+    ``per_op`` is the per-op delta rows
+    :func:`kvbench.compare._per_op_deltas` returns for a whole
+    run, or :func:`kvbench.compare._sweep_step_per_op_deltas`
+    returns for one sweep step — one row per op that ran, with
+    the current and baseline ops/sec and p99 and the percentage
+    change of each — so the main comparison and each sweep
+    step render the same table from the same rows, and the JSON
+    and Markdown views cannot disagree. A row whose baseline
+    never ran the op shows n/a deltas. When every row's
+    baseline ops/sec is None and ``baseline_missing_note``
+    names why, the note renders under the table instead of
+    leaving a bare n/a column.
+    """
+    if not per_op:
+        return []
+    lines = [
+        f"#### {heading}",
+        "",
+        "| Op | Ops/sec now | Ops/sec prev | Ops/sec Δ | "
+        "p99 now (ms) | p99 prev (ms) | p99 Δ |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for row in per_op:
+        ops_delta = row["ops_sec_delta_pct"]
+        p99_delta = row["p99_delta_pct"]
+        ops_delta_text = (f"{ops_delta:+.1f}%"
+                          if ops_delta is not None else "n/a")
+        p99_delta_text = (f"{p99_delta:+.1f}%"
+                          if p99_delta is not None else "n/a")
+        baseline_ops = (f"{row['baseline_ops_per_sec']:,.0f}"
+                        if row["baseline_ops_per_sec"] is not None
+                        else "n/a")
+        baseline_p99 = (f"{row['baseline_p99_ms']:.3f}"
+                        if row["baseline_p99_ms"] is not None
+                        else "n/a")
+        lines.append(
+            f"| {row['op']} | {row['ops_per_sec']:,.0f} | "
+            f"{baseline_ops} | {ops_delta_text} | "
+            f"{row['p99_ms']:.3f} | {baseline_p99} | "
+            f"{p99_delta_text} |"
+        )
+    lines.append("")
+    if (baseline_missing_note is not None
+            and all(row["baseline_ops_per_sec"] is None
+                    for row in per_op)):
+        lines.append(f"- {baseline_missing_note}")
+        lines.append("")
+    return lines
+
+
 _SWEEP_COMPARISON_HEADINGS = {
     "keyspace": "Keyspace sweep",
     "clients": "Client-count sweep",
@@ -1872,9 +1926,18 @@ def _sweep_comparison_lines(name, sweeps):
     and the percentage change of each; a step the baseline never
     ran shows n/a deltas, and the notes name the steps that have
     no comparison on either side. Each step's table is followed
-    by that step's per-op histogram comparison table — each op's
-    p50/p99 in the previous and current runs' steps, the p99
-    change, and the bucket drift, rendered from the row's own
+    by that step's per-op ops/sec and p99 delta table — one row
+    per op that ran in the step, rendered from the row's own
+    ``per_op`` list, the same one the JSON report carries, with
+    the same shared helper as the main comparison's per-op
+    table, so a step that slowed down also shows which op's
+    throughput moved; a row built before 0.85.0 carries no
+    ``per_op`` and renders no table, and a step with no usable
+    per-op numbers carries None and renders none either. Each
+    step's table is followed by that step's per-op histogram
+    comparison table — each op's p50/p99 in the previous and
+    current runs' steps, the p99 change, and the bucket drift,
+    rendered from the row's own
     ``per_op_histogram_comparison`` dict, the same one the JSON
     report carries — so a step that slowed down also shows which
     op's latency shape moved; a step whose comparison has no
@@ -1944,6 +2007,24 @@ def _sweep_comparison_lines(name, sweeps):
                 )
             lines.append("")
             for row in rows:
+                # The step's per-op ops/sec and p99 deltas — one
+                # row per op that ran in the step — rendered
+                # from the row's own ``per_op`` list with the
+                # same shared helper as the main comparison's
+                # per-op table, so the two views cannot
+                # disagree. A step the baseline never ran
+                # carries its current numbers with n/a deltas
+                # and a note naming it.
+                step_label = (
+                    f"{name} — {_SWEEP_COMPARISON_HEADINGS[kind]} "
+                    f"{_sweep_step_label(kind, row['step'])}")
+                lines += _per_op_delta_table_lines(
+                    f"{step_label} — per-op p99 / ops-sec deltas",
+                    row.get("per_op"),
+                    baseline_missing_note=(
+                        f"{step_label}: the baseline run never "
+                        "ran this step, so the per-op deltas "
+                        "are n/a."))
                 step_comparison = row.get(
                     "per_op_histogram_comparison")
                 if not step_comparison:
@@ -2100,33 +2181,6 @@ def _comparison_lines(comparison):
             per_op = entry.get("per_op")
             if not per_op:
                 continue
-            lines += [
-                f"#### {entry['name']} — per-op p99 / ops-sec deltas",
-                "",
-                "| Op | Ops/sec now | Ops/sec prev | Ops/sec Δ | "
-                "p99 now (ms) | p99 prev (ms) | p99 Δ |",
-                "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
-            ]
-            for row in per_op:
-                ops_delta = row["ops_sec_delta_pct"]
-                p99_delta = row["p99_delta_pct"]
-                ops_delta_text = (f"{ops_delta:+.1f}%"
-                                  if ops_delta is not None else "n/a")
-                p99_delta_text = (f"{p99_delta:+.1f}%"
-                                  if p99_delta is not None else "n/a")
-                baseline_ops = (f"{row['baseline_ops_per_sec']:,.0f}"
-                                if row["baseline_ops_per_sec"] is not None
-                                else "n/a")
-                baseline_p99 = (f"{row['baseline_p99_ms']:.3f}"
-                                if row["baseline_p99_ms"] is not None
-                                else "n/a")
-                lines.append(
-                    f"| {row['op']} | {row['ops_per_sec']:,.0f} | "
-                    f"{baseline_ops} | {ops_delta_text} | "
-                    f"{row['p99_ms']:.3f} | {baseline_p99} | "
-                    f"{p99_delta_text} |"
-                )
-            lines.append("")
             if all(row["baseline_ops_per_sec"] is None
                    for row in per_op):
                 if comparison.get("source") == "history":
@@ -2135,11 +2189,13 @@ def _comparison_lines(comparison):
                 else:
                     reason = ("the baseline report carries no "
                               "per-operation stats")
-                lines.append(
-                    f"- {entry['name']}: {reason}, so the per-op "
-                    "deltas are n/a."
-                )
-                lines.append("")
+                note = (f"{entry['name']}: {reason}, so the per-op "
+                        "deltas are n/a.")
+            else:
+                note = None
+            lines += _per_op_delta_table_lines(
+                f"{entry['name']} — per-op p99 / ops-sec deltas",
+                per_op, baseline_missing_note=note)
             # A per-op histogram comparison table for every op
             # that ran — not just the best/worst picks — rendered
             # from the entry's own ``per_op_histogram_comparison``

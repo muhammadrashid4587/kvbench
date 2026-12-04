@@ -1232,6 +1232,141 @@ class TestSweepComparison(unittest.TestCase):
         self.assertTrue(
             json_best_worst["percentiles_from_histograms"])
 
+    def test_matching_steps_carry_per_op_deltas(self):
+        # Both steps carry per-op histograms: each row carries a
+        # per-op ops/sec and p99 delta table — one row per op
+        # that ran in the step — from the step's own per-op
+        # numbers, so a step that slowed down shows which op's
+        # throughput moved, not just its tail. The numbers are
+        # the same ones the step's best/worst picks come from.
+        current = self._steps([(100, 12_000, 0.10)])
+        current[0]["histograms_by_op"] = self._step_histograms(
+            100_000, 200_000)
+        baseline = _sweep_steps_or_none(
+            self._steps([(100, 10_000, 0.12)]), "keys")
+        baseline[0]["histograms_by_op"] = self._step_histograms(
+            100_000, 400_000)
+        compared = _sweep_step_deltas(current, baseline, "keys")
+        per_op = compared["rows"][0]["per_op"]
+        rows = {row["op"]: row for row in per_op}
+        self.assertEqual(sorted(rows), ["GET", "SET"])
+        # 50 samples each over the step's elapsed time: 6,000
+        # ops/sec now against 5,000 in the baseline.
+        self.assertEqual(rows["SET"]["ops"], 50)
+        self.assertEqual(rows["SET"]["ops_per_sec"], 6_000)
+        self.assertEqual(rows["SET"]["baseline_ops_per_sec"], 5_000)
+        self.assertAlmostEqual(rows["SET"]["ops_sec_delta_pct"], 20.0)
+        self.assertEqual(rows["GET"]["ops_per_sec"], 6_000)
+        self.assertEqual(rows["GET"]["baseline_ops_per_sec"], 5_000)
+        self.assertAlmostEqual(rows["GET"]["ops_sec_delta_pct"], 20.0)
+        # p50/p99 are read off the buckets: SET 0.1 ms on both
+        # sides, GET 0.25 ms now against 0.5 ms in the baseline.
+        self.assertEqual(rows["SET"]["p50_ms"], 0.1)
+        self.assertEqual(rows["SET"]["baseline_p50_ms"], 0.1)
+        self.assertEqual(rows["SET"]["p99_ms"], 0.1)
+        self.assertEqual(rows["SET"]["baseline_p99_ms"], 0.1)
+        self.assertAlmostEqual(rows["SET"]["p99_delta_pct"], 0.0)
+        self.assertEqual(rows["GET"]["p50_ms"], 0.25)
+        self.assertEqual(rows["GET"]["baseline_p50_ms"], 0.5)
+        self.assertEqual(rows["GET"]["p99_ms"], 0.25)
+        self.assertEqual(rows["GET"]["baseline_p99_ms"], 0.5)
+        self.assertAlmostEqual(rows["GET"]["p99_delta_pct"], -50.0)
+
+    def test_step_missing_from_baseline_carries_per_op_with_na_deltas(self):
+        # The baseline never ran this step: the row still carries
+        # its per-op numbers, with the baseline fields and
+        # deltas None — the table shows what this run measured
+        # for the step.
+        current = self._steps([(100, 12_000, 0.10)])
+        current[0]["histograms_by_op"] = self._step_histograms(
+            100_000, 200_000)
+        baseline = _sweep_steps_or_none(
+            self._steps([(1000, 10_000, 0.12)]), "keys")
+        compared = _sweep_step_deltas(current, baseline, "keys")
+        per_op = compared["rows"][0]["per_op"]
+        rows = {row["op"]: row for row in per_op}
+        self.assertEqual(rows["SET"]["ops_per_sec"], 6_000)
+        self.assertIsNone(rows["SET"]["baseline_ops_per_sec"])
+        self.assertIsNone(rows["SET"]["ops_sec_delta_pct"])
+        self.assertEqual(rows["SET"]["p99_ms"], 0.1)
+        self.assertIsNone(rows["SET"]["baseline_p99_ms"])
+        self.assertIsNone(rows["SET"]["p99_delta_pct"])
+        self.assertEqual(rows["GET"]["ops_per_sec"], 6_000)
+        self.assertIsNone(rows["GET"]["baseline_ops_per_sec"])
+
+    def test_step_without_histograms_carries_no_per_op(self):
+        # Neither step carries per-op histograms: there are no
+        # per-op numbers to build a table from, and no
+        # best/worst picks either — the step's per-op histogram
+        # comparison already carries the note naming the reason.
+        current = self._steps([(100, 12_000, 0.10)])
+        baseline = _sweep_steps_or_none(
+            self._steps([(100, 10_000, 0.12)]), "keys")
+        compared = _sweep_step_deltas(current, baseline, "keys")
+        self.assertIsNone(compared["rows"][0]["per_op"])
+        self.assertIsNone(compared["rows"][0]["best_worst"])
+
+    def test_compare_results_carries_step_per_op_deltas(self):
+        # End to end: the JSON comparison carries the step's
+        # per-op deltas, and the Markdown renders a per-step
+        # per-op table under the sweep table from the same rows
+        # — before the step's per-op histogram comparison, the
+        # same order as the main comparison's tables.
+        result = _result_with_ops()
+        result.sweep = self._steps([(100, 12_000, 0.10)])
+        result.sweep[0]["histograms_by_op"] = \
+            self._step_histograms(100_000, 200_000)
+        steps = self._steps([(100, 10_000, 0.12)])
+        steps[0]["histograms_by_op"] = self._step_histograms(
+            100_000, 400_000)
+        doc = _baseline_doc(sweeps={"keyspace_sweep": steps})
+        comparison = compare_results(
+            [result], doc, _workload_dict(_workload()), "prev.json")
+        per_op = comparison["entries"][0]["sweeps"][
+            "keyspace"]["rows"][0]["per_op"]
+        rows = {row["op"]: row for row in per_op}
+        self.assertAlmostEqual(rows["SET"]["ops_sec_delta_pct"], 20.0)
+        self.assertAlmostEqual(rows["GET"]["p99_delta_pct"], -50.0)
+        text = render_markdown([result], _workload(), "kvbench",
+                               comparison=comparison)
+        self.assertIn(
+            "Keyspace sweep 100 keys — per-op p99 / ops-sec "
+            "deltas", text)
+        self.assertIn(
+            "| SET | 6,000 | 5,000 | +20.0% | 0.100 | 0.100 | "
+            "+0.0% |", text)
+        self.assertIn(
+            "| GET | 6,000 | 5,000 | +20.0% | 0.250 | 0.500 | "
+            "-50.0% |", text)
+        self.assertLess(
+            text.index("Keyspace sweep 100 keys — per-op p99 / "
+                       "ops-sec deltas"),
+            text.index("Keyspace sweep 100 keys — per-op histogram "
+                       "comparison — prev vs now"))
+        # The JSON report carries the same rows, so a script
+        # reading it sees what the Markdown draws.
+        parsed = json.loads(render_json(
+            [result], _workload(), "kvbench",
+            comparison=comparison))
+        json_per_op = parsed["comparison"]["entries"][0][
+            "sweeps"]["keyspace"]["rows"][0]["per_op"]
+        json_rows = {row["op"]: row for row in json_per_op}
+        self.assertAlmostEqual(
+            json_rows["SET"]["ops_sec_delta_pct"], 20.0)
+        self.assertAlmostEqual(
+            json_rows["GET"]["p99_delta_pct"], -50.0)
+        # A step without histograms renders no per-op table for
+        # the step (the main comparison's own per-op table is
+        # still there).
+        result.sweep[0].pop("histograms_by_op")
+        comparison = compare_results(
+            [result], doc, _workload_dict(_workload()), "prev.json")
+        text = render_markdown([result], _workload(), "kvbench",
+                               comparison=comparison)
+        self.assertNotIn(
+            "Keyspace sweep 100 keys — per-op p99 / ops-sec "
+            "deltas", text)
+
     def test_markdown_sweep_step_with_one_sided_histograms_has_no_blocks(self):
         # The current run's step carries histograms but the
         # baseline's does not: the comparison is a note, and no
