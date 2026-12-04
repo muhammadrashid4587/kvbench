@@ -2738,6 +2738,34 @@ def _sweep_step_first_last_per_op_deltas(first_entry, last_entry,
     return _sweep_step_per_op_deltas(last_step, first_step)
 
 
+def _best_worst_sweep_step_per_op_deltas(best_entry, worst_entry,
+                                         best_step, worst_step):
+    """Per-op ops/sec and p99 deltas for one sweep step, best to worst.
+
+    ``best_entry``/``worst_entry`` are the step's best and worst
+    runs, ``best_step``/``worst_step`` their step dicts (see
+    :func:`_trend_sweep_step_histogram_comparison`). Returns the
+    same row list
+    :func:`kvbench.compare._sweep_step_per_op_deltas` returns for
+    the compare view — one row per op that ran in the best run's
+    step, with the best run's step as the current side and the
+    worst run's as the baseline, so an op the worst run never
+    ran carries its best-run numbers with n/a deltas — or None
+    when the best and worst runs are the same run (a step
+    recorded in only one run) or a side carries no usable
+    per-op numbers. The Markdown and JSON best-worst views
+    both build from this one helper, so the two views cannot
+    disagree — and the table agrees with the trend view's
+    table for the same step, since both come from the same
+    rows. The import is local: compare imports this module,
+    so a top-level import would be circular.
+    """
+    if best_entry is worst_entry:
+        return None
+    from .compare import _sweep_step_per_op_deltas
+    return _sweep_step_per_op_deltas(best_step, worst_step)
+
+
 def _best_worst_sweep_pairs(runs):
     """Per-sweep-step best-vs-worst picks for one backend, as data.
 
@@ -2866,7 +2894,11 @@ def _best_worst_sweep_lines(runs):
     per-op picks are independent of the overall pick, so a
     slow-write step that still won overall shows its own shape
     — and that op's own per-op histogram comparison table, or
-    a note naming why there is no comparison for the op. The
+    a note naming why there is no comparison for the op — and
+    the step's per-op ops/sec and p99 delta table, best run to
+    worst, one row per op that ran in the step, from the same
+    shared helper the JSON carries for the step, so a step
+    whose throughput moved also shows which op moved. The
     picks come from the shared ``_best_worst_sweep_pairs``
     helper the JSON view uses too.
     A step recorded in only one run has that run as both
@@ -2979,6 +3011,22 @@ def _best_worst_sweep_lines(runs):
                 for note in op_comparison["notes"]:
                     lines.append(f"- {note}")
                 lines.append("")
+        # The step's per-op ops/sec and p99 deltas, best run to
+        # worst — one row per op that ran in the step, from the
+        # same shared helper the JSON carries for the step, so
+        # a step whose throughput moved also shows which op
+        # moved. A step recorded in only one run has no
+        # best-vs-worst to compare, and a step with no usable
+        # per-op numbers carries no table; both cases are
+        # already named by the histogram comparison note above.
+        deltas = _best_worst_sweep_step_per_op_deltas(
+            best_entry, worst_entry, best_step, worst_step)
+        if deltas is not None:
+            lines += _per_op_delta_table_lines(
+                f"{label} — {step_label} — per-op p99 / "
+                "ops-sec deltas (best vs worst)",
+                deltas)
+        lines.append("")
     return lines
 
 
@@ -2999,6 +3047,15 @@ def _best_worst_sweep_entries(runs):
     change, and the bucket drift, or notes naming why there is
     none — the same comparison the Markdown view renders, built
     from the same shared helper). Each entry also carries the
+    step's per-op ops/sec and p99 deltas, best run to worst,
+    under ``per_op_deltas`` — one row per op that ran in the
+    step, with the best and worst runs' step ops/sec and p99
+    and the percentage change of each, or None when the step
+    was recorded in only one run or a side carries no usable
+    per-op numbers — the same rows the Markdown view renders
+    for the step, built from the same shared helper, so a
+    script reading the JSON sees what the table shows. Each
+    entry also carries the
     same pick per operation type that ran in the step under
     ``per_op`` — op name to the best and worst runs by that
     op's step ops/sec, the percentage changes between them,
@@ -3074,6 +3131,8 @@ def _best_worst_sweep_entries(runs):
             "histogram_comparison": _best_worst_sweep_histogram_comparison(
                 label, step_label, best_entry, worst_entry,
                 best_step, worst_step),
+            "per_op_deltas": _best_worst_sweep_step_per_op_deltas(
+                best_entry, worst_entry, best_step, worst_step),
             "notes": notes,
         })
     return entries
@@ -3122,6 +3181,10 @@ def best_worst_comparison(entries, workload=None):
     comparison under ``histogram_comparison`` (each op's p50/p99
     in the worst and best runs' steps, the p99 change, and the
     bucket drift, or notes naming why there is none) — plus
+    the step's per-op ops/sec and p99 deltas, best run to
+    worst, under ``per_op_deltas`` (one row per op that ran
+    in the step, or None when the step was recorded in only
+    one run or a side carries no usable per-op numbers) — plus
     the same pick per operation type that ran in the step
     under ``per_op`` (each op's best and worst runs by that
     op's step ops/sec, derived from the step's per-op
@@ -3454,9 +3517,10 @@ def write_best_worst_json(path, entries, workload=None):
     ``histogram_comparison`` — and its per-step sweep sections
     under ``sweeps`` — one entry per step that ran,
     with the step's best and worst runs, the deltas, the step's
-    per-op histograms from both runs, and the step's per-op
-    histogram comparison between them — the same sections the
-    Markdown view renders.
+    per-op histograms from both runs, the step's per-op
+    histogram comparison between them, and the step's per-op
+    ops/sec and p99 deltas under ``per_op_deltas`` — the same
+    sections the Markdown view renders.
     """
     comparison = best_worst_comparison(entries, workload=workload)
     directory = os.path.dirname(os.path.abspath(path))

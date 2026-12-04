@@ -913,7 +913,16 @@ operation type that ran in the step: each op's own best and
 worst runs by that op's step ops/sec, so a slow-write step
 that still won overall still shows up as the worst SET step,
 each followed by that op's histograms for its own best and
-worst runs and that op's own histogram comparison table. A
+worst runs and that op's own histogram comparison table. Each
+step's section also ends with a per-op ops/sec and p99 delta
+table, best run to worst — one row per op that ran in the step,
+with the best and worst runs' step ops/sec and p99 and the
+percentage change of each — so a step whose throughput moved
+also shows which op moved, not just its tail. A step recorded
+in only one run, or one with no usable per-op numbers on
+either side, carries no table — the histogram comparison note
+already names the reason — and an op the worst run never ran
+carries its best-run numbers with n/a deltas. A
 step record carries no per-op ops/sec, so each op's step
 ops/sec is its histogram sample count over the step's elapsed
 time (step ops over step ops/sec). A step record carries no per-op
@@ -952,8 +961,13 @@ both runs — `histograms_by_op` on the best and worst step
 picks — or `notes` naming why a pick has none — plus the
 step's per-op histogram comparison under `histogram_comparison`
 on each sweep entry, with `rows` carrying the same per-op
-numbers or `notes` naming why there is none — plus the same
-pick per operation type that ran in the step under `per_op`
+numbers or `notes` naming why there is none — plus the
+step's per-op ops/sec and p99 deltas under `per_op_deltas`
+on each sweep entry, one row per op that ran in the step with
+the best and worst runs' step ops/sec and p99 and the
+percentage change of each, or None when the step was recorded
+in only one run or a side carries no usable per-op numbers —
+plus the same pick per operation type that ran in the step under `per_op`
 on each sweep entry, with the best and worst runs by that op's
 step ops/sec, the deltas, the op's histogram bucket list on
 each pick under `histogram`, and the op's own histogram
@@ -1893,7 +1907,7 @@ make test
   or one with no usable per-op numbers on either side, carries
   no table — the histogram comparison note already names the
   reason — and an op the worst run never ran carries its
-  best-run numbers with n/a deltas.
+  best-run numbers with n/a deltas. Done in 0.88.0.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

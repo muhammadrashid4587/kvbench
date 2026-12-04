@@ -5445,6 +5445,210 @@ class TestBestWorstSweepSteps(unittest.TestCase):
         self.assertNotIn("#### Keyspace sweep — 200 keys", text)
 
 
+class TestBestWorstSweepStepPerOpDeltas(unittest.TestCase):
+    def _step_record(self, ops_per_sec, set_count=500,
+                     get_count=400, keys=100, clients=None,
+                     value_size=None, pipeline=None, mix=None,
+                     histograms="real", p99_ms=0.020,
+                     set_buckets=None, get_buckets=None):
+        # Same shape as TestBestWorstSweepSteps' helper: one
+        # recorded run whose sweep step(s) carry per-op
+        # histograms — SET set_count samples and GET get_count
+        # samples, all in the <= 0.1 ms bucket — with
+        # ``set_buckets``/``get_buckets`` replacing the
+        # single-bucket lists so a test can put the two runs'
+        # tails in different buckets.
+        result = _make_result(ops_per_sec=ops_per_sec)
+        step = {"keys": keys, "ops": 1000,
+                "ops_per_sec": ops_per_sec,
+                "mean_ms": 0.020, "p99_ms": p99_ms}
+        if histograms == "real":
+            step["histograms_by_op"] = {
+                "SET": set_buckets or [
+                    {"upper_ms": 0.1, "count": set_count}],
+                "GET": get_buckets or [
+                    {"upper_ms": 0.1, "count": get_count}],
+            }
+        elif histograms == "empty":
+            step["histograms_by_op"] = {}
+        elif histograms == "malformed":
+            step["histograms_by_op"] = {"SET": {}}
+        result.sweep = [step]
+        if clients is not None:
+            client_step = dict(step)
+            client_step["clients"] = clients
+            del client_step["keys"]
+            result.client_sweep = [client_step]
+        if value_size is not None:
+            value_step = dict(step)
+            value_step["value_size"] = value_size
+            del value_step["keys"]
+            result.value_sweep = [value_step]
+        if pipeline is not None:
+            pipeline_step = dict(step)
+            pipeline_step["pipeline"] = pipeline
+            del pipeline_step["keys"]
+            result.pipeline_sweep = [pipeline_step]
+        if mix is not None:
+            mix_step = dict(step)
+            mix_step["mix"] = mix
+            del mix_step["keys"]
+            result.mix_sweep = [mix_step]
+        return build_record(result, _make_workload(), "kvbench")
+
+    def _moved_entries(self):
+        # The worst run's SET tail sits in the <= 0.25 ms
+        # bucket (p99 0.250) while the best run's stays in
+        # <= 0.1 ms (p99 0.100); GET is identical in both runs.
+        # Elapsed is 1000 / 40000 = 0.025 s worst, 1000 /
+        # 60000 s best, so SET runs 20,000 then 30,000
+        # ops/sec and GET 16,000 then 24,000.
+        return [
+            self._step_record(
+                40000.0,
+                set_buckets=[{"upper_ms": 0.1, "count": 400},
+                             {"upper_ms": 0.25, "count": 100}]),
+            self._step_record(
+                60000.0,
+                set_buckets=[{"upper_ms": 0.1, "count": 500}]),
+        ]
+
+    def test_step_best_worst_per_op_delta_table(self):
+        # The core of the feature: each sweep-step
+        # best-vs-worst section ends with a per-op ops/sec
+        # and p99 delta table between the step's best and
+        # worst runs — SET reads +50.0% ops/sec with p99 down
+        # 60.0%, GET +50.0% with p99 unchanged — so a step
+        # whose throughput moved also shows which op moved.
+        text = format_best_worst(self._moved_entries())
+        self.assertIn(
+            "#### Keyspace sweep — 100 keys — per-op p99 / "
+            "ops-sec deltas (best vs worst)", text)
+        self.assertIn(
+            "| SET | 30,000 | 20,000 | +50.0% | 0.100 | 0.250 | "
+            "-60.0% |", text)
+        self.assertIn(
+            "| GET | 24,000 | 16,000 | +50.0% | 0.100 | 0.100 | "
+            "+0.0% |", text)
+
+    def test_step_best_worst_per_op_deltas_json_carries_same_rows(self):
+        # The best-worst JSON carries the same rows under
+        # per_op_deltas on the step's sweeps entry — the
+        # same rows the Markdown table shows, built from
+        # the same shared helper, so a script reading the
+        # JSON sees what the comparison shows.
+        entries = self._moved_entries()
+        step = best_worst_comparison(entries)["backends"][0][
+            "sweeps"][0]
+        rows = {row["op"]: row for row in step["per_op_deltas"]}
+        self.assertEqual(rows["SET"]["ops"], 500)
+        self.assertEqual(rows["SET"]["ops_per_sec"], 30000.0)
+        self.assertEqual(rows["SET"]["baseline_ops_per_sec"],
+                         20000.0)
+        self.assertEqual(rows["SET"]["ops_sec_delta_pct"], 50.0)
+        self.assertEqual(rows["SET"]["p50_ms"], 0.1)
+        self.assertEqual(rows["SET"]["baseline_p50_ms"], 0.1)
+        self.assertEqual(rows["SET"]["p99_ms"], 0.1)
+        self.assertEqual(rows["SET"]["baseline_p99_ms"], 0.25)
+        self.assertEqual(rows["SET"]["p99_delta_pct"], -60.0)
+        self.assertEqual(rows["GET"]["ops_per_sec"], 24000.0)
+        self.assertEqual(rows["GET"]["baseline_ops_per_sec"],
+                         16000.0)
+        self.assertEqual(rows["GET"]["ops_sec_delta_pct"], 50.0)
+        self.assertEqual(rows["GET"]["p99_delta_pct"], 0.0)
+
+    def test_step_best_worst_per_op_deltas_all_five_kinds(self):
+        # Every sweep kind's best-vs-worst section carries its
+        # own delta table — the helper is shared across kinds,
+        # not special-cased per kind.
+        entries = [
+            self._step_record(40000.0, keys=100, clients=4,
+                              value_size=128, pipeline=5,
+                              mix="90:10"),
+            self._step_record(60000.0, keys=100, clients=4,
+                              value_size=128, pipeline=5,
+                              mix="90:10"),
+        ]
+        text = format_best_worst(entries)
+        for heading in (
+                "Keyspace sweep — 100 keys",
+                "Client sweep — 4 clients",
+                "Value size sweep — 128 byte values",
+                "Pipeline sweep — 5 commands",
+                "Mix sweep — 90:10 read:write"):
+            self.assertIn(
+                f"#### {heading} — per-op p99 / ops-sec "
+                "deltas (best vs worst)", text)
+        steps = best_worst_comparison(entries)["backends"][0][
+            "sweeps"]
+        self.assertEqual(len(steps), 5)
+        for step in steps:
+            self.assertEqual(len(step["per_op_deltas"]), 2)
+
+    def test_step_best_worst_per_op_deltas_overflow_bucket_shows_na(self):
+        # An op whose p99 rank lands in the overflow bucket has
+        # no upper edge to report, so its p99 reads n/a and its
+        # p99 delta is n/a — while its ops/sec delta still
+        # reads. The worst run's SET tail sits in <= 0.25 ms;
+        # the best run's spreads into the overflow bucket, so
+        # its p99 is None.
+        entries = [
+            self._step_record(
+                40000.0,
+                set_buckets=[{"upper_ms": 0.1, "count": 80},
+                             {"upper_ms": 0.25, "count": 20}]),
+            self._step_record(
+                60000.0,
+                set_buckets=[{"upper_ms": 0.1, "count": 10},
+                             {"upper_ms": 0.25, "count": 10},
+                             {"upper_ms": None, "count": 80}]),
+        ]
+        text = format_best_worst(entries)
+        self.assertIn(
+            "| SET | 6,000 | 4,000 | +50.0% | n/a | 0.250 | "
+            "n/a |", text)
+        step = best_worst_comparison(entries)["backends"][0][
+            "sweeps"][0]
+        rows = {row["op"]: row for row in step["per_op_deltas"]}
+        self.assertIsNone(rows["SET"]["p99_ms"])
+        self.assertIsNone(rows["SET"]["p99_delta_pct"])
+        self.assertEqual(rows["SET"]["ops_sec_delta_pct"], 50.0)
+
+    def test_step_best_worst_per_op_deltas_single_run_has_no_table(self):
+        # One run of a step is both its best and its worst, so
+        # there is no best-vs-worst delta table — the JSON
+        # carries None, and the Markdown section carries no
+        # table; the histogram comparison note already names
+        # that the runs are the same.
+        entries = [self._step_record(50000.0, set_count=500)]
+        step = best_worst_comparison(entries)["backends"][0][
+            "sweeps"][0]
+        self.assertIsNone(step["per_op_deltas"])
+        self.assertNotIn(
+            "per-op p99 / ops-sec deltas (best vs worst)",
+            format_best_worst(entries))
+
+    def test_step_best_worst_per_op_deltas_without_histograms_has_no_table(
+            self):
+        # A step recorded before 0.49.0, one recorded with no
+        # per-op latencies, or one with malformed histograms
+        # carries no per-op numbers on a side, so there is no
+        # delta table — the JSON carries None, and the
+        # Markdown section carries no table; the histogram
+        # comparison note already names the reason.
+        for histograms in ("missing", "empty", "malformed"):
+            entries = [
+                self._step_record(40000.0, histograms=histograms),
+                self._step_record(60000.0, histograms=histograms),
+            ]
+            step = best_worst_comparison(entries)["backends"][0][
+                "sweeps"][0]
+            self.assertIsNone(step["per_op_deltas"])
+            self.assertNotIn(
+                "per-op p99 / ops-sec deltas (best vs worst)",
+                format_best_worst(entries))
+
+
 class TestWriteBestWorst(unittest.TestCase):
     def _entries(self, rates=(40000.0, 50000.0)):
         workload = _make_workload()

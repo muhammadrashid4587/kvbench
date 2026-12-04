@@ -1849,7 +1849,9 @@ def _per_op_delta_table_lines(heading, per_op,
     change of each — so the main comparison and each sweep
     step render the same table from the same rows, and the JSON
     and Markdown views cannot disagree. A row whose baseline
-    never ran the op shows n/a deltas. When every row's
+    never ran the op shows n/a deltas. A row whose p99 rank
+    lands in the overflow bucket carries no p99 to report, so
+    its p99 reads n/a and its p99 delta is n/a too. When every row's
     baseline ops/sec is None and ``baseline_missing_note``
     names why, the note renders under the table instead of
     leaving a bare n/a column.
@@ -1876,10 +1878,12 @@ def _per_op_delta_table_lines(heading, per_op,
         baseline_p99 = (f"{row['baseline_p99_ms']:.3f}"
                         if row["baseline_p99_ms"] is not None
                         else "n/a")
+        p99 = (f"{row['p99_ms']:.3f}"
+               if row["p99_ms"] is not None else "n/a")
         lines.append(
             f"| {row['op']} | {row['ops_per_sec']:,.0f} | "
             f"{baseline_ops} | {ops_delta_text} | "
-            f"{row['p99_ms']:.3f} | {baseline_p99} | "
+            f"{p99} | {baseline_p99} | "
             f"{p99_delta_text} |"
         )
     lines.append("")
