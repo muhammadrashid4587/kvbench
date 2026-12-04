@@ -131,6 +131,14 @@ drift — in both the Markdown chart and under
 ``histogram_comparison`` on each ``per_op`` pick, built from
 the same shared helper the best/worst view uses for the same
 op's step comparison, so the two views cannot disagree.
+Since 0.81.0 each sweep-step trend section's per-op picks also
+draw their best and worst runs' histogram blocks in the
+Markdown chart — the op's bucket list for its own best and
+worst runs, drawn with the same shared helper the best/worst
+view draws them with, so the shape behind the comparison
+numbers reads as bars as well as numbers; the trend JSON
+already carried those bucket lists under ``histogram`` on each
+pick since 0.79.0, so no JSON change was needed.
 """
 
 import json
@@ -776,7 +784,11 @@ def _sweep_trend_lines(runs, window):
     slow-write step that still won overall still shows up as
     the worst SET step — or no per-op tables, when the step
     carries no usable histograms — each op's table followed by
-    that op's own best-vs-worst histogram comparison, its
+    that op's own best and worst runs' histogram blocks, drawn
+    with the same shared helper the best/worst view draws them
+    with, so the shape behind the comparison numbers reads as
+    bars as well as numbers, and then by that op's own
+    best-vs-worst histogram comparison, its
     p50/p99 in its worst and best runs' steps, the p99 change
     and the bucket drift, from the same shared helper the
     best/worst view and the trend JSON carry for the op, or a
@@ -919,6 +931,26 @@ def _sweep_trend_lines(runs, window):
                 lines.extend(_best_worst_lines(
                     f"{label} — {step_label} — {op}",
                     op_best, op_worst, op_ops_delta, op_p99_delta))
+                # That op's histogram for its own best and worst
+                # runs — the per-op picks are independent of the
+                # overall picks, so their shapes live here, not
+                # in the step's overall blocks above — drawn
+                # with the same shared helper the --best-worst
+                # view draws them with, so the shape behind the
+                # comparison numbers reads as bars as well as
+                # numbers, best first, then worst. A pick with
+                # no bucket list draws no block; the picks only
+                # exist for steps with usable histograms, so
+                # this is a guard, not a case the chart hits.
+                for pick_label, op_numbers in (
+                        ("best", op_best), ("worst", op_worst)):
+                    histogram = op_numbers.get("histogram")
+                    if histogram is None:
+                        continue
+                    lines.extend(_per_op_histogram_block(
+                        f"#### {label} — {step_label} — {op} — "
+                        f"latency histogram ({pick_label} run)",
+                        {op: histogram}))
                 op_comparison = \
                     _best_worst_sweep_per_op_histogram_comparison(
                         label, step_label, op_best_entry,
@@ -1601,7 +1633,9 @@ def _sweep_trend_entries(runs, window):
             # bucket list on each pick under ``histogram`` —
             # the same per-op sections the Markdown view
             # renders, built from the same shared picks, so
-            # the two views cannot disagree. A step with no
+            # the two views cannot disagree; the Markdown view
+            # draws each pick's best and worst runs' histogram
+            # blocks from those same bucket lists. A step with no
             # usable histograms carries no per-op picks at
             # all, so ``per_op`` is empty then.
             per_op = {}

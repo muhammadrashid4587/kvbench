@@ -1983,6 +1983,100 @@ class TestSweepTrendStepPerOp(unittest.TestCase):
             "best-vs-worst histogram comparison for SET in this "
             "step."])
 
+    def test_step_per_op_histogram_blocks_render(self):
+        # The core of the feature: each op's table in a
+        # sweep-step trend section is followed by that op's own
+        # best and worst runs' histogram blocks — the bar-drawn
+        # shapes behind the comparison numbers, best first,
+        # then worst, drawn with the same shared helper the
+        # --best-worst view draws them with. The first run's SET
+        # tail sits in <= 0.25 ms (100 of 500 samples), the
+        # second run's all in <= 0.1 ms, and SET's best run is
+        # the second run (30,000 vs 20,000 ops/sec) — so the
+        # worst block shows the tail the best block does not.
+        # The blocks sit between the op's table and its
+        # comparison table, in that order.
+        entries = [
+            self._step_record(
+                40000.0,
+                set_buckets=[{"upper_ms": 0.1, "count": 400},
+                             {"upper_ms": 0.25, "count": 100}]),
+            self._step_record(
+                60000.0,
+                set_buckets=[{"upper_ms": 0.1, "count": 500}]),
+        ]
+        text = format_trend(entries)
+        best_heading = (
+            "#### Keyspace sweep — 100 keys — SET — latency "
+            "histogram (best run)")
+        worst_heading = (
+            "#### Keyspace sweep — 100 keys — SET — latency "
+            "histogram (worst run)")
+        self.assertIn(best_heading, text)
+        self.assertIn(worst_heading, text)
+        self.assertIn(
+            "#### Keyspace sweep — 100 keys — GET — latency "
+            "histogram (best run)", text)
+        self.assertIn(
+            "#### Keyspace sweep — 100 keys — GET — latency "
+            "histogram (worst run)", text)
+        # The worst block shows the tail the best block does
+        # not: 100 of 500 SET samples in <= 0.25 ms. The same
+        # bucket line also appears in the step's first-run block
+        # above, so the check is scoped to each op block.
+        best_block = text[text.index(best_heading):
+                          text.index(worst_heading)]
+        worst_block = text[text.index(worst_heading):]
+        self.assertNotIn("- <= 0.25 ms", best_block)
+        self.assertIn("- <= 0.25 ms: 100 (20.0%)", worst_block)
+        self.assertLess(
+            worst_block.index("- <= 0.25 ms: 100 (20.0%)"),
+            worst_block.index(
+                "#### Keyspace sweep — 100 keys — SET histogram "
+                "comparison — best vs worst run"))
+        # Order: the op's table, then the best block, then the
+        # worst block, then the comparison table.
+        self.assertLess(
+            text.index("| Ops/sec | 30,000 | 20,000 | +50.0% |"),
+            text.index(best_heading))
+        self.assertLess(
+            text.index(best_heading), text.index(worst_heading))
+        self.assertLess(
+            text.index(worst_heading),
+            text.index("#### Keyspace sweep — 100 keys — SET "
+                       "histogram comparison — best vs worst run"))
+        # The blocks draw from the same bucket lists the JSON
+        # carries on each pick, so the two views cannot
+        # disagree.
+        step = trend_comparison(entries)["backends"][0][
+            "sweep_trends"][0]
+        self.assertEqual(step["per_op"]["SET"]["best"]["histogram"],
+                         [{"upper_ms": 0.1, "count": 500}])
+        self.assertEqual(step["per_op"]["SET"]["worst"]["histogram"],
+                         [{"upper_ms": 0.1, "count": 400},
+                          {"upper_ms": 0.25, "count": 100}])
+
+    def test_step_per_op_histogram_blocks_single_run(self):
+        # One run of a step is both its best and its worst for
+        # each op too, so both blocks draw — the same shape
+        # twice, best first, then worst — while the comparison
+        # table is still replaced by its note.
+        entries = [self._step_record(50000.0, set_count=500)]
+        text = format_trend(entries)
+        best_heading = (
+            "#### Keyspace sweep — 100 keys — SET — latency "
+            "histogram (best run)")
+        worst_heading = (
+            "#### Keyspace sweep — 100 keys — SET — latency "
+            "histogram (worst run)")
+        self.assertIn(best_heading, text)
+        self.assertIn(worst_heading, text)
+        self.assertLess(
+            text.index(best_heading), text.index(worst_heading))
+        self.assertIn("- <= 0.1 ms: 500 (100.0%)", text)
+        self.assertNotIn(
+            "SET histogram comparison — best vs worst run", text)
+
     def test_all_five_sweep_kinds_render_per_op_histogram_comparison(self):
         entries = [
             self._step_record(40000.0, keys=100, clients=4,

@@ -1733,7 +1733,18 @@ make test
   sweep-step per-op sections — the op's bucket list for its own
   best and worst runs drawn next to its comparison table, like
   the `--best-worst` view draws them, so the shape behind the
-  comparison numbers reads at a glance in the chart too.
+  comparison numbers reads at a glance in the chart too; the
+  trend JSON already carried those bucket lists under
+  `histogram` on each pick since 0.79.0, so no JSON change was
+  needed. Done in 0.81.0.
+  Next: the same best/worst picks in the trend's overall per-op
+  sections — each op's own best and worst runs by that op's
+  ops/sec, with the percentage changes between them and its
+  best and worst runs' histogram blocks next to its
+  first-to-last comparison, like the sweep-step per-op sections
+  draw them since 0.81.0, so an op whose throughput swung
+  mid-window still names the runs that swung it; the
+  first-to-last table and blocks stay as they are.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
