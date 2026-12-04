@@ -124,6 +124,13 @@ and under ``per_op`` in each trend-JSON ``sweep_trends``
 entry, built from the same shared picks, so the two views
 cannot disagree. A step with no usable histograms carries no
 per-op picks at all.
+Since 0.80.0 each of those per-op picks also carries its own
+best-vs-worst histogram comparison — that op's p50/p99 in its
+worst and best runs' steps, the p99 change, and the bucket
+drift — in both the Markdown chart and under
+``histogram_comparison`` on each ``per_op`` pick, built from
+the same shared helper the best/worst view uses for the same
+op's step comparison, so the two views cannot disagree.
 """
 
 import json
@@ -768,7 +775,12 @@ def _sweep_trend_lines(runs, window):
     same shared picks the trend JSON carries for the step, so a
     slow-write step that still won overall still shows up as
     the worst SET step — or no per-op tables, when the step
-    carries no usable histograms.
+    carries no usable histograms — each op's table followed by
+    that op's own best-vs-worst histogram comparison, its
+    p50/p99 in its worst and best runs' steps, the p99 change
+    and the bucket drift, from the same shared helper the
+    best/worst view and the trend JSON carry for the op, or a
+    note naming why there is none.
     """
     lines = []
     for kind, step_key, label, unit in _SWEEP_KINDS:
@@ -887,7 +899,15 @@ def _sweep_trend_lines(runs, window):
             # step — built from the same shared picks the trend
             # JSON carries for the step, so the two views cannot
             # disagree. A step with no usable histograms
-            # carries no per-op tables at all.
+            # carries no per-op tables at all. Each op's table
+            # is followed by that op's own histogram comparison
+            # — its p50/p99 in its worst and best runs' steps,
+            # the p99 change and the bucket drift, from the same
+            # shared helper the best/worst view and the trend
+            # JSON carry for the op, so the table's numbers
+            # agree with the JSON and with the step
+            # comparison's row for the op — or a note naming
+            # why there is none.
             per_op = _trend_sweep_step_per_op_picks(
                 window, kind, step_key, step_value)
             for op in ("SET", "GET", "INCR", "DEL"):
@@ -895,10 +915,28 @@ def _sweep_trend_lines(runs, window):
                 if pick is None:
                     continue
                 (op_best, op_worst, op_ops_delta, op_p99_delta,
-                 _op_best_entry, _op_worst_entry) = pick
+                 op_best_entry, op_worst_entry) = pick
                 lines.extend(_best_worst_lines(
                     f"{label} — {step_label} — {op}",
                     op_best, op_worst, op_ops_delta, op_p99_delta))
+                op_comparison = \
+                    _best_worst_sweep_per_op_histogram_comparison(
+                        label, step_label, op_best_entry,
+                        op_worst_entry,
+                        _sweep_step_entry(op_best_entry, kind,
+                                          step_key, step_value),
+                        _sweep_step_entry(op_worst_entry, kind,
+                                          step_key, step_value),
+                        op)
+                if op_comparison["rows"] is not None:
+                    lines.extend(_histogram_comparison_table_lines(
+                        f"#### {label} — {step_label} — {op} "
+                        "histogram comparison — best vs worst run",
+                        "worst", "best", op_comparison["rows"]))
+                else:
+                    for note in op_comparison["notes"]:
+                        lines.append(f"- {note}")
+                    lines.append("")
             lines.append("")
     return lines
 
@@ -1442,8 +1480,10 @@ def _sweep_trend_entries(runs, window):
     cannot disagree. Each entry also carries the same pick per
     operation type that ran in the step under ``per_op`` —
     each op's best and worst runs by that op's step ops/sec,
-    the percentage changes between them, and the op's
-    histogram bucket list on each pick — the same per-op
+    the percentage changes between them, the op's
+    histogram bucket list on each pick, and that op's own
+    best-vs-worst histogram comparison under
+    ``histogram_comparison`` on each pick — the same per-op
     sections the Markdown view renders, built from the same
     shared picks, so the two views cannot disagree; a step
     with no usable histograms carries an empty ``per_op``.
@@ -1566,8 +1606,8 @@ def _sweep_trend_entries(runs, window):
             # all, so ``per_op`` is empty then.
             per_op = {}
             for op, (op_best, op_worst, op_ops_delta,
-                     op_p99_delta, _op_best_entry,
-                     _op_worst_entry) in \
+                     op_p99_delta, op_best_entry,
+                     op_worst_entry) in \
                     _trend_sweep_step_per_op_picks(
                         window, kind, step_key,
                         step_value).items():
@@ -1576,6 +1616,24 @@ def _sweep_trend_entries(runs, window):
                     "worst": dict(op_worst),
                     "ops_sec_delta_pct": op_ops_delta,
                     "p99_delta_pct": op_p99_delta,
+                    # That op's own best-vs-worst histogram
+                    # comparison — its p50/p99 in its worst and
+                    # best runs' steps, the p99 change and the
+                    # bucket drift, or a note naming why there
+                    # is none — built from the same shared
+                    # helper as the Markdown view's per-op
+                    # comparison table and the best/worst view's
+                    # per-op comparison, so the views cannot
+                    # disagree.
+                    "histogram_comparison":
+                        _best_worst_sweep_per_op_histogram_comparison(
+                            label, step_label, op_best_entry,
+                            op_worst_entry,
+                            _sweep_step_entry(op_best_entry, kind,
+                                              step_key, step_value),
+                            _sweep_step_entry(op_worst_entry, kind,
+                                              step_key, step_value),
+                            op),
                 }
             entry["per_op"] = per_op
             entries.append(entry)
@@ -1621,7 +1679,9 @@ def trend_comparison(entries, limit=20):
     plus the same pick per operation type that ran in the
     step under ``per_op`` on each entry — each op's best and
     worst runs by that op's step ops/sec, with the percentage
-    changes between them — the same per-op sections the
+    changes between them, and that op's own best-vs-worst
+    histogram comparison under ``histogram_comparison`` on
+    each pick — the same per-op sections the
     Markdown chart renders, built from the same shared picks.
     Each backend also carries a ``sweeps`` list — one entry per sweep step
     that ran in the window, with the step's best and worst
@@ -1743,7 +1803,9 @@ def write_trend_json(path, entries, limit=20):
     plus the same pick per operation type that ran in the step
     under ``per_op`` in each sweep-step entry — each op's best
     and worst runs by that op's step ops/sec, with the
-    percentage changes between them — the same per-op sections
+    percentage changes between them, and that op's own
+    best-vs-worst histogram comparison under
+    ``histogram_comparison`` on each pick — the same per-op sections
     the Markdown chart renders.
     """
     comparison = trend_comparison(entries, limit=limit)

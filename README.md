@@ -730,7 +730,9 @@ drawn with the same shared helper as the latest run's block, so
 the two shapes can be read side by side — and the same table
 per operation type that ran in the step, each op's own best and
 worst runs by that op's step ops/sec, with the percentage
-changes between them, so a slow-write step that still won
+changes between them, each op's table followed by that op's own
+best-vs-worst histogram comparison — its p50/p99 in its worst
+and best runs' steps, the p99 change and the bucket drift — so a slow-write step that still won
 overall still shows up as the worst SET step — a keyspace
 step's ops/sec at 100 keys is only ever compared with the same
 step in other runs, so a step that slows down reads at a glance
@@ -789,7 +791,9 @@ draws next to the comparison table, present exactly when the
 chart shows a first-run block — and the same pick per operation
 type that ran in the step under `per_op` on each trend entry —
 each op's best and worst runs by that op's step ops/sec, with
-the percentage changes between them — the same per-step trend sections the Markdown chart
+the percentage changes between them, and that op's own
+best-vs-worst histogram comparison under
+`histogram_comparison` on each pick — the same per-step trend sections the Markdown chart
 renders, built from the same shared helper, so a script reading
 the trend JSON sees what the chart shows for the same step — plus one per-step sweep section per sweep step that ran in the window under `sweeps`:
 the step's best and worst runs by the step's own ops/sec, the
@@ -1712,6 +1716,24 @@ make test
   step's elapsed time, the same derivation the `--best-worst`
   per-op picks use since 0.78.0, and a step with no usable
   histograms carries no per-op sections at all. Done in 0.79.0.
+  Next: the same per-op histogram comparison table in each
+  sweep-step trend section — each op's table in the step's
+  section is followed by that op's own best-vs-worst histogram
+  comparison, that op's p50/p99 in its worst and best runs'
+  steps, the p99 change and the bucket drift, in the Markdown
+  chart and under `histogram_comparison` on each op's pick in
+  the trend-JSON `sweep_trends` entries, built from the same
+  shared helper the `--best-worst` view uses for the same op's
+  step comparison, so the two views cannot disagree and the
+  table's numbers agree with the step comparison's row for the
+  op; a step recorded in only one run in the window, or an op
+  whose best and worst runs are the same run, carries a note
+  naming the reason instead of a table. Done in 0.80.0.
+  Next: each op's best/worst histogram blocks in the trend
+  sweep-step per-op sections — the op's bucket list for its own
+  best and worst runs drawn next to its comparison table, like
+  the `--best-worst` view draws them, so the shape behind the
+  comparison numbers reads at a glance in the chart too.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

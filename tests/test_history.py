@@ -1880,6 +1880,138 @@ class TestSweepTrendStepPerOp(unittest.TestCase):
             self.assertEqual(sorted(step["per_op"]),
                              ["GET", "SET"])
 
+    def test_step_per_op_histogram_comparison_table_renders(self):
+        # The core of the feature: each op's table in a
+        # sweep-step trend section is followed by that op's own
+        # histogram comparison — its p50/p99 in its worst and
+        # best runs' steps, the p99 change and the bucket drift.
+        # The first run's SET tail sits in <= 0.25 ms (400 of
+        # 500 samples in <= 0.1 ms, 100 in <= 0.25 ms), the
+        # second run's all in <= 0.1 ms, and SET's best run is
+        # the second run (30,000 vs 20,000 ops/sec), so the
+        # comparison reads worst -> best: p99 0.250 -> 0.100.
+        entries = [
+            self._step_record(
+                40000.0,
+                set_buckets=[{"upper_ms": 0.1, "count": 400},
+                             {"upper_ms": 0.25, "count": 100}]),
+            self._step_record(
+                60000.0,
+                set_buckets=[{"upper_ms": 0.1, "count": 500}]),
+        ]
+        text = format_trend(entries)
+        self.assertIn(
+            "#### Keyspace sweep — 100 keys — SET histogram "
+            "comparison — best vs worst run", text)
+        self.assertIn(
+            "| SET | 0.100 | 0.100 | 0.250 | 0.100 | -60.0% | "
+            "+20.0 pp (<= 0.1 ms) |", text)
+        self.assertIn(
+            "#### Keyspace sweep — 100 keys — GET histogram "
+            "comparison — best vs worst run", text)
+        self.assertIn(
+            "| GET | 0.100 | 0.100 | 0.100 | 0.100 | +0.0% | "
+            "+0.0 pp (<= 0.1 ms) |", text)
+
+    def test_step_per_op_histogram_comparison_single_run_has_note(self):
+        # One run of a step is both its best and its worst for
+        # each op too, so the per-op tables show 0.0% deltas and
+        # a note names that instead of a comparison table.
+        entries = [self._step_record(50000.0, set_count=500)]
+        text = format_trend(entries)
+        self.assertIn("#### Keyspace sweep — 100 keys — SET", text)
+        self.assertIn(
+            "The best and worst runs for SET in Keyspace sweep — "
+            "100 keys are the same run, so there is no "
+            "best-vs-worst histogram comparison for SET in this "
+            "step.", text)
+        self.assertNotIn(
+            "SET histogram comparison — best vs worst run", text)
+
+    def test_json_step_per_op_histogram_comparison(self):
+        # The core of the JSON side: each sweep_trends entry's
+        # per_op pick carries that op's own histogram comparison
+        # under "histogram_comparison" — the same numbers the
+        # Markdown table shows, so the two views cannot
+        # disagree. The rows flag that the step's p50/p99 are
+        # read off its histogram buckets, not from per-op
+        # percentile fields.
+        entries = [
+            self._step_record(
+                40000.0,
+                set_buckets=[{"upper_ms": 0.1, "count": 400},
+                             {"upper_ms": 0.25, "count": 100}]),
+            self._step_record(
+                60000.0,
+                set_buckets=[{"upper_ms": 0.1, "count": 500}]),
+        ]
+        step = trend_comparison(entries)["backends"][0][
+            "sweep_trends"][0]
+        comparison = step["per_op"]["SET"]["histogram_comparison"]
+        self.assertEqual(comparison["from"], "worst")
+        self.assertEqual(comparison["to"], "best")
+        self.assertEqual(comparison["notes"], [])
+        self.assertTrue(comparison["percentiles_from_histograms"])
+        self.assertEqual(len(comparison["rows"]), 1)
+        row = comparison["rows"][0]
+        self.assertEqual(row["op"], "SET")
+        self.assertEqual(row["p50_from_ms"], 0.1)
+        self.assertEqual(row["p50_to_ms"], 0.1)
+        self.assertEqual(row["p99_from_ms"], 0.25)
+        self.assertEqual(row["p99_to_ms"], 0.1)
+        self.assertAlmostEqual(row["p99_change_pct"], -60.0)
+        self.assertAlmostEqual(row["bucket_drift_pp"], 20.0)
+        self.assertEqual(row["bucket_drift_bucket"], "<= 0.1 ms")
+        # The Markdown view renders the same row from the same
+        # shared helper.
+        self.assertIn(
+            "| SET | 0.100 | 0.100 | 0.250 | 0.100 | -60.0% | "
+            "+20.0 pp (<= 0.1 ms) |", format_trend(entries))
+
+    def test_json_step_per_op_histogram_comparison_single_run_has_note(self):
+        # One run of a step is both its best and its worst for
+        # each op, so the JSON comparison carries a note naming
+        # that instead of rows.
+        entries = [self._step_record(50000.0, set_count=500)]
+        step = trend_comparison(entries)["backends"][0][
+            "sweep_trends"][0]
+        comparison = step["per_op"]["SET"]["histogram_comparison"]
+        self.assertIsNone(comparison["rows"])
+        self.assertEqual(comparison["notes"], [
+            "The best and worst runs for SET in Keyspace sweep — "
+            "100 keys are the same run, so there is no "
+            "best-vs-worst histogram comparison for SET in this "
+            "step."])
+
+    def test_all_five_sweep_kinds_render_per_op_histogram_comparison(self):
+        entries = [
+            self._step_record(40000.0, keys=100, clients=4,
+                              value_size=128, pipeline=5,
+                              mix="90:10"),
+            self._step_record(50000.0, keys=100, clients=4,
+                              value_size=128, pipeline=5,
+                              mix="90:10"),
+        ]
+        text = format_trend(entries)
+        for heading in (
+                "#### Keyspace sweep — 100 keys — SET histogram "
+                "comparison — best vs worst run",
+                "#### Client sweep — 4 clients — SET histogram "
+                "comparison — best vs worst run",
+                "#### Value size sweep — 128 byte values — SET "
+                "histogram comparison — best vs worst run",
+                "#### Pipeline sweep — 5 commands — SET histogram "
+                "comparison — best vs worst run",
+                "#### Mix sweep — 90:10 read:write — SET histogram "
+                "comparison — best vs worst run"):
+            self.assertIn(heading, text)
+        trends = trend_comparison(entries)["backends"][0][
+            "sweep_trends"]
+        self.assertEqual(len(trends), 5)
+        for step in trends:
+            self.assertIsNotNone(
+                step["per_op"]["SET"]["histogram_comparison"]["rows"])
+
 
 class TestPerOpTrendFirstRunHistogram(unittest.TestCase):
     def _two_runs(self, first_set=500, last_set=300):
