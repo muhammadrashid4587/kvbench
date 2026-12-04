@@ -116,6 +116,13 @@ def load_history_baseline(path, selector, workload=None):
     records before 0.43.0 carry none, and a malformed mapping
     is ignored downstream by :func:`compare_results`, so those
     comparisons still render the notes naming the reason.
+    Records since 0.37.0 also carry their sweep steps under
+    ``sweeps`` (one step list per kind that ran), which are
+    passed through under the same keys a JSON report carries
+    per result (``keyspace_sweep``, ``client_sweep`` and the
+    rest), so the sweep-step comparison works the same way as
+    for a report baseline — records before 0.37.0 carry none,
+    and a malformed step list is ignored downstream.
 
     Raises ValueError when the file does not exist, holds no runs,
     the selector is invalid, an index is out of range for a
@@ -202,6 +209,23 @@ def load_history_baseline(path, selector, workload=None):
         # malformed mapping is ignored downstream.
         "histograms_by_op": record.get("histograms_by_op"),
     } for record in chosen]
+    # Sweep steps, when the record carries them (records since
+    # 0.37.0 do, under ``sweeps``): mapped onto the same keys a
+    # JSON report carries per result, so the sweep-step
+    # comparison works the same way as for a report baseline.
+    # Records before 0.37.0 carry none, and a malformed step
+    # list is ignored downstream by :func:`compare_results`.
+    for record, result in zip(chosen, results):
+        sweeps = record.get("sweeps")
+        if not isinstance(sweeps, dict):
+            continue
+        for kind, key in (("keyspace", "keyspace_sweep"),
+                          ("clients", "client_sweep"),
+                          ("value_size", "value_size_sweep"),
+                          ("pipeline", "pipeline_sweep"),
+                          ("mix", "mix_sweep")):
+            if sweeps.get(kind):
+                result[key] = sweeps[kind]
     generated = max(
         (record.get("timestamp") or "" for record in chosen),
         default=None)
@@ -328,6 +352,131 @@ def _per_op_deltas(current_per_op, baseline_per_op):
                 entry["p99_ms"], baseline["p99_ms"]),
         })
     return deltas
+
+
+# Sweep kinds a comparison can compare step by step: (kind,
+# BenchmarkResult attribute, baseline report key, step key). The
+# same kinds the history record carries under ``sweeps``.
+_SWEEP_COMPARE_KINDS = (
+    ("keyspace", "sweep", "keyspace_sweep", "keys"),
+    ("clients", "client_sweep", "client_sweep", "clients"),
+    ("value_size", "value_sweep", "value_size_sweep", "value_size"),
+    ("pipeline", "pipeline_sweep", "pipeline_sweep", "pipeline"),
+    ("mix", "mix_sweep", "mix_sweep", "mix"),
+)
+
+
+def _sweep_steps_or_none(value, step_key):
+    """A baseline sweep step list, or None when it is not one.
+
+    A baseline JSON report carries one step list per sweep kind
+    per result (step value, ops, ops/sec, mean and p99), and a
+    history record carries the same steps under ``sweeps`` since
+    0.37.0; a baseline that ran no sweep of that kind carries
+    none, and a hand-made file may carry something else
+    entirely. Only a non-empty list of dicts with numeric
+    ``ops_per_sec`` and ``p99_ms`` and the step key present
+    passes through — anything else reads as no baseline steps
+    for that kind, instead of crashing the report on a shape it
+    cannot compare.
+    """
+    if not isinstance(value, list) or not value:
+        return None
+    for entry in value:
+        if not isinstance(entry, dict):
+            return None
+        if step_key not in entry:
+            return None
+        if (not isinstance(entry.get("ops_per_sec"), (int, float))
+                or not isinstance(entry.get("p99_ms"), (int, float))):
+            return None
+    return value
+
+
+def _sweep_step_deltas(current_steps, baseline_steps, step_key):
+    """Per-step ops/sec and p99 deltas for one sweep kind.
+
+    ``current_steps`` is this run's step list for the kind (one
+    entry per swept size/count/ratio, with the step value under
+    ``step_key``); ``baseline_steps`` is the validated list from
+    :func:`_sweep_steps_or_none`, or None when the baseline ran
+    no sweep of that kind. Steps are matched by their step value,
+    so a step's ops/sec is only ever compared with the same step
+    in the baseline run. One row per step that ran in the current
+    run, with the current and baseline ops/sec and p99 and the
+    percentage change of each; a step the baseline never ran
+    keeps its current numbers with the baseline fields and
+    deltas None, and a note names it, and a step the baseline
+    ran but this run did not gets a note instead of a row. A
+    baseline with no steps of the kind at all returns no rows
+    and a note saying so instead.
+    """
+    if not baseline_steps:
+        return {"rows": [],
+                "notes": ["the baseline run ran no sweep of this "
+                          "kind, so the sweep steps have nothing "
+                          "to compare against"]}
+    by_step = {step[step_key]: step for step in baseline_steps}
+    current_values = {step[step_key] for step in current_steps}
+    rows = []
+    notes = []
+    for step in current_steps:
+        baseline = by_step.get(step[step_key])
+        if baseline is None:
+            rows.append({
+                "step": step[step_key],
+                "ops_per_sec": step["ops_per_sec"],
+                "baseline_ops_per_sec": None,
+                "ops_sec_delta_pct": None,
+                "p99_ms": step["p99_ms"],
+                "baseline_p99_ms": None,
+                "p99_delta_pct": None,
+            })
+            notes.append(
+                f"step {step[step_key]!r} ran in this run but not "
+                "in the baseline run, so its deltas are n/a")
+            continue
+        rows.append({
+            "step": step[step_key],
+            "ops_per_sec": step["ops_per_sec"],
+            "baseline_ops_per_sec": baseline["ops_per_sec"],
+            "ops_sec_delta_pct": _delta_pct(
+                step["ops_per_sec"], baseline["ops_per_sec"]),
+            "p99_ms": step["p99_ms"],
+            "baseline_p99_ms": baseline["p99_ms"],
+            "p99_delta_pct": _delta_pct(
+                step["p99_ms"], baseline["p99_ms"]),
+        })
+    for value in by_step:
+        if value not in current_values:
+            notes.append(
+                f"step {value!r} ran in the baseline run but not "
+                "in this run, so it has no comparison")
+    return {"rows": rows, "notes": notes}
+
+
+def _sweep_comparison(result, baseline):
+    """Per-step sweep comparisons for one backend, or {}.
+
+    One entry per sweep kind this run swept — keyed ``keyspace``,
+    ``clients``, ``value_size``, ``pipeline`` and ``mix`` — each
+    the ``{"rows", "notes"}`` dict :func:`_sweep_step_deltas`
+    returns for that kind. A kind this run did not sweep gets no
+    entry, so a run with no sweeps compares exactly as before;
+    a kind the baseline never swept still gets an entry, with a
+    note naming the reason instead of rows.
+    """
+    out = {}
+    for kind, attr, baseline_key, step_key in _SWEEP_COMPARE_KINDS:
+        steps = getattr(result, attr, None)
+        if not steps:
+            continue
+        out[kind] = _sweep_step_deltas(
+            steps,
+            _sweep_steps_or_none(baseline.get(baseline_key),
+                                 step_key),
+            step_key)
+    return out
 
 
 def _best_worst_per_op(per_op, current_histograms=None,
@@ -700,7 +849,15 @@ def compare_results(results, baseline_doc, current_workload,
     carries them (JSON reports since 0.32.0 do, and history
     records since 0.43.0 do); a history baseline recorded
     before 0.43.0 or an older report carries none, so the field
-    is None and only the current run's histograms render. Backends
+    is None and only the current run's histograms render. Each
+    entry also carries a per-step sweep comparison under
+    ``sweeps`` for every sweep kind this run swept — one row
+    per step, matched by step value, with the current and
+    baseline ops/sec and p99 and the percentage change of each,
+    so a step that slowed down reads at a glance even when the
+    overall ops/sec moved the other way; a kind the baseline
+    never swept carries a note naming the reason instead of
+    rows, and a run that swept nothing carries {} there. Backends
     present in only one of the two runs are listed as unmatched
     instead of being silently dropped.
     ``source`` is ``"report"`` for a baseline loaded from a JSON
@@ -776,6 +933,14 @@ def compare_results(results, baseline_doc, current_workload,
                     per_op, result.per_op_histograms, baseline_hists),
             "histograms_by_op": result.per_op_histograms,
             "baseline_histograms_by_op": baseline_hists,
+            # Per-step sweep comparisons for every sweep kind this
+            # run swept — one row per step, matched by step value,
+            # with the current and baseline ops/sec and p99 and
+            # the percentage change of each — built by the shared
+            # helper above from the entry's own sweep lists, so
+            # the JSON and Markdown views cannot disagree. A run
+            # that swept nothing carries {} here.
+            "sweeps": _sweep_comparison(result, baseline),
         })
     differences = workload_differences(
         current_workload, baseline_doc.get("workload"))

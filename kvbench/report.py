@@ -1837,6 +1837,91 @@ def _best_worst_op_lines(name, best_worst):
     return lines
 
 
+_SWEEP_COMPARISON_HEADINGS = {
+    "keyspace": "Keyspace sweep",
+    "clients": "Client-count sweep",
+    "value_size": "Value-size sweep",
+    "pipeline": "Pipeline sweep",
+    "mix": "Read:write mix sweep",
+}
+
+
+def _sweep_step_label(kind, value):
+    """The step's label in a sweep comparison table."""
+    if kind == "keyspace":
+        return f"{value:,} keys"
+    if kind == "clients":
+        return f"{value:,} clients"
+    if kind == "value_size":
+        return f"{value:,} bytes"
+    if kind == "pipeline":
+        return f"depth {value}"
+    return str(value)
+
+
+def _sweep_comparison_lines(name, sweeps):
+    """Sweep-step comparison tables for one backend, or [].
+
+    ``sweeps`` is the entry's ``sweeps`` dict from
+    :func:`kvbench.compare.compare_results` — one ``{"rows",
+    "notes"}`` per sweep kind this run swept — so the Markdown
+    tables are rendered from the same dict the JSON report
+    carries and the two views cannot disagree. One table per
+    kind that has rows, with one row per step that ran, matched
+    by step value, with the current and baseline ops/sec and p99
+    and the percentage change of each; a step the baseline never
+    ran shows n/a deltas, and the notes name the steps that have
+    no comparison on either side. A comparison built before
+    0.75.0 carries no ``sweeps`` dict and renders no tables.
+    """
+    if not sweeps:
+        return []
+    lines = []
+    for kind in ("keyspace", "clients", "value_size", "pipeline",
+                 "mix"):
+        section = sweeps.get(kind)
+        if not section:
+            continue
+        rows = section.get("rows") or []
+        if rows:
+            lines += [
+                f"#### {name} — "
+                f"{_SWEEP_COMPARISON_HEADINGS[kind]} vs previous run",
+                "",
+                "| Step | Ops/sec now | Ops/sec prev | Ops/sec Δ | "
+                "p99 now (ms) | p99 prev (ms) | p99 Δ |",
+                "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+            for row in rows:
+                ops_delta = row["ops_sec_delta_pct"]
+                p99_delta = row["p99_delta_pct"]
+                ops_delta_text = (f"{ops_delta:+.1f}%"
+                                  if ops_delta is not None else "n/a")
+                p99_delta_text = (f"{p99_delta:+.1f}%"
+                                  if p99_delta is not None else "n/a")
+                baseline_ops = (
+                    f"{row['baseline_ops_per_sec']:,.0f}"
+                    if row["baseline_ops_per_sec"] is not None
+                    else "n/a")
+                baseline_p99 = (
+                    f"{row['baseline_p99_ms']:.3f}"
+                    if row["baseline_p99_ms"] is not None
+                    else "n/a")
+                lines.append(
+                    f"| {_sweep_step_label(kind, row['step'])} | "
+                    f"{row['ops_per_sec']:,.0f} | "
+                    f"{baseline_ops} | {ops_delta_text} | "
+                    f"{row['p99_ms']:.3f} | {baseline_p99} | "
+                    f"{p99_delta_text} |"
+                )
+            lines.append("")
+        for note in section.get("notes") or []:
+            lines.append(f"- {note}")
+        if section.get("notes"):
+            lines.append("")
+    return lines
+
+
 def _comparison_lines(comparison):
     """Side-by-side comparison section, or [] when no comparison.
 
@@ -1990,6 +2075,12 @@ def _comparison_lines(comparison):
             # carries, so the two views cannot disagree.
             lines += _best_worst_op_lines(
                 entry["name"], entry.get("best_worst"))
+            # Sweep-step comparison tables: one per sweep kind
+            # this run swept, rendered from the entry's own
+            # ``sweeps`` dict, the same one the JSON report
+            # carries, so the two views cannot disagree.
+            lines += _sweep_comparison_lines(
+                entry["name"], entry.get("sweeps"))
         # Per-operation latency histograms per compared backend:
         # the current run's, and the baseline run's when it carries
         # them — a history baseline or a report written before

@@ -11,7 +11,7 @@ from kvbench.bench import BenchmarkResult, Workload
 from kvbench.cli import main
 from kvbench.compare import compare_results, format_verdict, \
     load_baseline, load_history_baseline, workload_differences, \
-    write_comparison_json
+    write_comparison_json, _sweep_step_deltas, _sweep_steps_or_none
 from kvbench.report import _workload_dict, render_json, render_markdown
 from kvbench.stats import histogram
 
@@ -129,7 +129,7 @@ def _baseline_per_op():
 
 def _baseline_doc(name="cinder (127.0.0.1:6379)", ops_per_sec=10_000,
                   p99_ms=0.1, workload=None, generated="2026-11-23T00:00:00+00:00",
-                  histograms_by_op=None, per_op=None):
+                  histograms_by_op=None, per_op=None, sweeps=None):
     result = {
         "name": name,
         "ops": 100,
@@ -151,6 +151,12 @@ def _baseline_doc(name="cinder (127.0.0.1:6379)", ops_per_sec=10_000,
         result["histograms_by_op"] = histograms_by_op
     if per_op is not None:
         result["per_op"] = per_op
+    if sweeps is not None:
+        # Sweep step lists, keyed like a JSON report carries
+        # them per result ("keyspace_sweep", "client_sweep",
+        # ...), so a test can give the baseline a sweep to
+        # compare against.
+        result.update(sweeps)
     return {
         "tool": "kvbench",
         "version": "0.13.0",
@@ -216,7 +222,8 @@ class TestLoadHistoryBaseline(unittest.TestCase):
         return path
 
     def _record(self, backend, ops_per_sec, p99_ms, timestamp,
-                errors=0, workload=None, per_op=None, histograms=None):
+                errors=0, workload=None, per_op=None, histograms=None,
+                sweeps=None):
         record = {
             "tool": "kvbench",
             "version": "0.18.0",
@@ -238,6 +245,8 @@ class TestLoadHistoryBaseline(unittest.TestCase):
             record["per_op"] = per_op
         if histograms is not None:
             record["histograms_by_op"] = histograms
+        if sweeps is not None:
+            record["sweeps"] = sweeps
         return record
 
     def _other_workload(self):
@@ -632,6 +641,219 @@ class TestLoadHistoryBaseline(unittest.TestCase):
                 source="history")
             self.assertTrue(comparison["workload_matches"])
             self.assertEqual(comparison["workload_differences"], [])
+
+
+    def test_history_baseline_passes_through_sweep_steps(self):
+        # A run recorded with a keyspace sweep carries its steps
+        # under "sweeps", and the baseline maps them onto the
+        # same keys a JSON report carries per result, so the
+        # sweep-step comparison works the same way as for a
+        # report baseline.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write_history(tmp, [
+                self._record("cinder (127.0.0.1:6379)", 10_000, 0.10,
+                             "2026-11-23T10:00:00+00:00",
+                             sweeps={
+                                 "keyspace": [
+                                     {"keys": 100, "ops": 100,
+                                      "ops_per_sec": 10_000,
+                                      "mean_ms": 0.10,
+                                      "p99_ms": 0.12},
+                                     {"keys": 1000, "ops": 100,
+                                      "ops_per_sec": 9_000,
+                                      "mean_ms": 0.11,
+                                      "p99_ms": 0.15},
+                                 ],
+                                 "mix": [
+                                     {"mix": "90:10", "ops": 100,
+                                      "ops_per_sec": 11_000,
+                                      "mean_ms": 0.09,
+                                      "p99_ms": 0.11},
+                                 ]}),
+            ])
+            doc = load_history_baseline(path, "latest")
+            result = doc["results"][0]
+            self.assertEqual(
+                result["keyspace_sweep"][0]["keys"], 100)
+            self.assertEqual(
+                result["keyspace_sweep"][0]["ops_per_sec"], 10_000)
+            self.assertEqual(
+                result["keyspace_sweep"][1]["p99_ms"], 0.15)
+            self.assertEqual(result["mix_sweep"][0]["mix"], "90:10")
+            # And the comparison built on it compares the steps.
+            current = _result()
+            current.sweep = [
+                {"keys": 100, "ops": 100, "ops_per_sec": 12_000,
+                 "p99_ms": 0.10},
+                {"keys": 1000, "ops": 100, "ops_per_sec": 9_000,
+                 "p99_ms": 0.15},
+            ]
+            comparison = compare_results(
+                [current], doc, _workload_dict(_workload()),
+                "history.jsonl (history run latest)", source="history")
+            keyspace = comparison["entries"][0]["sweeps"]["keyspace"]
+            self.assertEqual(len(keyspace["rows"]), 2)
+            self.assertAlmostEqual(
+                keyspace["rows"][0]["ops_sec_delta_pct"], 20.0)
+
+    def test_history_record_without_sweeps_has_none(self):
+        # A record before 0.37.0 carries no "sweeps": the
+        # baseline result carries no sweep keys, so a current
+        # sweep run renders the note naming the reason instead
+        # of a table.
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = load_history_baseline(
+                self._history_path(tmp), "latest")
+            result = doc["results"][0]
+            self.assertNotIn("keyspace_sweep", result)
+            current = _result()
+            current.sweep = [{"keys": 100, "ops": 100,
+                              "ops_per_sec": 12_000, "p99_ms": 0.10}]
+            comparison = compare_results(
+                [current], doc, _workload_dict(_workload()),
+                "history.jsonl (history run latest)", source="history")
+            keyspace = comparison["entries"][0]["sweeps"]["keyspace"]
+            self.assertEqual(keyspace["rows"], [])
+            self.assertIn("ran no sweep", keyspace["notes"][0])
+
+
+class TestSweepComparison(unittest.TestCase):
+    def _steps(self, pairs):
+        # (step value, ops/sec, p99) triples in sweep-entry shape.
+        return [{"keys": keys, "ops": 100, "ops_per_sec": ops,
+                 "mean_ms": p99, "p99_ms": p99}
+                for keys, ops, p99 in pairs]
+
+    def test_matching_steps_have_deltas(self):
+        current = self._steps([(100, 12_000, 0.10),
+                               (1000, 9_000, 0.15)])
+        baseline = _sweep_steps_or_none(
+            self._steps([(100, 10_000, 0.12),
+                         (1000, 9_000, 0.15)]), "keys")
+        compared = _sweep_step_deltas(current, baseline, "keys")
+        self.assertEqual(compared["notes"], [])
+        self.assertEqual([row["step"] for row in compared["rows"]],
+                         [100, 1000])
+        first, second = compared["rows"]
+        self.assertEqual(first["baseline_ops_per_sec"], 10_000)
+        self.assertAlmostEqual(first["ops_sec_delta_pct"], 20.0)
+        self.assertEqual(first["baseline_p99_ms"], 0.12)
+        self.assertAlmostEqual(first["p99_delta_pct"], -100 / 6)
+        self.assertAlmostEqual(second["ops_sec_delta_pct"], 0.0)
+        self.assertAlmostEqual(second["p99_delta_pct"], 0.0)
+
+    def test_baseline_without_sweep_has_a_note(self):
+        compared = _sweep_step_deltas(
+            self._steps([(100, 12_000, 0.10)]), None, "keys")
+        self.assertEqual(compared["rows"], [])
+        self.assertEqual(len(compared["notes"]), 1)
+        self.assertIn("ran no sweep", compared["notes"][0])
+
+    def test_step_missing_from_baseline_has_no_delta(self):
+        # The baseline swept 100 keys only: the 1000-key step
+        # keeps its current numbers with the baseline fields and
+        # deltas None, and a note names it.
+        current = self._steps([(100, 12_000, 0.10),
+                               (1000, 9_000, 0.15)])
+        baseline = _sweep_steps_or_none(
+            self._steps([(100, 10_000, 0.12)]), "keys")
+        compared = _sweep_step_deltas(current, baseline, "keys")
+        self.assertAlmostEqual(
+            compared["rows"][0]["ops_sec_delta_pct"], 20.0)
+        missing = compared["rows"][1]
+        self.assertEqual(missing["step"], 1000)
+        self.assertIsNone(missing["baseline_ops_per_sec"])
+        self.assertIsNone(missing["ops_sec_delta_pct"])
+        self.assertIsNone(missing["baseline_p99_ms"])
+        self.assertIsNone(missing["p99_delta_pct"])
+        self.assertEqual(len(compared["notes"]), 1)
+        self.assertIn("1000", compared["notes"][0])
+        self.assertIn("not in the baseline run", compared["notes"][0])
+
+    def test_step_missing_from_current_is_noted(self):
+        # The baseline swept an extra 10000-key step this run
+        # did not: no row for it, but a note names it.
+        current = self._steps([(100, 12_000, 0.10)])
+        baseline = _sweep_steps_or_none(
+            self._steps([(100, 10_000, 0.12),
+                         (10000, 8_000, 0.20)]), "keys")
+        compared = _sweep_step_deltas(current, baseline, "keys")
+        self.assertEqual(len(compared["rows"]), 1)
+        self.assertEqual(len(compared["notes"]), 1)
+        self.assertIn("10000", compared["notes"][0])
+        self.assertIn("not in this run", compared["notes"][0])
+
+    def test_malformed_baseline_steps_are_ignored(self):
+        # A hand-made baseline file may carry anything: a step
+        # list the helper cannot compare reads as no baseline
+        # steps instead of crashing the report.
+        for bad in ([{"keys": 100, "ops_per_sec": 10_000}],
+                    [{"keys": 100, "ops_per_sec": 10_000,
+                      "p99_ms": "fast"}],
+                    [{"ops_per_sec": 10_000, "p99_ms": 0.12}],
+                    "not a list",
+                    [{"keys": 100}]):
+            self.assertIsNone(_sweep_steps_or_none(bad, "keys"))
+            compared = _sweep_step_deltas(
+                self._steps([(100, 12_000, 0.10)]),
+                _sweep_steps_or_none(bad, "keys"), "keys")
+            self.assertEqual(compared["rows"], [])
+            self.assertIn("ran no sweep", compared["notes"][0])
+
+    def test_compare_results_carries_sweep_comparison(self):
+        result = _result()
+        result.sweep = self._steps([(100, 12_000, 0.10),
+                                    (1000, 9_000, 0.15)])
+        result.mix_sweep = [
+            {"mix": "90:10", "ops": 100, "ops_per_sec": 11_000,
+             "p99_ms": 0.11},
+            {"mix": "50:50", "ops": 100, "ops_per_sec": 10_000,
+             "p99_ms": 0.12},
+        ]
+        doc = _baseline_doc(sweeps={
+            "keyspace_sweep": self._steps([(100, 10_000, 0.12),
+                                           (1000, 9_000, 0.15)]),
+            "mix_sweep": [
+                {"mix": "90:10", "ops": 100, "ops_per_sec": 10_000,
+                 "p99_ms": 0.10},
+                {"mix": "50:50", "ops": 100, "ops_per_sec": 10_000,
+                 "p99_ms": 0.12},
+            ]})
+        comparison = compare_results(
+            [result], doc, _workload_dict(_workload()), "prev.json")
+        sweeps = comparison["entries"][0]["sweeps"]
+        self.assertEqual(sorted(sweeps), ["keyspace", "mix"])
+        keyspace = sweeps["keyspace"]
+        self.assertEqual([row["step"] for row in keyspace["rows"]],
+                         [100, 1000])
+        self.assertAlmostEqual(
+            keyspace["rows"][0]["ops_sec_delta_pct"], 20.0)
+        self.assertEqual(keyspace["notes"], [])
+        mix = sweeps["mix"]
+        self.assertEqual([row["step"] for row in mix["rows"]],
+                         ["90:10", "50:50"])
+        self.assertAlmostEqual(
+            mix["rows"][0]["ops_sec_delta_pct"], 10.0)
+        self.assertAlmostEqual(
+            mix["rows"][0]["p99_delta_pct"], 10.0)
+
+    def test_compare_results_without_sweeps_carries_empty_dict(self):
+        # A run that swept nothing compares exactly as before.
+        comparison = compare_results(
+            [_result()], _baseline_doc(),
+            _workload_dict(_workload()), "prev.json")
+        self.assertEqual(comparison["entries"][0]["sweeps"], {})
+
+    def test_compare_results_notes_baseline_without_sweep(self):
+        result = _result()
+        result.sweep = self._steps([(100, 12_000, 0.10)])
+        comparison = compare_results(
+            [result], _baseline_doc(),
+            _workload_dict(_workload()), "prev.json")
+        keyspace = comparison["entries"][0]["sweeps"]["keyspace"]
+        self.assertEqual(keyspace["rows"], [])
+        self.assertEqual(len(keyspace["notes"]), 1)
+        self.assertIn("ran no sweep", keyspace["notes"][0])
 
 
 class TestCompareResults(unittest.TestCase):
@@ -1346,6 +1568,63 @@ class TestComparisonInReports(unittest.TestCase):
             "+100.0% |", text)
         self.assertIn("per-operation p99 / ops-sec delta table", text)
 
+    def test_markdown_sweep_comparison_table(self):
+        result = _result_with_ops()
+        result.sweep = [
+            {"keys": 100, "ops": 100, "ops_per_sec": 12_000,
+             "mean_ms": 0.10, "p99_ms": 0.10},
+            {"keys": 1000, "ops": 100, "ops_per_sec": 9_000,
+             "mean_ms": 0.15, "p99_ms": 0.15},
+        ]
+        comparison = compare_results(
+            [result],
+            _baseline_doc(ops_per_sec=8_000, p99_ms=0.12,
+                          sweeps={"keyspace_sweep": [
+                              {"keys": 100, "ops": 100,
+                               "ops_per_sec": 10_000, "p99_ms": 0.12},
+                              {"keys": 1000, "ops": 100,
+                               "ops_per_sec": 9_000, "p99_ms": 0.15},
+                          ]}),
+            _workload_dict(_workload()), "prev.json")
+        text = render_markdown([result], _workload(),
+                               "kvbench", comparison)
+        self.assertIn(
+            "#### cinder (127.0.0.1:6379) — Keyspace sweep vs "
+            "previous run", text)
+        self.assertIn(
+            "| Step | Ops/sec now | Ops/sec prev | Ops/sec Δ | "
+            "p99 now (ms) | p99 prev (ms) | p99 Δ |", text)
+        # 100 keys: 12,000 now vs 10,000 prev (+20.0%), p99
+        # 0.100 vs 0.120 (-16.7%); 1000 keys unchanged.
+        self.assertIn(
+            "| 100 keys | 12,000 | 10,000 | +20.0% | 0.100 | 0.120 | "
+            "-16.7% |", text)
+        self.assertIn(
+            "| 1,000 keys | 9,000 | 9,000 | +0.0% | 0.150 | 0.150 | "
+            "+0.0% |", text)
+
+    def test_markdown_sweep_baseline_without_sweep_notes_it(self):
+        result = _result_with_ops()
+        result.sweep = [{"keys": 100, "ops": 100,
+                         "ops_per_sec": 12_000, "mean_ms": 0.10,
+                         "p99_ms": 0.10}]
+        comparison = compare_results(
+            [result], _baseline_doc(),
+            _workload_dict(_workload()), "prev.json")
+        text = render_markdown([result], _workload(),
+                               "kvbench", comparison)
+        self.assertNotIn("Keyspace sweep vs previous run", text)
+        self.assertIn("the baseline run ran no sweep of this kind",
+                      text)
+
+    def test_markdown_no_sweep_has_no_sweep_table(self):
+        # A run that swept nothing renders no sweep section at
+        # all, so the comparison reads exactly as before.
+        comparison = self._comparison()
+        text = render_markdown([_result()], _workload(),
+                               "kvbench", comparison)
+        self.assertNotIn("vs previous run", text)
+
     def test_markdown_baseline_without_per_op_notes_it(self):
         comparison = compare_results(
             [_result_with_ops()], _baseline_doc(),
@@ -1756,6 +2035,50 @@ class TestCompareFileCli(unittest.TestCase):
                     for buckets in entry[key].values()
                     for bucket in buckets)
                 self.assertEqual(total, 100)
+
+    def test_compare_file_sweep_steps(self):
+        # Both runs sweep the keyspace, so the comparison
+        # carries a per-step table: each step's ops/sec and p99
+        # against the same step in the baseline run, in both
+        # reports — and the standalone export carries it too,
+        # since it writes the same comparison dict.
+        with tempfile.TemporaryDirectory() as tmp:
+            base_out = os.path.join(tmp, "base.md")
+            code = main(self._argv(["--ops", "100", "--clients", "1",
+                                    "--sweep-keyspace", "10,100",
+                                    "--output", base_out]))
+            self.assertEqual(code, 0)
+            baseline_json = os.path.join(tmp, "base.json")
+            out = os.path.join(tmp, "run.md")
+            export = os.path.join(tmp, "comparison.json")
+            code = main(self._argv(["--ops", "100", "--clients", "1",
+                                    "--sweep-keyspace", "10,100",
+                                    "--output", out,
+                                    "--compare-file", baseline_json,
+                                    "--compare-file-json", export]))
+            self.assertEqual(code, 0)
+            with open(out, encoding="utf-8") as f:
+                text = f.read()
+            name = f"cinder (127.0.0.1:{self.port})"
+            self.assertIn(
+                f"#### {name} — Keyspace sweep vs previous run", text)
+            self.assertIn("| 10 keys |", text)
+            self.assertIn("| 100 keys |", text)
+            parsed = json.loads(open(os.path.join(tmp, "run.json"),
+                                     encoding="utf-8").read())
+            sweeps = parsed["comparison"]["entries"][0]["sweeps"]
+            self.assertEqual(
+                [row["step"]
+                 for row in sweeps["keyspace"]["rows"]],
+                [10, 100])
+            for row in sweeps["keyspace"]["rows"]:
+                self.assertIsNotNone(row["baseline_ops_per_sec"])
+                self.assertIsNotNone(row["ops_sec_delta_pct"])
+                self.assertIsNotNone(row["baseline_p99_ms"])
+                self.assertIsNotNone(row["p99_delta_pct"])
+            with open(export, encoding="utf-8") as f:
+                exported = json.load(f)
+            self.assertEqual(exported, parsed["comparison"])
 
     def test_compare_file_json_end_to_end(self):
         with tempfile.TemporaryDirectory() as tmp:

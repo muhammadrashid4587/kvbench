@@ -978,7 +978,19 @@ a table under the per-op delta table in Markdown, built from the
 same per-op rows and both runs' histograms, so an op that moved
 while another op moved more still shows how its latency shape
 moved; a baseline that carries no per-op histograms renders a
-note naming the reason instead of a table. A comparison with a single op, or two
+note naming the reason instead of a table. A run that swept
+(keyspace, clients, value size, pipeline or mix) also carries a
+per-step sweep comparison for every kind it swept — one row per
+step, matched by step value, with the current and baseline
+ops/sec and p99 and the percentage change of each — under
+`comparison.entries[].sweeps` in JSON and as a table per kind in
+Markdown, so a step that slowed down reads at a glance even when
+the overall ops/sec moved the other way; a history baseline
+compares steps the same way when its record carries them
+(records since 0.37.0 do), a kind the baseline never swept
+carries a note naming the reason instead of rows, and a run that
+swept nothing renders no sweep tables. The regression gate still
+applies to the main run only, not to individual steps. A comparison with a single op, or two
 identical runs, carries a note saying so instead of a spread, and
 a baseline that carries no per-op stats carries a note saying
 there is no best or worst op. A history baseline
@@ -1591,6 +1603,30 @@ make test
   a row add up to the row's overall ops; a backend that never ran
   an op counts 0 there, and a run whose results carry no per-op
   times keeps the old header exactly. Done in 0.74.0.
+  Next: a per-step sweep comparison in the `--compare` output
+  — when a run that swept (keyspace, clients, value size,
+  pipeline or mix) is compared against a baseline that ran
+  the same sweep, each compared backend carries one row per
+  step, matched by step value, with the current and baseline
+  ops/sec and p99 and the percentage change of each, under
+  `comparison.entries[].sweeps` in JSON (one `{"rows",
+  "notes"}` per kind) and as a table per kind under the
+  per-op tables in Markdown, built by one shared helper in
+  `compare.py` from the entry's own sweep lists, so the JSON
+  and Markdown views cannot disagree and a step that slowed
+  down reads at a glance even when the overall ops/sec moved
+  the other way; the `--compare-file-json` and
+  `--compare-history-json` exports carry it too, since they
+  write the same comparison dict, and a history baseline
+  passes its recorded steps through the same way (records
+  since 0.37.0 carry them under `sweeps`), so both baseline
+  kinds compare steps. A kind the baseline never swept
+  carries a note naming the reason instead of rows, a step
+  that ran in only one of the two runs keeps its current
+  numbers with n/a deltas and a note naming it, and a run
+  that swept nothing carries `{}` and renders no tables. The
+  regression gate still applies to the main run only, not to
+  individual steps. Done in 0.75.0.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
