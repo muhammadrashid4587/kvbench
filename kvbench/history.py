@@ -139,6 +139,18 @@ view draws them with, so the shape behind the comparison
 numbers reads as bars as well as numbers; the trend JSON
 already carried those bucket lists under ``histogram`` on each
 pick since 0.79.0, so no JSON change was needed.
+Since 0.82.0 each overall per-op trend section also carries
+the same pick — each op's own best and worst runs by that
+op's ops/sec, with the percentage changes between them and
+the op's histogram bucket list on each pick — in both the
+Markdown chart and under ``best_worst`` on each trend-JSON
+``per_op`` section, built from the same shared picks, so the
+two views cannot disagree and an op whose throughput swung
+mid-window still names the runs that swung it; the Markdown
+draws each pick's best and worst runs' histogram blocks next
+to the op's first-to-last comparison, like the sweep-step
+per-op sections draw them since 0.81.0, and the
+first-to-last table and blocks stay as they are.
 """
 
 import json
@@ -439,11 +451,21 @@ def _per_op_trend_lines(runs, window):
     cannot disagree — followed by the first run's per-op histogram
     block for that op, drawn with the same shared helper as the
     latest run's block, so that op's two shapes can be read side
-    by side next to its comparison. Runs recorded before 0.22.0
+    by side next to its comparison, and by the same best/worst
+    table per operation type — each op's own best and worst runs
+    by that op's ops/sec, with the percentage changes between
+    them, built from the same shared picks the trend JSON carries
+    for the op, so an op whose throughput swung mid-window still
+    names the runs that swung it — each op's table followed by
+    that op's best and worst runs' histogram blocks, drawn with
+    the same shared helper the best/worst view draws them with,
+    so the shape behind the comparison numbers reads as bars as
+    well as numbers. Runs recorded before 0.22.0
     carry no ``per_op`` data and are skipped for these sections;
     an op that never ran in the window gets no section at all.
     """
     lines = []
+    picks = _trend_per_op_picks(window)
     for op in ("SET", "GET", "INCR", "DEL"):
         # The delta is against the previous run that actually ran
         # this op, scanning all runs so a run outside the window
@@ -550,6 +572,37 @@ def _per_op_trend_lines(runs, window):
                     f"#### {op} per-op latency histogram — "
                     f"first run ({first_ts})",
                     {op: first_clean[op]}))
+        # The same best/worst picks for this op — its own best
+        # and worst runs by the op's ops/sec, with the percentage
+        # changes between them — built from the same shared picks
+        # the trend JSON carries for the op, so the two views
+        # cannot disagree and an op whose throughput swung
+        # mid-window still names the runs that swung it — each
+        # followed by that op's best and worst runs' histogram
+        # blocks, drawn with the same shared helper the
+        # best/worst view draws them with, so the shape behind
+        # the comparison numbers reads as bars as well as
+        # numbers, best first, then worst. A pick with no bucket
+        # list draws no block; the picks exist whenever the op
+        # ran, so a run recorded before 0.43.0 simply shows its
+        # table with no block for that pick. The first-to-last
+        # table and blocks above stay as they are.
+        pick = picks.get(op)
+        if pick is not None:
+            (op_best, op_worst, op_ops_delta, op_p99_delta,
+             _op_best_entry, _op_worst_entry) = pick
+            lines.extend(_best_worst_lines(
+                f"{op} — best vs worst run",
+                op_best, op_worst, op_ops_delta, op_p99_delta))
+            for pick_label, op_numbers in (
+                    ("best", op_best), ("worst", op_worst)):
+                histogram = op_numbers.get("histogram")
+                if histogram is None:
+                    continue
+                lines.extend(_per_op_histogram_block(
+                    f"#### {op} — latency histogram "
+                    f"({pick_label} run)",
+                    {op: histogram}))
         lines.append("")
     return lines
 
@@ -1270,7 +1323,12 @@ def format_trend(entries, limit=20):
     drift, from the same shared rows the trend JSON carries —
     and with the first run's per-op histogram block for that op
     next to the comparison table, so that op's two shapes can be
-    read side by side,
+    read side by side, and with the same best/worst table per
+    operation type — each op's own best and worst runs by that
+    op's ops/sec, with the percentage changes between them, each
+    followed by that op's best and worst runs' histogram blocks,
+    so an op whose throughput swung mid-window still names the
+    runs that swung it,
     and the same chart per sweep step (keyspace size, client count,
     value size, pipeline depth, read:write ratio) for the steps
     that ran, so a step's throughput trend reads on its own too,
@@ -1694,7 +1752,14 @@ def trend_comparison(entries, limit=20):
     section's comparison table — present exactly when the
     chart shows a first-run block for that op, so a section
     whose op ran in only one run in the window, or whose
-    first run carries no buckets for the op, carries none.
+    first run carries no buckets for the op, carries none —
+    and the same best/worst picks for that op under
+    ``best_worst`` — the op's own best and worst runs by its
+    ops/sec, with the percentage changes between them and the
+    op's histogram bucket list on each pick — the same picks
+    the Markdown chart renders in the op's section, built
+    from the same shared helper, so a script reading the
+    trend JSON sees what the chart shows for the same op.
     Each backend also carries a ``sweep_trends`` list — one
     entry per sweep step that ran in the window, with the
     step's runs table, sparkline and first-to-last change in
@@ -1743,6 +1808,7 @@ def trend_comparison(entries, limit=20):
         values = [row["ops_per_sec"] for row in overall["runs"]
                   if row["ops_per_sec"] is not None]
         per_op = {}
+        picks = _trend_per_op_picks(window)
         for op in ("SET", "GET", "INCR", "DEL"):
             section = _trend_section_data(
                 runs, window,
@@ -1779,6 +1845,25 @@ def trend_comparison(entries, limit=20):
                     if first_clean is not None and op in first_clean:
                         section["first_histograms_by_op"] = {
                             op: first_clean[op]}
+                # The same best/worst picks for this op — its
+                # own best and worst runs by the op's ops/sec,
+                # with the percentage changes between them and
+                # the op's histogram bucket list on each pick —
+                # the same picks the Markdown chart renders in
+                # the op's section, built from the same shared
+                # helper, so the two views cannot disagree. The
+                # Markdown draws each pick's histogram blocks
+                # from those same bucket lists.
+                if op in picks:
+                    (op_best, op_worst, op_ops_delta,
+                     op_p99_delta, _best_entry,
+                     _worst_entry) = picks[op]
+                    section["best_worst"] = {
+                        "best": dict(op_best),
+                        "worst": dict(op_worst),
+                        "ops_sec_delta_pct": op_ops_delta,
+                        "p99_delta_pct": op_p99_delta,
+                    }
                 per_op[op] = section
         latest = window[-1]
         timestamp = latest.get("timestamp", "")[:19].replace("T", " ")
@@ -1817,7 +1902,12 @@ def write_trend_json(path, entries, limit=20):
     rows as the overall comparison — and the first run's
     per-op histograms for that op under
     ``first_histograms_by_op``, present exactly when the
-    Markdown chart shows a first-run block for the op.
+    Markdown chart shows a first-run block for the op, and the
+    same best/worst picks for that op under ``best_worst`` —
+    the op's own best and worst runs by its ops/sec, with the
+    percentage changes between them and the op's histogram
+    bucket list on each pick — the same picks the Markdown
+    chart renders in the op's section.
     Each backend carries its per-step sweep
     sections under ``sweeps`` — one entry per step that ran in
     the window, with the step's best and worst runs, the deltas,
@@ -2114,6 +2204,67 @@ def _trend_sweep_step_per_op_picks(window, kind, step_key, step_value):
         if op_numbers is None:
             continue
         for op, numbers in op_numbers.items():
+            op_runs.setdefault(op, []).append((entry, numbers))
+    picks = {}
+    for op in ("SET", "GET", "INCR", "DEL"):
+        if op not in op_runs:
+            continue
+        pair = _best_worst_pair(op_runs[op])
+        if pair is None:
+            continue
+        best, worst, ops_delta, p99_delta = pair
+        best_entry = next(entry for entry, numbers in op_runs[op]
+                          if numbers is best)
+        worst_entry = next(entry for entry, numbers in op_runs[op]
+                           if numbers is worst)
+        picks[op] = (best, worst, ops_delta, p99_delta,
+                     best_entry, worst_entry)
+    return picks
+
+
+def _trend_per_op_picks(window):
+    """Per-op best/worst picks for the trend window's overall per-op sections.
+
+    ``window`` is the trend window (oldest first); the picks run
+    over the runs in it that ran each op. Returns ``{op: (best,
+    worst, ops_delta, p99_delta, best_entry, worst_entry)}`` —
+    each op's best and worst runs by that op's ops/sec, with the
+    percentage changes between them and the op's histogram bucket
+    list on each pick — the same picks the Markdown per-op
+    sections render and the trend JSON carries under
+    ``best_worst`` on each ``per_op`` section, built from the
+    same shared :func:`_best_worst_pair` the sweep-step picks
+    and the best/worst view use, so the views cannot disagree.
+    A run recorded before 0.22.0 carries no ``per_op`` data and
+    contributes no pick; a pick whose run carries no buckets for
+    the op carries no ``histogram`` — a run recorded before
+    0.43.0, or one whose recorded histograms are malformed —
+    and the Markdown draws no block for it. An op that ran in
+    only one run in the window has that run as both best and
+    worst, with 0.0% deltas — the same rule the best/worst view
+    uses.
+    """
+    op_runs = {}
+    for entry in window:
+        for op in ("SET", "GET", "INCR", "DEL"):
+            op_entry = (entry.get("per_op") or {}).get(op)
+            if not isinstance(op_entry, dict):
+                continue
+            numbers = _run_numbers(op_entry)
+            if numbers is None:
+                continue
+            # A per-op entry carries no timestamp of its own;
+            # the table shows the run it came from.
+            numbers["timestamp"] = entry.get(
+                "timestamp", "")[:19].replace("T", " ")
+            # The op's histogram lives on the record, not on
+            # the per-op entry — the same buckets the overall
+            # run's map carries for this op, so the per-op
+            # pick's shape cannot disagree with the run's.
+            histograms = _histograms_or_none(
+                entry.get("histograms_by_op"))
+            if histograms is not None and op in histograms:
+                numbers["histogram"] = histograms[op]
             op_runs.setdefault(op, []).append((entry, numbers))
     picks = {}
     for op in ("SET", "GET", "INCR", "DEL"):

@@ -687,6 +687,13 @@ only one run in the window, or whose first or last run that
 ran the op was recorded before 0.43.0, recorded no per-op
 latencies, or carries malformed histograms, renders a note
 naming the reason instead of a table, and no first-run block.
+Each per-op section also ends with that op's own best and
+worst runs by that op's ops/sec, with the percentage changes
+between them, plus its best and worst runs' histogram blocks
+next to its first-to-last comparison, drawn with the same
+shared helper as the best/worst view's blocks, so an op whose
+throughput swung mid-window still names the runs that swung
+it; the first-to-last table and blocks stay as they are.
 Each backend's trend
 also ends with the latest run's per-operation latency
 histograms — the same log-spaced buckets per operation that ran
@@ -772,7 +779,10 @@ last runs that ran it, the p99 change, and the bucket drift,
 or a note naming why there is none), and the first run's
 histograms for that op under `first_histograms_by_op`,
 present exactly when the Markdown chart shows a first-run
-block for the op — the latest run's
+block for the op, and the same best/worst picks for that op
+under `best_worst` — the op's own best and worst runs by its
+ops/sec, with the percentage changes between them and the
+op's histogram bucket list on each pick — the latest run's
 per-operation latency histograms under
 `histograms_by_op` (or a note under `notes` naming why there are
 none), and the per-op histogram comparison between the first and
@@ -1744,7 +1754,18 @@ make test
   first-to-last comparison, like the sweep-step per-op sections
   draw them since 0.81.0, so an op whose throughput swung
   mid-window still names the runs that swung it; the
-  first-to-last table and blocks stay as they are.
+  first-to-last table and blocks stay as they are. Done in
+  0.82.0. Next: the same per-op best-vs-worst histogram
+  comparison table in the trend's overall per-op sections —
+  each op's p50/p99 in its worst and best runs, the p99 change
+  and the bucket drift, in the Markdown chart and under
+  `histogram_comparison` on each op's `best_worst` pick in the
+  trend-JSON `per_op` sections, built from the same shared
+  helper the `--best-worst` view uses for the same op's
+  comparison, so the two views cannot disagree and the
+  table's numbers agree with the section's best/worst row for
+  the op; an op whose best and worst runs are the same run
+  carries a note naming the reason instead of a table.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

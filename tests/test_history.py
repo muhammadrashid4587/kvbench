@@ -2258,6 +2258,155 @@ class TestPerOpTrendFirstRunHistogram(unittest.TestCase):
         })
 
 
+class TestPerOpTrendBestWorst(unittest.TestCase):
+    def _two_runs(self, first_set=500, last_set=300):
+        # The first run's SET shape is first_set samples at
+        # 20_000 ns (the <= 0.1 ms bucket), the last run's
+        # last_set samples at 200_000 ns (the <= 0.25 ms
+        # bucket) — the same op, different counts and buckets,
+        # so the picks and the blocks cannot be mistaken for
+        # each other. SET's best run is the first (20,000 vs
+        # 15,000 ops/sec) while the overall best is the last,
+        # so the per-op picks are independent of the overall
+        # pick; GET and INCR go the other way.
+        workload = _make_workload()
+        first = _make_result(
+            ops=1000, ops_per_sec=40000.0,
+            latencies_by_op={
+                "SET": [20_000] * first_set,
+                "GET": [20_000] * 400,
+                "INCR": [20_000] * 100,
+            })
+        latest = _make_result(
+            ops=1000, ops_per_sec=50000.0,
+            latencies_by_op={
+                "SET": [200_000] * last_set,
+                "GET": [20_000] * 400,
+                "INCR": [20_000] * 100,
+            })
+        return [
+            build_record(first, workload, "kvbench"),
+            build_record(latest, workload, "kvbench"),
+        ]
+
+    def test_per_op_best_worst_table_renders(self):
+        # The core of the feature: each per-op trend section
+        # ends with that op's own best and worst runs by the
+        # op's ops/sec, with the percentage changes between
+        # them — SET's best is the first run (20,000 vs
+        # 15,000 ops/sec, +33.3%), GET's the last (20,000 vs
+        # 16,000, +25.0%) — and with each pick's histogram
+        # block next to the op's first-to-last comparison.
+        text = format_trend(self._two_runs())
+        self.assertIn("#### SET — best vs worst run", text)
+        self.assertIn("#### GET — best vs worst run", text)
+        self.assertIn("#### INCR — best vs worst run", text)
+        self.assertIn(
+            "| Ops/sec | 20,000 | 15,000 | +33.3% |", text)
+        self.assertIn(
+            "| p99 (ms) | 0.020 | 0.200 | -90.0% |", text)
+        self.assertIn(
+            "| Ops/sec | 20,000 | 16,000 | +25.0% |", text)
+        self.assertIn(
+            "#### SET — latency histogram (best run)", text)
+        self.assertIn(
+            "#### SET — latency histogram (worst run)", text)
+        self.assertIn("SET (500 ops)", text)
+        self.assertIn("SET (300 ops)", text)
+        self.assertLess(
+            text.index("#### SET histogram comparison — first vs "
+                       "last run"),
+            text.index("#### SET — best vs worst run"))
+
+    def test_per_op_best_worst_in_trend_json(self):
+        # The trend JSON carries the same picks under
+        # best_worst on each per_op section — each op's own
+        # best and worst runs by that op's ops/sec, the
+        # percentage changes between them, and the op's
+        # histogram bucket list on each pick — so a script
+        # reading the JSON sees what the chart shows. SET's
+        # best run is the first even though the overall best
+        # is the last, so the picks are per-op, not per-run.
+        entries = self._two_runs()
+        per_op = trend_comparison(entries)["backends"][0]["per_op"]
+        set_pick = per_op["SET"]["best_worst"]
+        self.assertEqual(set_pick["best"]["ops_per_sec"], 20000.0)
+        self.assertEqual(set_pick["worst"]["ops_per_sec"], 15000.0)
+        self.assertAlmostEqual(set_pick["ops_sec_delta_pct"],
+                               33.33333333333333)
+        self.assertAlmostEqual(set_pick["p99_delta_pct"], -90.0)
+        self.assertEqual(set_pick["best"]["histogram"],
+                         [{"upper_ms": 0.1, "count": 500}])
+        self.assertEqual(set_pick["worst"]["histogram"],
+                         [{"upper_ms": 0.1, "count": 0},
+                          {"upper_ms": 0.25, "count": 300}])
+        get_pick = per_op["GET"]["best_worst"]
+        self.assertEqual(get_pick["best"]["ops_per_sec"], 20000.0)
+        self.assertEqual(get_pick["worst"]["ops_per_sec"], 16000.0)
+        self.assertAlmostEqual(get_pick["ops_sec_delta_pct"], 25.0)
+        self.assertEqual(get_pick["best"]["histogram"],
+                         [{"upper_ms": 0.1, "count": 400}])
+
+    def test_json_best_worst_agrees_with_markdown(self):
+        # Both views build their per-op picks from the same
+        # shared helper, so the JSON numbers match the
+        # Markdown chart's table rows for the same op.
+        entries = self._two_runs()
+        per_op = trend_comparison(entries)["backends"][0]["per_op"]
+        text = format_trend(entries)
+        set_pick = per_op["SET"]["best_worst"]
+        self.assertIn(
+            f"| Ops/sec | {set_pick['best']['ops_per_sec']:,.0f} "
+            f"| {set_pick['worst']['ops_per_sec']:,.0f} | "
+            f"+{set_pick['ops_sec_delta_pct']:.1f}% |", text)
+        get_pick = per_op["GET"]["best_worst"]
+        self.assertIn(
+            f"| Ops/sec | {get_pick['best']['ops_per_sec']:,.0f} "
+            f"| {get_pick['worst']['ops_per_sec']:,.0f} | "
+            f"+{get_pick['ops_sec_delta_pct']:.1f}% |", text)
+
+    def test_single_run_best_worst_has_zero_deltas(self):
+        # One run in the window ran SET, so it is both its best
+        # and its worst for the op, with 0.0% deltas — the same
+        # rule the best/worst view uses.
+        workload = _make_workload()
+        entries = [
+            build_record(_make_mixed_result(), workload, "kvbench"),
+        ]
+        text = format_trend(entries)
+        self.assertIn("#### SET — best vs worst run", text)
+        self.assertIn(
+            "| Ops/sec | 20,000 | 20,000 | +0.0% |", text)
+        set_pick = trend_comparison(entries)["backends"][0][
+            "per_op"]["SET"]["best_worst"]
+        self.assertEqual(set_pick["best"]["ops_per_sec"],
+                         set_pick["worst"]["ops_per_sec"])
+        self.assertEqual(set_pick["ops_sec_delta_pct"], 0.0)
+        self.assertEqual(set_pick["p99_delta_pct"], 0.0)
+
+    def test_before_0_43_pick_has_table_but_no_block(self):
+        # The first run was recorded before 0.43.0 and carries
+        # no histograms_by_op key: it is still SET's best run
+        # by ops/sec, so the table renders, but it carries no
+        # buckets to draw — the best-run block is missing while
+        # the worst run's block still draws, and the JSON pick
+        # carries a histogram only on the worst side.
+        entries = self._two_runs()
+        del entries[0]["histograms_by_op"]
+        text = format_trend(entries)
+        self.assertIn("#### SET — best vs worst run", text)
+        self.assertNotIn(
+            "#### SET — latency histogram (best run)", text)
+        self.assertIn(
+            "#### SET — latency histogram (worst run)", text)
+        set_pick = trend_comparison(entries)["backends"][0][
+            "per_op"]["SET"]["best_worst"]
+        self.assertNotIn("histogram", set_pick["best"])
+        self.assertEqual(set_pick["worst"]["histogram"],
+                         [{"upper_ms": 0.1, "count": 0},
+                          {"upper_ms": 0.25, "count": 300}])
+
+
 class TestWriteTrend(unittest.TestCase):
     def _entries(self, rates=(40000.0, 50000.0, 60000.0)):
         workload = _make_workload()
