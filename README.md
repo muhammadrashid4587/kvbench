@@ -985,7 +985,19 @@ step, matched by step value, with the current and baseline
 ops/sec and p99 and the percentage change of each — under
 `comparison.entries[].sweeps` in JSON and as a table per kind in
 Markdown, so a step that slowed down reads at a glance even when
-the overall ops/sec moved the other way; a history baseline
+the overall ops/sec moved the other way; each step's row also
+carries a per-op histogram comparison for that step — each op's
+p50 and p99 in the previous and current runs' steps, the p99
+change, and the bucket drift, read off the steps' per-op
+histograms (the p50/p99 are bucket upper edges, since a step
+carries no per-op percentile fields) — under
+`per_op_histogram_comparison` on the row in JSON and as a table
+per step under the sweep table in Markdown, so a step that slowed
+down also shows which op's latency shape moved; a step the
+baseline never ran, or a step that carries no per-op histograms
+(a report written before 0.33.0, or a history record before
+0.49.0), renders a note naming the reason instead of a table.
+A history baseline
 compares steps the same way when its record carries them
 (records since 0.37.0 do), a kind the baseline never swept
 carries a note naming the reason instead of rows, and a run that
@@ -1627,6 +1639,29 @@ make test
   that swept nothing carries `{}` and renders no tables. The
   regression gate still applies to the main run only, not to
   individual steps. Done in 0.75.0.
+  Next: a per-op histogram comparison per sweep step in the
+  `--compare` output — each row of each sweep kind's
+  comparison carries a per-op histogram comparison for that
+  step, each op's p50/p99 in the previous and current runs'
+  steps, the p99 change and the bucket drift, under
+  `per_op_histogram_comparison` on the row in JSON and as a
+  table per step under the sweep table in Markdown, built by
+  the same shared helper in `compare.py` from the steps'
+  per-op histograms, so the JSON and Markdown views cannot
+  disagree and a step that slowed down also shows which op's
+  latency shape moved; the `--compare-file-json` and
+  `--compare-history-json` exports carry it too, since they
+  write the same comparison dict, and a history baseline
+  passes its recorded step histograms through the same way
+  (records since 0.49.0 carry them), so both baseline kinds
+  compare steps per op. A step that ran in only one of the
+  two runs, or a step that carries no per-op histograms (a
+  report written before 0.33.0, or a history record before
+  0.49.0), carries a note naming the reason instead of a
+  table; the p50/p99 are read off the steps' histogram
+  buckets (the upper edge of the bucket holding the
+  percentile rank), and the JSON flags that with
+  `percentiles_from_histograms`. Done in 0.76.0.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

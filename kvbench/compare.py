@@ -44,8 +44,10 @@ import json
 import os
 from datetime import datetime, timezone
 
-from .history import _WORKLOAD_KEYS, load_history
-from .report import _bucket_drift, _histograms_or_none
+from .history import (_WORKLOAD_KEYS, _sweep_step_histograms,
+                      _sweep_step_per_op, load_history)
+from .report import (_bucket_drift, _histogram_comparison_rows_from,
+                     _histograms_or_none)
 
 
 def _parse_history_selector(selector):
@@ -393,6 +395,78 @@ def _sweep_steps_or_none(value, step_key):
     return value
 
 
+# Why a sweep step carries no per-op histograms to compare, in
+# compare-view wording: a report baseline written before 0.33.0
+# carries no step histograms at all, and a history baseline
+# recorded before 0.49.0 carries none either — the reason key is
+# the one :func:`kvbench.history._sweep_step_histograms` returns.
+_SWEEP_STEP_HISTOGRAM_COMPARISON_REASONS = {
+    "before-0.49": "this step carries no per-op histograms (a "
+                   "report written before 0.33.0, or a history "
+                   "record before 0.49.0).",
+    "no-latencies": "this step recorded no per-op latencies, so "
+                    "there are no histograms to show.",
+    "malformed": "the per-op histograms for this step are "
+                 "malformed, so no histograms are shown.",
+}
+
+
+def _sweep_step_histogram_comparison(current_step, baseline_step,
+                                     step_value):
+    """The per-op histogram comparison for one sweep step.
+
+    ``current_step``/``baseline_step`` are the step dicts for
+    the same step value in the two runs; ``step_value`` names
+    the step in the notes. Returns a JSON-serializable dict
+    with ``"from": "prev"`` and ``"to": "now"``: ``rows`` is
+    the shared :func:`_histogram_comparison_rows_from` table —
+    each op's p50/p99 in the previous and current runs' steps,
+    the p99 change, and the bucket drift — with ``notes`` empty
+    and ``percentiles_from_histograms`` True, or ``rows`` None
+    and ``notes`` naming why there is no comparison: one of
+    the steps carries no per-op histograms, recorded no per-op
+    latencies, or carries malformed histograms. The p50/p99 in
+    the rows are read off the steps' histogram buckets (see
+    :func:`kvbench.history._sweep_step_per_op`), because a step
+    carries no per-op percentile fields — the flag says so, so
+    a script reading the JSON does not mistake them for the
+    exact percentiles a whole run's ``per_op`` carries. The
+    Markdown view renders from this same dict, so the two views
+    cannot disagree.
+    """
+    notes = []
+    cleaned = {}
+    for which, step in (("prev", baseline_step),
+                        ("now", current_step)):
+        step_cleaned, reason = _sweep_step_histograms(step)
+        if step_cleaned is not None:
+            cleaned[which] = step_cleaned
+            continue
+        notes.append(
+            f"step {step_value!r} ({which} run): "
+            f"{_SWEEP_STEP_HISTOGRAM_COMPARISON_REASONS[reason]} "
+            "No per-op histogram comparison is shown for this "
+            "step.")
+    if notes:
+        return {
+            "from": "prev",
+            "to": "now",
+            "rows": None,
+            "notes": notes,
+            "percentiles_from_histograms": True,
+        }
+    return {
+        "from": "prev",
+        "to": "now",
+        "rows": _histogram_comparison_rows_from(
+            cleaned["prev"], cleaned["now"],
+            _sweep_step_per_op(cleaned["prev"]),
+            _sweep_step_per_op(cleaned["now"])),
+        "notes": [],
+        "percentiles_from_histograms": True,
+    }
+
+
 def _sweep_step_deltas(current_steps, baseline_steps, step_key):
     """Per-step ops/sec and p99 deltas for one sweep kind.
 
@@ -409,7 +483,14 @@ def _sweep_step_deltas(current_steps, baseline_steps, step_key):
     deltas None, and a note names it, and a step the baseline
     ran but this run did not gets a note instead of a row. A
     baseline with no steps of the kind at all returns no rows
-    and a note saying so instead.
+    and a note saying so instead. Each row also carries a
+    per-op histogram comparison under
+    ``per_op_histogram_comparison`` — each op's p50/p99 in the
+    previous and current runs' steps, the p99 change, and the
+    bucket drift, from the steps' per-op histograms (see
+    :func:`_sweep_step_histogram_comparison`) — or rows None
+    and a note naming why there is none, so a step that slowed
+    down also shows which op's latency shape moved.
     """
     if not baseline_steps:
         return {"rows": [],
@@ -431,6 +512,16 @@ def _sweep_step_deltas(current_steps, baseline_steps, step_key):
                 "p99_ms": step["p99_ms"],
                 "baseline_p99_ms": None,
                 "p99_delta_pct": None,
+                "per_op_histogram_comparison": {
+                    "from": "prev",
+                    "to": "now",
+                    "rows": None,
+                    "notes": [f"step {step[step_key]!r} ran in "
+                              "this run but not in the baseline "
+                              "run, so there is no per-op "
+                              "histogram comparison for this step."],
+                    "percentiles_from_histograms": True,
+                },
             })
             notes.append(
                 f"step {step[step_key]!r} ran in this run but not "
@@ -446,6 +537,9 @@ def _sweep_step_deltas(current_steps, baseline_steps, step_key):
             "baseline_p99_ms": baseline["p99_ms"],
             "p99_delta_pct": _delta_pct(
                 step["p99_ms"], baseline["p99_ms"]),
+            "per_op_histogram_comparison":
+                _sweep_step_histogram_comparison(
+                    step, baseline, step[step_key]),
         })
     for value in by_step:
         if value not in current_values:
@@ -855,9 +949,14 @@ def compare_results(results, baseline_doc, current_workload,
     per step, matched by step value, with the current and
     baseline ops/sec and p99 and the percentage change of each,
     so a step that slowed down reads at a glance even when the
-    overall ops/sec moved the other way; a kind the baseline
-    never swept carries a note naming the reason instead of
-    rows, and a run that swept nothing carries {} there. Backends
+    overall ops/sec moved the other way; each row also carries
+    a per-op histogram comparison for that step — each op's
+    p50/p99 in the previous and current runs' steps, the p99
+    change, and the bucket drift, read off the steps' per-op
+    histograms — so a step that slowed down also shows which
+    op's latency shape moved. A kind the baseline never swept
+    carries a note naming the reason instead of rows, and a run
+    that swept nothing carries {} there. Backends
     present in only one of the two runs are listed as unmatched
     instead of being silently dropped.
     ``source`` is ``"report"`` for a baseline loaded from a JSON

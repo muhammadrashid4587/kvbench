@@ -1871,8 +1871,18 @@ def _sweep_comparison_lines(name, sweeps):
     by step value, with the current and baseline ops/sec and p99
     and the percentage change of each; a step the baseline never
     ran shows n/a deltas, and the notes name the steps that have
-    no comparison on either side. A comparison built before
-    0.75.0 carries no ``sweeps`` dict and renders no tables.
+    no comparison on either side. Each step's table is followed
+    by that step's per-op histogram comparison table — each op's
+    p50/p99 in the previous and current runs' steps, the p99
+    change, and the bucket drift, rendered from the row's own
+    ``per_op_histogram_comparison`` dict, the same one the JSON
+    report carries — so a step that slowed down also shows which
+    op's latency shape moved; a step whose comparison has no
+    rows renders its note instead. A comparison built before
+    0.75.0 carries no ``sweeps`` dict and renders no tables, and
+    a row built before 0.76.0 carries no
+    ``per_op_histogram_comparison`` and renders no per-step
+    table.
     """
     if not sweeps:
         return []
@@ -1915,6 +1925,23 @@ def _sweep_comparison_lines(name, sweeps):
                     f"{p99_delta_text} |"
                 )
             lines.append("")
+            for row in rows:
+                step_comparison = row.get(
+                    "per_op_histogram_comparison")
+                if not step_comparison:
+                    continue
+                step_rows = step_comparison.get("rows")
+                if step_rows:
+                    lines += _histogram_comparison_table_lines(
+                        f"#### {name} — "
+                        f"{_SWEEP_COMPARISON_HEADINGS[kind]} "
+                        f"{_sweep_step_label(kind, row['step'])} — "
+                        "per-op histogram comparison — prev vs now",
+                        "prev", "now", step_rows)
+                for note in step_comparison.get("notes") or []:
+                    lines.append(f"- {note}")
+                if step_comparison.get("notes"):
+                    lines.append("")
         for note in section.get("notes") or []:
             lines.append(f"- {note}")
         if section.get("notes"):
