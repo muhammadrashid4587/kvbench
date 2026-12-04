@@ -116,6 +116,14 @@ built from the same shared picks, so the two views cannot
 disagree. A step record carries no per-op ops/sec, so each
 op's ops/sec is its histogram sample count over the step's
 elapsed time (step ops over step ops/sec).
+Since 0.79.0 each sweep-step trend section also carries the
+same pick per operation type that ran in the step — each op's
+best and worst runs by that op's step ops/sec, with the
+percentage changes between them — in both the Markdown chart
+and under ``per_op`` in each trend-JSON ``sweep_trends``
+entry, built from the same shared picks, so the two views
+cannot disagree. A step with no usable histograms carries no
+per-op picks at all.
 """
 
 import json
@@ -753,7 +761,14 @@ def _sweep_trend_lines(runs, window):
     latest run's block, so the two shapes can be read side by
     side — or no block, when there is no comparison to sit next
     to: a single run's first shape is the latest run's block just
-    above, so there is nothing more to show.
+    above, so there is nothing more to show — and with the same
+    best-vs-worst table per operation type that ran in the step,
+    each op's own best and worst runs by that op's step ops/sec,
+    with the percentage changes between them, built from the
+    same shared picks the trend JSON carries for the step, so a
+    slow-write step that still won overall still shows up as
+    the worst SET step — or no per-op tables, when the step
+    carries no usable histograms.
     """
     lines = []
     for kind, step_key, label, unit in _SWEEP_KINDS:
@@ -865,6 +880,25 @@ def _sweep_trend_lines(runs, window):
             lines.extend(_sweep_step_trend_comparison_lines(
                 label, step_label, window, kind, step_key,
                 step_value))
+            # The same table per operation type that ran in the
+            # step — each op's own best and worst runs by that
+            # op's step ops/sec, so a slow-write step that
+            # still won overall still shows up as the worst SET
+            # step — built from the same shared picks the trend
+            # JSON carries for the step, so the two views cannot
+            # disagree. A step with no usable histograms
+            # carries no per-op tables at all.
+            per_op = _trend_sweep_step_per_op_picks(
+                window, kind, step_key, step_value)
+            for op in ("SET", "GET", "INCR", "DEL"):
+                pick = per_op.get(op)
+                if pick is None:
+                    continue
+                (op_best, op_worst, op_ops_delta, op_p99_delta,
+                 _op_best_entry, _op_worst_entry) = pick
+                lines.extend(_best_worst_lines(
+                    f"{label} — {step_label} — {op}",
+                    op_best, op_worst, op_ops_delta, op_p99_delta))
             lines.append("")
     return lines
 
@@ -1405,7 +1439,15 @@ def _sweep_trend_entries(runs, window):
     the bucket drift, or a note naming why there is none —
     built from the same shared helper as the Markdown view's
     per-step comparison table, so the JSON and Markdown views
-    cannot disagree. Runs recorded before 0.37.0
+    cannot disagree. Each entry also carries the same pick per
+    operation type that ran in the step under ``per_op`` —
+    each op's best and worst runs by that op's step ops/sec,
+    the percentage changes between them, and the op's
+    histogram bucket list on each pick — the same per-op
+    sections the Markdown view renders, built from the same
+    shared picks, so the two views cannot disagree; a step
+    with no usable histograms carries an empty ``per_op``.
+    Runs recorded before 0.37.0
     carry no ``sweeps`` data and contribute no sections; a
     step with no numeric ops/sec in the window gets no
     section at all. A step recorded before 0.49.0, one
@@ -1512,6 +1554,30 @@ def _sweep_trend_entries(runs, window):
                 cleaned, _reason = _sweep_step_histograms(first_step)
                 if cleaned is not None:
                     entry["first_histograms_by_op"] = cleaned
+            # The same pick per operation type that ran in the
+            # step under ``per_op`` — each op's best and worst
+            # runs by that op's step ops/sec, the percentage
+            # changes between them, and the op's histogram
+            # bucket list on each pick under ``histogram`` —
+            # the same per-op sections the Markdown view
+            # renders, built from the same shared picks, so
+            # the two views cannot disagree. A step with no
+            # usable histograms carries no per-op picks at
+            # all, so ``per_op`` is empty then.
+            per_op = {}
+            for op, (op_best, op_worst, op_ops_delta,
+                     op_p99_delta, _op_best_entry,
+                     _op_worst_entry) in \
+                    _trend_sweep_step_per_op_picks(
+                        window, kind, step_key,
+                        step_value).items():
+                per_op[op] = {
+                    "best": dict(op_best),
+                    "worst": dict(op_worst),
+                    "ops_sec_delta_pct": op_ops_delta,
+                    "p99_delta_pct": op_p99_delta,
+                }
+            entry["per_op"] = per_op
             entries.append(entry)
     return entries
 
@@ -1551,7 +1617,12 @@ def trend_comparison(entries, limit=20):
     shows or ``notes`` naming why there is none, plus the
     first run's per-op histograms under
     ``first_histograms_by_op`` on each entry, the same shapes
-    the Markdown chart draws next to the comparison table.
+    the Markdown chart draws next to the comparison table,
+    plus the same pick per operation type that ran in the
+    step under ``per_op`` on each entry — each op's best and
+    worst runs by that op's step ops/sec, with the percentage
+    changes between them — the same per-op sections the
+    Markdown chart renders, built from the same shared picks.
     Each backend also carries a ``sweeps`` list — one entry per sweep step
     that ran in the window, with the step's best and worst
     runs by the step's own ops/sec, the percentage changes
@@ -1668,7 +1739,12 @@ def write_trend_json(path, entries, limit=20):
     sections the Markdown ``--trend`` chart renders, plus the
     first run's per-op histograms under
     ``first_histograms_by_op`` in each sweep-step entry, the
-    same shapes the chart draws next to the comparison table.
+    same shapes the chart draws next to the comparison table,
+    plus the same pick per operation type that ran in the step
+    under ``per_op`` in each sweep-step entry — each op's best
+    and worst runs by that op's step ops/sec, with the
+    percentage changes between them — the same per-op sections
+    the Markdown chart renders.
     """
     comparison = trend_comparison(entries, limit=limit)
     directory = os.path.dirname(os.path.abspath(path))
@@ -1909,6 +1985,55 @@ def _sweep_step_op_numbers(step, timestamp):
             "histogram": buckets,
         }
     return numbers or None
+
+
+def _trend_sweep_step_per_op_picks(window, kind, step_key, step_value):
+    """Per-op best/worst picks for one sweep step in the trend window.
+
+    ``window`` is the trend window (oldest first); the picks run
+    over the runs in it that recorded this step, so a step that
+    stopped running still picks from the runs that measured it.
+    Returns ``{op: (best, worst, ops_delta, p99_delta,
+    best_entry, worst_entry)}`` — each op's best and worst runs
+    by that op's step ops/sec, derived from the step's per-op
+    histograms (see :func:`_sweep_step_op_numbers`), with the
+    percentage changes between them — the same picks the
+    Markdown trend view renders per op and the trend JSON
+    carries under ``per_op`` on the step's ``sweep_trends``
+    entry, so the two views cannot disagree. A step recorded
+    before 0.49.0, one recorded with no per-op latencies, or
+    one whose recorded histograms are malformed carries no
+    per-op picks; an op with no samples in a step's buckets is
+    left out. A step recorded in only one run in the window has
+    that run as both best and worst for each op, with 0.0%
+    deltas — the same rule the best/worst view uses.
+    """
+    op_runs = {}
+    for entry in window:
+        step = _sweep_step_entry(entry, kind, step_key, step_value)
+        if step is None:
+            continue
+        timestamp = entry.get("timestamp", "")[:19].replace("T", " ")
+        op_numbers = _sweep_step_op_numbers(step, timestamp)
+        if op_numbers is None:
+            continue
+        for op, numbers in op_numbers.items():
+            op_runs.setdefault(op, []).append((entry, numbers))
+    picks = {}
+    for op in ("SET", "GET", "INCR", "DEL"):
+        if op not in op_runs:
+            continue
+        pair = _best_worst_pair(op_runs[op])
+        if pair is None:
+            continue
+        best, worst, ops_delta, p99_delta = pair
+        best_entry = next(entry for entry, numbers in op_runs[op]
+                          if numbers is best)
+        worst_entry = next(entry for entry, numbers in op_runs[op]
+                           if numbers is worst)
+        picks[op] = (best, worst, ops_delta, p99_delta,
+                     best_entry, worst_entry)
+    return picks
 
 
 def _best_worst_sweep_histogram_comparison(label, step_label,

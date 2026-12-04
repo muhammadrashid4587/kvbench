@@ -1701,6 +1701,186 @@ class TestSweepStepTrendFirstRunHistogram(unittest.TestCase):
             [{"upper_ms": 0.1, "count": 400}])
 
 
+class TestSweepTrendStepPerOp(unittest.TestCase):
+    def _step_record(self, ops_per_sec, set_count=500,
+                     get_count=400, keys=100, clients=None,
+                     value_size=None, pipeline=None, mix=None,
+                     histograms="real", p99_ms=0.020,
+                     set_buckets=None, get_buckets=None):
+        # One recorded run whose sweep step(s) carry per-op
+        # histograms: SET set_count samples and GET get_count
+        # samples, all in the <= 0.1 ms bucket. ``histograms``
+        # picks the shape under test: "real" (valid bucket
+        # lists), "empty" (no per-op latencies), "malformed"
+        # (a bucket list that is not a list), or "missing" (no
+        # key at all — a run recorded before 0.49.0).
+        # ``set_buckets``/``get_buckets`` replace the
+        # single-bucket lists with explicit ones, so a test can
+        # put the two runs' tails in different buckets.
+        result = _make_result(ops_per_sec=ops_per_sec)
+        step = {"keys": keys, "ops": 1000,
+                "ops_per_sec": ops_per_sec,
+                "mean_ms": 0.020, "p99_ms": p99_ms}
+        if histograms == "real":
+            step["histograms_by_op"] = {
+                "SET": set_buckets or [
+                    {"upper_ms": 0.1, "count": set_count}],
+                "GET": get_buckets or [
+                    {"upper_ms": 0.1, "count": get_count}],
+            }
+        elif histograms == "empty":
+            step["histograms_by_op"] = {}
+        elif histograms == "malformed":
+            step["histograms_by_op"] = {"SET": {}}
+        result.sweep = [step]
+        if clients is not None:
+            client_step = dict(step)
+            client_step["clients"] = clients
+            del client_step["keys"]
+            result.client_sweep = [client_step]
+        if value_size is not None:
+            value_step = dict(step)
+            value_step["value_size"] = value_size
+            del value_step["keys"]
+            result.value_sweep = [value_step]
+        if pipeline is not None:
+            pipeline_step = dict(step)
+            pipeline_step["pipeline"] = pipeline
+            del pipeline_step["keys"]
+            result.pipeline_sweep = [pipeline_step]
+        if mix is not None:
+            mix_step = dict(step)
+            mix_step["mix"] = mix
+            del mix_step["keys"]
+            result.mix_sweep = [mix_step]
+        return build_record(result, _make_workload(), "kvbench")
+
+    def test_step_per_op_tables_render(self):
+        # The core of the feature: each sweep-step trend
+        # section also carries the same table per operation
+        # type that ran in the step — each op's own best and
+        # worst runs by that op's step ops/sec. The fixture's
+        # step runs 1000 ops: at 40,000 ops/sec SET's 500
+        # samples are 20,000 ops/sec and GET's 400 are 16,000;
+        # at 60,000 ops/sec SET's 300 are 18,000 and GET's
+        # 400 are 24,000 — so SET's best run is the run that
+        # lost the step overall, while GET's best is the run
+        # that won it.
+        entries = [
+            self._step_record(40000.0, set_count=500),
+            self._step_record(60000.0, set_count=300),
+        ]
+        text = format_trend(entries)
+        self.assertIn("#### Keyspace sweep — 100 keys — SET", text)
+        self.assertIn("| Ops/sec | 20,000 | 18,000 | +11.1% |", text)
+        self.assertIn("| p99 (ms) | 0.100 | 0.100 | +0.0% |", text)
+        self.assertIn("#### Keyspace sweep — 100 keys — GET", text)
+        self.assertIn("| Ops/sec | 24,000 | 16,000 | +50.0% |", text)
+
+    def test_step_per_op_single_run_has_zero_deltas(self):
+        # One run of a step is both its best and its worst for
+        # each op too, so the per-op tables show 0.0% deltas —
+        # the same rule the best/worst view uses.
+        entries = [self._step_record(50000.0, set_count=500)]
+        text = format_trend(entries)
+        self.assertIn("#### Keyspace sweep — 100 keys — SET", text)
+        self.assertIn("| Ops/sec | 25,000 | 25,000 | +0.0% |", text)
+        self.assertIn("#### Keyspace sweep — 100 keys — GET", text)
+        self.assertIn("| Ops/sec | 20,000 | 20,000 | +0.0% |", text)
+
+    def test_step_per_op_before_0_49_has_no_sections(self):
+        # Both runs' steps were recorded before 0.49.0 and
+        # carry no histograms_by_op key: the step section
+        # names that instead of per-op tables, in the chart,
+        # and the JSON carries an empty per_op.
+        entries = [self._step_record(40000.0, histograms="missing"),
+                   self._step_record(50000.0, histograms="missing")]
+        text = format_trend(entries)
+        self.assertNotIn("Keyspace sweep — 100 keys — SET", text)
+        self.assertNotIn("Keyspace sweep — 100 keys — GET", text)
+        step = trend_comparison(entries)["backends"][0][
+            "sweep_trends"][0]
+        self.assertEqual(step["per_op"], {})
+
+    def test_json_step_per_op_pick_is_per_op_not_per_step(self):
+        # The core of the JSON side: each sweep_trends entry
+        # carries the same pick per operation under "per_op" —
+        # SET's best run is the run that lost the step overall
+        # (20,000 vs 18,000 ops/sec), GET's best is the run
+        # that won it (24,000 vs 16,000) — with the deltas and
+        # the op's histogram bucket list on each pick.
+        entries = [
+            self._step_record(40000.0, set_count=500),
+            self._step_record(60000.0, set_count=300),
+        ]
+        step = trend_comparison(entries)["backends"][0][
+            "sweep_trends"][0]
+        per_op = step["per_op"]
+        self.assertEqual(sorted(per_op), ["GET", "SET"])
+        set_pick = per_op["SET"]
+        self.assertEqual(set_pick["best"]["ops_per_sec"], 20000.0)
+        self.assertEqual(set_pick["worst"]["ops_per_sec"], 18000.0)
+        self.assertAlmostEqual(set_pick["ops_sec_delta_pct"],
+                               11.11111111111111)
+        self.assertAlmostEqual(set_pick["p99_delta_pct"], 0.0)
+        self.assertEqual(set_pick["best"]["histogram"],
+                         [{"upper_ms": 0.1, "count": 500}])
+        self.assertEqual(set_pick["worst"]["histogram"],
+                         [{"upper_ms": 0.1, "count": 300}])
+        get_pick = per_op["GET"]
+        self.assertEqual(get_pick["best"]["ops_per_sec"], 24000.0)
+        self.assertEqual(get_pick["worst"]["ops_per_sec"], 16000.0)
+        self.assertAlmostEqual(get_pick["ops_sec_delta_pct"], 50.0)
+        self.assertEqual(get_pick["best"]["histogram"],
+                         [{"upper_ms": 0.1, "count": 400}])
+
+    def test_json_step_per_op_agrees_with_markdown(self):
+        # Both views build their per-op picks from the same
+        # shared helper, so the JSON numbers match the
+        # Markdown chart's table rows for the same step.
+        entries = [
+            self._step_record(40000.0, set_count=500),
+            self._step_record(60000.0, set_count=300),
+        ]
+        step = trend_comparison(entries)["backends"][0][
+            "sweep_trends"][0]
+        text = format_trend(entries)
+        set_pick = step["per_op"]["SET"]
+        self.assertIn(
+            f"| Ops/sec | {set_pick['best']['ops_per_sec']:,.0f} "
+            f"| {set_pick['worst']['ops_per_sec']:,.0f} | "
+            f"+{set_pick['ops_sec_delta_pct']:.1f}% |", text)
+        get_pick = step["per_op"]["GET"]
+        self.assertIn(
+            f"| Ops/sec | {get_pick['best']['ops_per_sec']:,.0f} "
+            f"| {get_pick['worst']['ops_per_sec']:,.0f} | "
+            f"+{get_pick['ops_sec_delta_pct']:.1f}% |", text)
+
+    def test_all_five_sweep_kinds_render_per_op(self):
+        entries = [
+            self._step_record(40000.0, keys=100, clients=4,
+                              value_size=128, pipeline=5,
+                              mix="90:10"),
+            self._step_record(50000.0, keys=100, clients=4,
+                              value_size=128, pipeline=5,
+                              mix="90:10"),
+        ]
+        text = format_trend(entries)
+        for heading in (
+                "#### Keyspace sweep — 100 keys — SET",
+                "#### Client sweep — 4 clients — SET",
+                "#### Value size sweep — 128 byte values — SET",
+                "#### Pipeline sweep — 5 commands — SET",
+                "#### Mix sweep — 90:10 read:write — SET"):
+            self.assertIn(heading, text)
+        trends = trend_comparison(entries)["backends"][0][
+            "sweep_trends"]
+        self.assertEqual(len(trends), 5)
+        for step in trends:
+            self.assertEqual(sorted(step["per_op"]),
+                             ["GET", "SET"])
+
+
 class TestPerOpTrendFirstRunHistogram(unittest.TestCase):
     def _two_runs(self, first_set=500, last_set=300):
         # The first run's SET shape is first_set samples at

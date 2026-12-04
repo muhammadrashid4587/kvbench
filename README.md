@@ -727,7 +727,11 @@ p99 change, and the bucket drift, built from the same shared
 sweep-step rows the best/worst view already uses, and the first
 run's per-op histogram block next to the comparison table,
 drawn with the same shared helper as the latest run's block, so
-the two shapes can be read side by side — a keyspace
+the two shapes can be read side by side — and the same table
+per operation type that ran in the step, each op's own best and
+worst runs by that op's step ops/sec, with the percentage
+changes between them, so a slow-write step that still won
+overall still shows up as the worst SET step — a keyspace
 step's ops/sec at 100 keys is only ever compared with the same
 step in other runs, so a step that slows down reads at a glance
 even when the overall ops/sec moved the other way, and a step
@@ -782,7 +786,10 @@ the p99 change, and the bucket drift, or a note naming why there
 is none), and the first run's per-op histograms under
 `first_histograms_by_op` — the same shapes the Markdown chart
 draws next to the comparison table, present exactly when the
-chart shows a first-run block — the same per-step trend sections the Markdown chart
+chart shows a first-run block — and the same pick per operation
+type that ran in the step under `per_op` on each trend entry —
+each op's best and worst runs by that op's step ops/sec, with
+the percentage changes between them — the same per-step trend sections the Markdown chart
 renders, built from the same shared helper, so a script reading
 the trend JSON sees what the chart shows for the same step — plus one per-step sweep section per sweep step that ran in the window under `sweeps`:
 the step's best and worst runs by the step's own ops/sec, the
@@ -1692,6 +1699,19 @@ make test
   baseline never ran already has its block in the single-run
   report's per-step section — and a step with no histograms on
   either side keeps its note instead. Done in 0.77.0.
+  Next: the same per-op best/worst picks within a sweep step in
+  the `--trend` output — each sweep-step trend section also
+  carries the same table per operation type that ran in the
+  step, each op's own best and worst runs by that op's step
+  ops/sec, with the percentage changes between them, in the
+  Markdown chart and under `per_op` in each trend-JSON
+  `sweep_trends` entry, built from the same shared picks, so
+  the two views cannot disagree and a slow-write step that
+  still won overall still shows up as the worst SET step; each
+  op's step ops/sec is its histogram sample count over the
+  step's elapsed time, the same derivation the `--best-worst`
+  per-op picks use since 0.78.0, and a step with no usable
+  histograms carries no per-op sections at all. Done in 0.79.0.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
