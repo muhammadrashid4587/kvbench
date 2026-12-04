@@ -1878,7 +1878,15 @@ def _sweep_comparison_lines(name, sweeps):
     ``per_op_histogram_comparison`` dict, the same one the JSON
     report carries — so a step that slowed down also shows which
     op's latency shape moved; a step whose comparison has no
-    rows renders its note instead. A comparison built before
+    rows renders its note instead. Each step's table is followed
+    in turn by the two runs' per-op histogram blocks for that
+    step — the current and baseline runs' shapes drawn with the
+    same shared helper as the main comparison's per-op blocks,
+    from the same dict's ``now_histograms_by_op`` and
+    ``prev_histograms_by_op`` — so the shape move reads as bars
+    as well as numbers; a step with only one side's histograms
+    draws no blocks, and a comparison built before 0.77.0
+    carries no histogram maps and draws none. A comparison built before
     0.75.0 carries no ``sweeps`` dict and renders no tables, and
     a row built before 0.76.0 carries no
     ``per_op_histogram_comparison`` and renders no per-step
@@ -1942,6 +1950,34 @@ def _sweep_comparison_lines(name, sweeps):
                     lines.append(f"- {note}")
                 if step_comparison.get("notes"):
                     lines.append("")
+                # The two runs' per-op histogram blocks for this
+                # step — the same shared helper as the main
+                # comparison's per-op blocks, drawn from the
+                # comparison dict's own ``now_histograms_by_op``
+                # and ``prev_histograms_by_op``, so the shape
+                # move reads as bars as well as numbers next to
+                # the table. A step with only one side's
+                # histograms draws no blocks: a step the baseline
+                # never ran already has its block in the
+                # single-run report's per-step section, and a
+                # step with no histograms on either side has its
+                # note above instead. A comparison built before
+                # 0.77.0 carries no histogram maps and draws no
+                # blocks.
+                now_hists = step_comparison.get(
+                    "now_histograms_by_op")
+                prev_hists = step_comparison.get(
+                    "prev_histograms_by_op")
+                if now_hists and prev_hists:
+                    step_heading = (
+                        f"#### {name} — "
+                        f"{_SWEEP_COMPARISON_HEADINGS[kind]} "
+                        f"{_sweep_step_label(kind, row['step'])} — "
+                        "per-op latency histogram")
+                    lines += _per_op_histogram_block(
+                        f"{step_heading} (now)", now_hists)
+                    lines += _per_op_histogram_block(
+                        f"{step_heading} (prev)", prev_hists)
         for note in section.get("notes") or []:
             lines.append(f"- {note}")
         if section.get("notes"):

@@ -431,8 +431,14 @@ def _sweep_step_histogram_comparison(current_step, baseline_step,
     carries no per-op percentile fields — the flag says so, so
     a script reading the JSON does not mistake them for the
     exact percentiles a whole run's ``per_op`` carries. The
-    Markdown view renders from this same dict, so the two views
-    cannot disagree.
+    dict also carries the two runs' cleaned per-op histograms
+    under ``prev_histograms_by_op`` and
+    ``now_histograms_by_op`` — None for a side with none — so
+    the Markdown view draws the two runs' histogram blocks for
+    the step next to the table, from the same dict the JSON
+    report carries, and a script reading the export sees the
+    shapes the table was built from. The Markdown view renders
+    from this same dict, so the two views cannot disagree.
     """
     notes = []
     cleaned = {}
@@ -454,6 +460,8 @@ def _sweep_step_histogram_comparison(current_step, baseline_step,
             "rows": None,
             "notes": notes,
             "percentiles_from_histograms": True,
+            "prev_histograms_by_op": cleaned.get("prev"),
+            "now_histograms_by_op": cleaned.get("now"),
         }
     return {
         "from": "prev",
@@ -464,6 +472,8 @@ def _sweep_step_histogram_comparison(current_step, baseline_step,
             _sweep_step_per_op(cleaned["now"])),
         "notes": [],
         "percentiles_from_histograms": True,
+        "prev_histograms_by_op": cleaned["prev"],
+        "now_histograms_by_op": cleaned["now"],
     }
 
 
@@ -504,6 +514,7 @@ def _sweep_step_deltas(current_steps, baseline_steps, step_key):
     for step in current_steps:
         baseline = by_step.get(step[step_key])
         if baseline is None:
+            now_cleaned, _reason = _sweep_step_histograms(step)
             rows.append({
                 "step": step[step_key],
                 "ops_per_sec": step["ops_per_sec"],
@@ -521,6 +532,16 @@ def _sweep_step_deltas(current_steps, baseline_steps, step_key):
                               "run, so there is no per-op "
                               "histogram comparison for this step."],
                     "percentiles_from_histograms": True,
+                    # The current run's step histograms ride
+                    # along — the baseline side has none — so a
+                    # script reading the export sees this step's
+                    # shape even though there is nothing to
+                    # compare it against; the Markdown view
+                    # draws no blocks for a one-sided step,
+                    # since the single-run report already draws
+                    # this run's per-step block.
+                    "prev_histograms_by_op": None,
+                    "now_histograms_by_op": now_cleaned,
                 },
             })
             notes.append(

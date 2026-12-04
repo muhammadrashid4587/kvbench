@@ -949,6 +949,26 @@ class TestSweepComparison(unittest.TestCase):
         self.assertAlmostEqual(
             second_rows["GET"]["p99_change_pct"], 0.0)
 
+    def test_matching_steps_carry_both_step_histograms(self):
+        # The same comparison also carries the two runs' cleaned
+        # per-op histograms for the step — the shapes the table
+        # was built from — so the Markdown view can draw the
+        # step's blocks from the same dict and a script reading
+        # the JSON export sees them too.
+        current = self._steps([(100, 12_000, 0.10)])
+        current[0]["histograms_by_op"] = self._step_histograms(
+            100_000, 200_000)
+        baseline = _sweep_steps_or_none(
+            self._steps([(100, 10_000, 0.12)]), "keys")
+        baseline[0]["histograms_by_op"] = self._step_histograms(
+            100_000, 400_000)
+        compared = _sweep_step_deltas(current, baseline, "keys")
+        comp = compared["rows"][0]["per_op_histogram_comparison"]
+        self.assertEqual(comp["now_histograms_by_op"],
+                         self._step_histograms(100_000, 200_000))
+        self.assertEqual(comp["prev_histograms_by_op"],
+                         self._step_histograms(100_000, 400_000))
+
     def test_step_missing_from_baseline_has_no_step_comparison(self):
         # The baseline swept 100 keys only: the 1000-key step
         # carries rows None and a note naming it instead of a
@@ -969,6 +989,13 @@ class TestSweepComparison(unittest.TestCase):
         self.assertEqual(len(missing["notes"]), 1)
         self.assertIn("1000", missing["notes"][0])
         self.assertIn("not in the baseline run", missing["notes"][0])
+        # The current run's step histograms still ride along —
+        # the baseline side has none — so a script reading the
+        # export sees this step's shape even though there is
+        # nothing to compare it against.
+        self.assertEqual(missing["now_histograms_by_op"],
+                         self._step_histograms(100_000, 200_000))
+        self.assertIsNone(missing["prev_histograms_by_op"])
 
     def test_step_without_histograms_has_a_note(self):
         # Neither step carries per-op histograms: the comparison
@@ -983,6 +1010,8 @@ class TestSweepComparison(unittest.TestCase):
         self.assertEqual(len(comp["notes"]), 2)
         self.assertIn("no per-op histograms", comp["notes"][0])
         self.assertIn("no per-op histograms", comp["notes"][1])
+        self.assertIsNone(comp["now_histograms_by_op"])
+        self.assertIsNone(comp["prev_histograms_by_op"])
         # A malformed step histogram reads the same way, on the
         # one side that carries it.
         baseline[0]["histograms_by_op"] = {"SET": "not a list"}
@@ -993,6 +1022,9 @@ class TestSweepComparison(unittest.TestCase):
         self.assertIsNone(comp["rows"])
         self.assertEqual(len(comp["notes"]), 1)
         self.assertIn("malformed", comp["notes"][0])
+        self.assertEqual(comp["now_histograms_by_op"],
+                         self._step_histograms(100_000, 200_000))
+        self.assertIsNone(comp["prev_histograms_by_op"])
 
     def test_compare_results_carries_step_histogram_comparison(self):
         # End to end: the JSON comparison carries the per-step
@@ -1018,6 +1050,26 @@ class TestSweepComparison(unittest.TestCase):
             "Keyspace sweep 100 keys — per-op histogram "
             "comparison — prev vs now", text)
         self.assertIn("| GET |", text)
+        # And the two runs' per-op histogram blocks for the
+        # step, drawn next to the table from the same dict — the
+        # shape move as bars as well as numbers.
+        self.assertIn(
+            "Keyspace sweep 100 keys — per-op latency histogram "
+            "(now)", text)
+        self.assertIn(
+            "Keyspace sweep 100 keys — per-op latency histogram "
+            "(prev)", text)
+        # The JSON report carries the same two shapes, so a
+        # script reading it sees what the Markdown draws.
+        parsed = json.loads(render_json(
+            [result], _workload(), "kvbench",
+            comparison=comparison))
+        json_comp = parsed["comparison"]["entries"][0]["sweeps"][
+            "keyspace"]["rows"][0]["per_op_histogram_comparison"]
+        self.assertEqual(json_comp["now_histograms_by_op"]["GET"],
+                         histogram([200_000] * 50))
+        self.assertEqual(json_comp["prev_histograms_by_op"]["GET"],
+                         histogram([400_000] * 50))
         # A step without histograms renders its note instead.
         result.sweep[0].pop("histograms_by_op")
         comparison = compare_results(
@@ -1027,6 +1079,29 @@ class TestSweepComparison(unittest.TestCase):
         self.assertNotIn("per-op histogram comparison — prev vs now",
                          text)
         self.assertIn("no per-op histograms", text)
+
+    def test_markdown_sweep_step_with_one_sided_histograms_has_no_blocks(self):
+        # The current run's step carries histograms but the
+        # baseline's does not: the comparison is a note, and no
+        # step blocks are drawn — the single-run report already
+        # draws this run's per-step block.
+        result = _result_with_ops()
+        result.sweep = self._steps([(100, 12_000, 0.10)])
+        result.sweep[0]["histograms_by_op"] = \
+            self._step_histograms(100_000, 200_000)
+        steps = self._steps([(100, 10_000, 0.12)])
+        doc = _baseline_doc(sweeps={"keyspace_sweep": steps})
+        comparison = compare_results(
+            [result], doc, _workload_dict(_workload()), "prev.json")
+        text = render_markdown([result], _workload(), "kvbench",
+                               comparison=comparison)
+        self.assertIn("no per-op histograms", text)
+        self.assertNotIn(
+            "Keyspace sweep 100 keys — per-op latency histogram "
+            "(now)", text)
+        self.assertNotIn(
+            "Keyspace sweep 100 keys — per-op latency histogram "
+            "(prev)", text)
 
 
 class TestCompareResults(unittest.TestCase):

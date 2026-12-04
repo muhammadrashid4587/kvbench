@@ -1662,6 +1662,20 @@ make test
   buckets (the upper edge of the bucket holding the
   percentile rank), and the JSON flags that with
   `percentiles_from_histograms`. Done in 0.76.0.
+  Next: the two runs' per-op histogram blocks for each sweep
+  step in the `--compare` output — the current and baseline
+  runs' shapes for the step, drawn with the same shared helper
+  as the main comparison's per-op blocks, next to the step's
+  per-op comparison table, from the step's comparison dict's
+  own `now_histograms_by_op` and `prev_histograms_by_op` in
+  JSON, so the `--compare-file-json` and
+  `--compare-history-json` exports carry them too, since they
+  write the same comparison dict, and a history baseline passes
+  its recorded step histograms through the same way; a step
+  with only one side's histograms draws no blocks — a step the
+  baseline never ran already has its block in the single-run
+  report's per-step section — and a step with no histograms on
+  either side keeps its note instead. Done in 0.77.0.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
