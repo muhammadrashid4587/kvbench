@@ -252,7 +252,8 @@ python -m kvbench.cli --trend --trend-out trend.md
 # same trend chart, written as JSON as well, so a script can
 # read the trend — the runs, the sparkline, the first-to-last
 # change, the per-op sections (each with its own first-to-last
-# histogram comparison) and the per-step sweep sections —
+# histogram comparison) and the per-step sweep sections (each
+# with its own per-op ops/sec and p99 delta table) —
 # without parsing the Markdown chart
 python -m kvbench.cli --trend --trend-json trend.json
 
@@ -748,7 +749,12 @@ per operation type that ran in the step, each op's own best and
 worst runs by that op's step ops/sec, with the percentage
 changes between them, each op's table followed by that op's own
 best-vs-worst histogram comparison — its p50/p99 in its worst
-and best runs' steps, the p99 change and the bucket drift — so a slow-write step that still won
+and best runs' steps, the p99 change and the bucket drift — and
+the step's per-op ops/sec and p99 delta table, first run that
+recorded the step to the last — one row per op that ran in the
+step, with the first and last runs' ops/sec and p99 and the
+percentage change of each, so a step whose throughput moved
+also shows which op moved, not just its tail — so a slow-write step that still won
 overall still shows up as the worst SET step — a keyspace
 step's ops/sec at 100 keys is only ever compared with the same
 step in other runs, so a step that slows down reads at a glance
@@ -814,7 +820,13 @@ type that ran in the step under `per_op` on each trend entry —
 each op's best and worst runs by that op's step ops/sec, with
 the percentage changes between them, and that op's own
 best-vs-worst histogram comparison under
-`histogram_comparison` on each pick — the same per-step trend sections the Markdown chart
+`histogram_comparison` on each pick — and the step's per-op
+ops/sec and p99 deltas, first run that recorded the step to
+the last, under `per_op_deltas` on each trend entry — one row
+per op that ran in the step, with the first and last runs'
+ops/sec and p99 and the percentage change of each, or None
+when the step was recorded in only one run in the window or a
+side carries no usable per-op numbers — the same per-step trend sections the Markdown chart
 renders, built from the same shared helper, so a script reading
 the trend JSON sees what the chart shows for the same step — plus one per-step sweep section per sweep step that ran in the window under `sweeps`:
 the step's best and worst runs by the step's own ops/sec, the
@@ -1827,6 +1839,20 @@ make test
   step the baseline never ran carries its current numbers with
   n/a deltas, and a step with no usable per-op numbers carries
   no table. Done in 0.85.0.
+  Next: the same per-op ops/sec and p99 delta table per sweep step
+  in the `--trend` output — each sweep-step trend section also
+  carries one row per op that ran in the step, with the first and
+  last runs' ops/sec and p99 and the percentage change of each,
+  in the Markdown chart and under `per_op_deltas` in each
+  trend-JSON `sweep_trends` entry, built from the same shared
+  helper the `--compare` output uses for the same step's table,
+  so the JSON and Markdown views cannot disagree and a step
+  whose throughput moved also shows which op moved, not just
+  its tail; a step recorded in only one run in the window, or
+  one with no usable per-op numbers on either side, carries no
+  table — the histogram comparison note already names the
+  reason — and an op the first run never ran carries its
+  current numbers with n/a deltas. Done in 0.86.0.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

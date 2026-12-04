@@ -161,7 +161,8 @@ from datetime import datetime, timezone
 from . import __version__
 from .report import _bucket_drift, _histogram_comparison_rows_from, \
     _histogram_comparison_table_lines, _histogram_percentile, \
-    _histograms_or_none, _histogram_or_none, _per_op_histogram_block
+    _histograms_or_none, _histogram_or_none, _per_op_delta_table_lines, \
+    _per_op_histogram_block
 
 DEFAULT_HISTORY_FILE = os.path.join(
     os.path.expanduser("~"), ".kvbench", "history.jsonl"
@@ -868,7 +869,16 @@ def _sweep_trend_lines(runs, window):
     p50/p99 in its worst and best runs' steps, the p99 change
     and the bucket drift, from the same shared helper the
     best/worst view and the trend JSON carry for the op, or a
-    note naming why there is none.
+    note naming why there is none — and with the step's
+    per-op ops/sec and p99 deltas, first run that recorded
+    the step to the last — one row per op that ran in the
+    step, from the same shared helper the compare view and
+    the trend JSON carry for the step, so a step whose
+    throughput moved also shows which op moved — or no
+    table, when the step was recorded in only one run in the
+    window or a side carries no usable per-op numbers, both
+    cases already named by the histogram comparison note
+    above.
     """
     lines = []
     for kind, step_key, label, unit in _SWEEP_KINDS:
@@ -1045,6 +1055,32 @@ def _sweep_trend_lines(runs, window):
                     for note in op_comparison["notes"]:
                         lines.append(f"- {note}")
                     lines.append("")
+            # The step's per-op ops/sec and p99 deltas, first
+            # run that recorded the step to the last — one row
+            # per op that ran in the step, from the same shared
+            # helper the trend JSON carries for the step, so a
+            # step whose throughput moved also shows which op
+            # moved. A step recorded in only one run in the
+            # window has no first-to-last to compare, and a
+            # step with no usable per-op numbers carries no
+            # table; both cases are already named by the
+            # histogram comparison note above.
+            step_runs = [entry for entry in window
+                         if _sweep_step_entry(
+                             entry, kind, step_key, step_value)
+                         is not None]
+            first_run, last_run = step_runs[0], step_runs[-1]
+            deltas = _sweep_step_first_last_per_op_deltas(
+                first_run, last_run,
+                _sweep_step_entry(first_run, kind, step_key,
+                                  step_value),
+                _sweep_step_entry(last_run, kind, step_key,
+                                  step_value))
+            if deltas is not None:
+                lines += _per_op_delta_table_lines(
+                    f"{label} — {step_label} — per-op p99 / "
+                    "ops-sec deltas (first → last)",
+                    deltas)
             lines.append("")
     return lines
 
@@ -1590,7 +1626,16 @@ def _sweep_trend_entries(runs, window):
     the bucket drift, or a note naming why there is none —
     built from the same shared helper as the Markdown view's
     per-step comparison table, so the JSON and Markdown views
-    cannot disagree. Each entry also carries the same pick per
+    cannot disagree. Each entry also carries the step's
+    per-op ops/sec and p99 deltas, first run that recorded
+    the step to the last, under ``per_op_deltas`` — one row
+    per op that ran in the step, with the first and last
+    runs' ops/sec and p99 and the percentage change of each,
+    from the same shared helper the Markdown view renders
+    for the step, so a step whose throughput moved also
+    shows which op moved; None when the step was recorded in
+    only one run in the window, or a side carries no usable
+    per-op numbers. Each entry also carries the same pick per
     operation type that ran in the step under ``per_op`` —
     each op's best and worst runs by that op's step ops/sec,
     the percentage changes between them, the op's
@@ -1687,6 +1732,20 @@ def _sweep_trend_entries(runs, window):
                 _trend_sweep_step_histogram_comparison(
                     label, step_label, first_run, last_run,
                     first_step,
+                    _sweep_step_entry(last_run, kind, step_key,
+                                      step_value))
+            # The step's per-op ops/sec and p99 deltas, first
+            # run that recorded the step to the last — one row
+            # per op that ran in the step, from the same shared
+            # helper the Markdown view renders for the step, so
+            # a script reading the JSON sees what the chart
+            # shows. None when the step was recorded in only
+            # one run in the window, or a side carries no
+            # usable per-op numbers; the histogram comparison
+            # on the same entry already names the reason.
+            entry["per_op_deltas"] = \
+                _sweep_step_first_last_per_op_deltas(
+                    first_run, last_run, first_step,
                     _sweep_step_entry(last_run, kind, step_key,
                                       step_value))
             # The first run's per-op histograms, next to the
@@ -1793,6 +1852,11 @@ def trend_comparison(entries, limit=20):
     same per-step trend sections the Markdown view renders,
     built from the same shared helper, so a script reading
     the JSON sees what the chart shows — plus the step's
+    first-to-last per-op ops/sec and p99 deltas under
+    ``per_op_deltas`` on each entry, one row per op that ran
+    in the step, or None when the step was recorded in only
+    one run in the window or a side carries no usable
+    per-op numbers — plus the step's
     first-to-last per-op histogram comparison under
     ``histogram_comparison`` on each entry, with ``rows``
     carrying the same per-op numbers the Markdown table
@@ -2548,6 +2612,34 @@ def _trend_sweep_step_histogram_comparison(label, step_label,
         "notes": [],
         "percentiles_from_histograms": True,
     }
+
+
+def _sweep_step_first_last_per_op_deltas(first_entry, last_entry,
+                                         first_step, last_step):
+    """Per-op ops/sec and p99 deltas for one sweep step, first to last run.
+
+    ``first_entry``/``last_entry`` are the first and last runs in
+    the trend window that recorded the step, ``first_step``/
+    ``last_step`` their step dicts (see
+    :func:`_trend_sweep_step_histogram_comparison`). Returns the
+    same row list
+    :func:`kvbench.compare._sweep_step_per_op_deltas` returns for
+    the compare view — one row per op that ran in the last run's
+    step, with the first run's step as the baseline, so an op the
+    first run never ran carries its current numbers with n/a
+    deltas — or None when the first and last runs are the same
+    run (a step recorded in only one run in the window) or a
+    side carries no usable per-op numbers. The Markdown and JSON
+    trend views both build from this one helper, so the two
+    views cannot disagree — and the trend table agrees with the
+    compare view's table for the same two runs, since both come
+    from the same rows. The import is local: compare imports
+    this module, so a top-level import would be circular.
+    """
+    if first_entry is last_entry:
+        return None
+    from .compare import _sweep_step_per_op_deltas
+    return _sweep_step_per_op_deltas(last_step, first_step)
 
 
 def _best_worst_sweep_pairs(runs):

@@ -1547,6 +1547,225 @@ class TestSweepStepTrendComparison(unittest.TestCase):
         self.assertEqual(rows["SET"]["p99_change_pct"], -60.0)
 
 
+class TestSweepStepTrendPerOpDeltas(unittest.TestCase):
+    def _step_record(self, ops_per_sec, set_count=500,
+                     get_count=400, keys=100, clients=None,
+                     value_size=None, pipeline=None, mix=None,
+                     histograms="real", p99_ms=0.020,
+                     set_buckets=None, get_buckets=None):
+        # Same shape as TestSweepStepTrendComparison's helper:
+        # one recorded run whose sweep step(s) carry per-op
+        # histograms — SET set_count samples and GET get_count
+        # samples, all in the <= 0.1 ms bucket — with
+        # ``set_buckets``/``get_buckets`` replacing the
+        # single-bucket lists so a test can put the two runs'
+        # tails in different buckets.
+        result = _make_result(ops_per_sec=ops_per_sec)
+        step = {"keys": keys, "ops": 1000,
+                "ops_per_sec": ops_per_sec,
+                "mean_ms": 0.020, "p99_ms": p99_ms}
+        if histograms == "real":
+            step["histograms_by_op"] = {
+                "SET": set_buckets or [
+                    {"upper_ms": 0.1, "count": set_count}],
+                "GET": get_buckets or [
+                    {"upper_ms": 0.1, "count": get_count}],
+            }
+        elif histograms == "empty":
+            step["histograms_by_op"] = {}
+        elif histograms == "malformed":
+            step["histograms_by_op"] = {"SET": {}}
+        result.sweep = [step]
+        if clients is not None:
+            client_step = dict(step)
+            client_step["clients"] = clients
+            del client_step["keys"]
+            result.client_sweep = [client_step]
+        if value_size is not None:
+            value_step = dict(step)
+            value_step["value_size"] = value_size
+            del value_step["keys"]
+            result.value_sweep = [value_step]
+        if pipeline is not None:
+            pipeline_step = dict(step)
+            pipeline_step["pipeline"] = pipeline
+            del pipeline_step["keys"]
+            result.pipeline_sweep = [pipeline_step]
+        if mix is not None:
+            mix_step = dict(step)
+            mix_step["mix"] = mix
+            del mix_step["keys"]
+            result.mix_sweep = [mix_step]
+        return build_record(result, _make_workload(), "kvbench")
+
+    def _moved_entries(self):
+        # The first run's SET tail sits in the <= 0.25 ms
+        # bucket (p99 0.250) while the last run's stays in
+        # <= 0.1 ms (p99 0.100); GET is identical in both runs.
+        # Elapsed is 1000 / 40000 = 0.025 s first, 1000 /
+        # 60000 s last, so SET runs 20,000 then 30,000
+        # ops/sec and GET 16,000 then 24,000.
+        return [
+            self._step_record(
+                40000.0,
+                set_buckets=[{"upper_ms": 0.1, "count": 400},
+                             {"upper_ms": 0.25, "count": 100}]),
+            self._step_record(
+                60000.0,
+                set_buckets=[{"upper_ms": 0.1, "count": 500}]),
+        ]
+
+    def test_step_trend_per_op_delta_table(self):
+        # The core of the feature: each sweep-step trend
+        # section ends with a per-op ops/sec and p99 delta
+        # table between the first and last runs that recorded
+        # the step — SET reads +50.0% ops/sec with p99 down
+        # 60.0%, GET +50.0% with p99 unchanged — so a step
+        # whose throughput moved also shows which op moved.
+        text = format_trend(self._moved_entries())
+        self.assertIn(
+            "#### Keyspace sweep — 100 keys — per-op p99 / "
+            "ops-sec deltas (first → last)", text)
+        self.assertIn(
+            "| SET | 30,000 | 20,000 | +50.0% | 0.100 | 0.250 | "
+            "-60.0% |", text)
+        self.assertIn(
+            "| GET | 24,000 | 16,000 | +50.0% | 0.100 | 0.100 | "
+            "+0.0% |", text)
+
+    def test_step_trend_per_op_deltas_json_carries_same_rows(self):
+        # The trend JSON carries the same rows under
+        # per_op_deltas on the step's sweep_trends entry — the
+        # same rows the Markdown table shows, built from the
+        # same shared helper, so a script reading the JSON
+        # sees what the chart shows.
+        entries = self._moved_entries()
+        step = trend_comparison(entries)["backends"][0][
+            "sweep_trends"][0]
+        rows = {row["op"]: row for row in step["per_op_deltas"]}
+        self.assertEqual(rows["SET"]["ops"], 500)
+        self.assertEqual(rows["SET"]["ops_per_sec"], 30000.0)
+        self.assertEqual(rows["SET"]["baseline_ops_per_sec"],
+                         20000.0)
+        self.assertEqual(rows["SET"]["ops_sec_delta_pct"], 50.0)
+        self.assertEqual(rows["SET"]["p50_ms"], 0.1)
+        self.assertEqual(rows["SET"]["baseline_p50_ms"], 0.1)
+        self.assertEqual(rows["SET"]["p99_ms"], 0.1)
+        self.assertEqual(rows["SET"]["baseline_p99_ms"], 0.25)
+        self.assertEqual(rows["SET"]["p99_delta_pct"], -60.0)
+        self.assertEqual(rows["GET"]["ops_per_sec"], 24000.0)
+        self.assertEqual(rows["GET"]["baseline_ops_per_sec"],
+                         16000.0)
+        self.assertEqual(rows["GET"]["ops_sec_delta_pct"], 50.0)
+        self.assertEqual(rows["GET"]["p99_delta_pct"], 0.0)
+
+    def test_step_trend_per_op_deltas_all_five_kinds(self):
+        # Every sweep kind's trend section carries its own
+        # delta table — the helper is shared across kinds,
+        # not special-cased per kind.
+        entries = [
+            self._step_record(40000.0, keys=100, clients=4,
+                              value_size=128, pipeline=5,
+                              mix="90:10"),
+            self._step_record(50000.0, keys=100, clients=4,
+                              value_size=128, pipeline=5,
+                              mix="90:10"),
+        ]
+        trends = trend_comparison(entries)["backends"][0][
+            "sweep_trends"]
+        self.assertEqual(len(trends), 5)
+        for step in trends:
+            rows = {row["op"]: row
+                    for row in step["per_op_deltas"]}
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows["SET"]["ops_sec_delta_pct"],
+                             25.0)
+            self.assertEqual(rows["GET"]["ops_sec_delta_pct"],
+                             25.0)
+            self.assertEqual(rows["SET"]["p99_delta_pct"], 0.0)
+        text = format_trend(entries)
+        self.assertEqual(
+            text.count("per-op p99 / ops-sec deltas "
+                       "(first → last)"),
+            5)
+
+    def test_step_trend_per_op_deltas_single_run_is_none(self):
+        # One run recorded the step, so its first and last runs
+        # are the same run: no delta table, in both views — the
+        # histogram comparison note already names that.
+        entries = [self._step_record(50000.0, set_count=500)]
+        text = format_trend(entries)
+        self.assertNotIn("per-op p99 / ops-sec deltas", text)
+        step = trend_comparison(entries)["backends"][0][
+            "sweep_trends"][0]
+        self.assertIsNone(step["per_op_deltas"])
+
+    def test_step_trend_per_op_deltas_before_0_49_is_none(self):
+        # Both runs' steps were recorded before 0.49.0 and
+        # carry no histograms_by_op key: no delta table, in
+        # both views — the histogram notes already name that.
+        entries = [self._step_record(40000.0, histograms="missing"),
+                   self._step_record(50000.0, histograms="missing")]
+        text = format_trend(entries)
+        self.assertNotIn("per-op p99 / ops-sec deltas", text)
+        step = trend_comparison(entries)["backends"][0][
+            "sweep_trends"][0]
+        self.assertIsNone(step["per_op_deltas"])
+
+    def test_step_trend_per_op_deltas_op_missing_in_first_run(self):
+        # The first run's step recorded no SET samples, so the
+        # SET row carries the last run's numbers with n/a
+        # deltas, while GET — which ran in both — reads its
+        # real deltas.
+        first = self._step_record(40000.0)
+        del first["sweeps"]["keyspace"][0]["histograms_by_op"][
+            "SET"]
+        entries = [first, self._step_record(60000.0)]
+        text = format_trend(entries)
+        self.assertIn(
+            "| SET | 30,000 | n/a | n/a | 0.100 | n/a | n/a |",
+            text)
+        self.assertIn(
+            "| GET | 24,000 | 16,000 | +50.0% | 0.100 | 0.100 | "
+            "+0.0% |", text)
+        step = trend_comparison(entries)["backends"][0][
+            "sweep_trends"][0]
+        rows = {row["op"]: row for row in step["per_op_deltas"]}
+        self.assertIsNone(rows["SET"]["baseline_ops_per_sec"])
+        self.assertIsNone(rows["SET"]["ops_sec_delta_pct"])
+        self.assertIsNone(rows["SET"]["baseline_p99_ms"])
+        self.assertIsNone(rows["SET"]["p99_delta_pct"])
+        self.assertEqual(rows["GET"]["ops_sec_delta_pct"], 50.0)
+
+    def test_step_trend_per_op_deltas_skips_runs_without_that_step(self):
+        # The middle run recorded no sweep at all, so the
+        # deltas run between the first and third runs — the
+        # first and last runs that recorded the step — not
+        # between adjacent runs.
+        entries = [
+            self._step_record(
+                40000.0,
+                set_buckets=[{"upper_ms": 0.1, "count": 400},
+                             {"upper_ms": 0.25, "count": 100}]),
+            build_record(_make_result(ops_per_sec=50000.0),
+                         _make_workload(), "kvbench"),
+            self._step_record(
+                60000.0,
+                set_buckets=[{"upper_ms": 0.1, "count": 500}]),
+        ]
+        text = format_trend(entries)
+        self.assertIn(
+            "#### Keyspace sweep — 100 keys — per-op p99 / "
+            "ops-sec deltas (first → last)", text)
+        self.assertIn(
+            "| SET | 30,000 | 20,000 | +50.0% | 0.100 | 0.250 | "
+            "-60.0% |", text)
+        step = trend_comparison(entries)["backends"][0][
+            "sweep_trends"][0]
+        rows = {row["op"]: row for row in step["per_op_deltas"]}
+        self.assertEqual(rows["SET"]["ops_sec_delta_pct"], 50.0)
+
+
 class TestSweepStepTrendFirstRunHistogram(unittest.TestCase):
     def _step_record(self, ops_per_sec, set_count=500,
                      get_count=400, keys=100, clients=None,
