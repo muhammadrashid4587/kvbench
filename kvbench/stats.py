@@ -358,6 +358,31 @@ def time_series(latencies_ns, times_s):
     return buckets
 
 
+def per_op_time_series(times_by_op, n_seconds):
+    """Per-second op counts per operation type.
+
+    ``times_by_op`` maps an op name ("SET", "GET", "INCR", "DEL") to
+    its completion times in seconds since the run started — the same
+    times :func:`time_series` buckets overall. Returns a list of
+    ``{"second": int, "ops_by_op": {op: count}}`` dicts, one per
+    second from 0 through ``n_seconds - 1``, so the counts line up
+    with the overall series by index. Ops that ran no op in a second
+    count 0 there; an op with no times at all is left out of every
+    bucket's map.
+    """
+    buckets = [{"second": s, "ops_by_op": {}}
+               for s in range(max(0, n_seconds))]
+    for op, times in times_by_op.items():
+        if not times:
+            continue
+        for t in times:
+            second = max(0, int(t))
+            if second < len(buckets):
+                by_op = buckets[second]["ops_by_op"]
+                by_op[op] = by_op.get(op, 0) + 1
+    return buckets
+
+
 # Log-spaced bucket upper edges in ms. Latencies above the last edge
 # land in the overflow bucket, whose upper_ms is None.
 HISTOGRAM_EDGES_MS = (

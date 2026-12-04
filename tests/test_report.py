@@ -309,6 +309,52 @@ class TestReport(unittest.TestCase):
         rows = list(csv.DictReader(io.StringIO(render_csv([_result()]))))
         self.assertEqual(rows, [])
 
+    def test_csv_per_op_columns(self):
+        # A result with per-op completion times gains one column per
+        # op that ran, carrying that op's ops in each second; the
+        # per-op counts add up to the overall ops in every row.
+        result = BenchmarkResult(
+            name="cinder", ops=3, elapsed_s=2.5, errors=0,
+            latencies_ns=[1_000_000, 2_000_000, 4_000_000],
+            times_s=[0.2, 0.9, 2.3],
+            times_by_op={"SET": [0.2, 2.3], "GET": [0.9]},
+        )
+        rows = list(csv.DictReader(io.StringIO(render_csv([result]))))
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0]["set_ops"], "1")
+        self.assertEqual(rows[0]["get_ops"], "1")
+        self.assertEqual(rows[1]["set_ops"], "0")
+        self.assertEqual(rows[1]["get_ops"], "0")
+        self.assertEqual(rows[2]["set_ops"], "1")
+        self.assertEqual(rows[2]["get_ops"], "0")
+        for row in rows:
+            self.assertEqual(
+                int(row["set_ops"]) + int(row["get_ops"]),
+                int(row["ops"]))
+
+    def test_csv_per_op_columns_union_across_backends(self):
+        # The columns are the union of ops across results, in
+        # SET/GET/INCR/DEL order; a backend that never ran an op —
+        # or carries no per-op times at all — counts 0 there.
+        with_times = BenchmarkResult(
+            name="cinder", ops=2, elapsed_s=1.0, errors=0,
+            latencies_ns=[1_000_000, 1_000_000],
+            times_s=[0.1, 0.2],
+            times_by_op={"SET": [0.1], "GET": [0.2]},
+        )
+        without_times = BenchmarkResult(
+            name="baseline (dict)", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[500_000], times_s=[0.1],
+        )
+        text = render_csv([with_times, without_times])
+        self.assertTrue(text.startswith(
+            "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
+            "set_ops,get_ops\r\n"))
+        rows = list(csv.DictReader(io.StringIO(text)))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1]["set_ops"], "0")
+        self.assertEqual(rows[1]["get_ops"], "0")
+
     def test_write_csv_round_trip(self):
         import os
         import tempfile

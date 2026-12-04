@@ -17,8 +17,8 @@ import time
 from dataclasses import dataclass, field, replace
 
 from .distribution import ZipfianSampler
-from .stats import attribute_tail, histogram, median, spread_summary, \
-    summarize, time_series
+from .stats import attribute_tail, histogram, median, \
+    per_op_time_series, spread_summary, summarize, time_series
 
 
 def format_duration(seconds):
@@ -264,6 +264,11 @@ class BenchmarkResult:
     # run started. Parallel to latencies_ns: one entry per successful
     # op, in the same order.
     times_s: list = field(default_factory=list)
+    # Per-op completion times (s), keyed by op name ("SET", "GET",
+    # "INCR", "DEL"). Parallel to latencies_by_op: one entry per
+    # successful op of that type, in the same order as that op's
+    # latencies, so the per-second series can be split by op.
+    times_by_op: dict = field(default_factory=dict)
     # Per-op latencies (ns), keyed by op name ("SET", "GET", "INCR",
     # "DEL").
     # Each list holds the same amortized per-op latencies as
@@ -499,6 +504,21 @@ class BenchmarkResult:
         return time_series(self.latencies_ns, self.times_s)
 
     @property
+    def per_op_time_series(self):
+        """Per-second op counts per operation type.
+
+        One ``{"second", "ops_by_op"}`` dict per second of the
+        overall series, so the counts line up with
+        :attr:`time_series` by index. Results built without per-op
+        completion times (e.g. older callers) have no series rather
+        than an error.
+        """
+        if not self.times_s or not self.times_by_op:
+            return []
+        return per_op_time_series(self.times_by_op,
+                                  len(self.time_series))
+
+    @property
     def tail_report(self):
         """Tail-latency attribution for this result.
 
@@ -612,6 +632,7 @@ def run_workload(client_factory, workload, name):
     remainder = workload.ops % workload.clients
     latencies = []
     times = []
+    times_by_op = {}
     latencies_by_op = {}
     latencies_by_key = {}
     latencies_by_client = {}
@@ -647,9 +668,9 @@ def run_workload(client_factory, workload, name):
 
         def run_phase(count, phase_deadline, collect, time_base):
             """Run batches until ``count`` is exhausted or the
-            deadline is reached; return (latencies, times, by_op,
-            by_key, hot, hot_lat, cold_lat, errors, errors_by_op,
-            sample, ops_run).
+            deadline is reached; return (latencies, times,
+            times_by_op, by_op, by_key, hot, hot_lat, cold_lat,
+            errors, errors_by_op, sample, ops_run).
 
             With ``collect`` False this is a warmup phase: batches
             still run against the backend, but no latencies, times,
@@ -660,6 +681,7 @@ def run_workload(client_factory, workload, name):
             """
             local_lat = []
             local_times = []
+            local_times_by_op = {}
             local_by_op = {}
             local_by_key = {}
             local_hot = 0
@@ -761,6 +783,8 @@ def run_workload(client_factory, workload, name):
                     if collect:
                         local_lat.append(per_op_ns)
                         local_times.append(end_s)
+                        local_times_by_op.setdefault(
+                            cmd[0], []).append(end_s)
                         local_by_op.setdefault(cmd[0], []).append(per_op_ns)
                         if workload.hot_keys > 0:
                             local_by_key.setdefault(
@@ -772,7 +796,8 @@ def run_workload(client_factory, workload, name):
                             local_cold_lat.append(per_op_ns)
                 if remaining is not None:
                     remaining -= batch_size
-            return (local_lat, local_times, local_by_op, local_by_key,
+            return (local_lat, local_times, local_times_by_op,
+                    local_by_op, local_by_key,
                     local_hot, local_hot_lat, local_cold_lat,
                     local_errors, local_errors_by_op, local_sample,
                     done)
@@ -780,14 +805,16 @@ def run_workload(client_factory, workload, name):
         try:
             local_warmup = 0
             if warmup_deadline is not None:
-                (_, _, _, _, _, _, _, _, _, _, local_warmup) = run_phase(
+                (_, _, _, _, _, _, _, _, _, _, _, local_warmup) = \
+                    run_phase(
                     None, warmup_deadline, collect=False, time_base=start)
                 # Re-seed so the measured phase draws the same keys
                 # and op mix as a run with no warmup at all.
                 rng = random.Random(workload.seed + thread_index)
-            (local_lat, local_times, local_by_op, local_by_key,
-             local_hot, local_hot_lat, local_cold_lat, local_errors,
-             local_errors_by_op, local_sample, _) = run_phase(
+            (local_lat, local_times, local_times_by_op, local_by_op,
+             local_by_key, local_hot, local_hot_lat, local_cold_lat,
+             local_errors, local_errors_by_op, local_sample, _) = \
+                run_phase(
                 op_count, deadline, collect=True,
                 time_base=measure_start)
         finally:
@@ -795,6 +822,8 @@ def run_workload(client_factory, workload, name):
         with lock:
             latencies.extend(local_lat)
             times.extend(local_times)
+            for op, op_times in local_times_by_op.items():
+                times_by_op.setdefault(op, []).extend(op_times)
             for op, samples in local_by_op.items():
                 latencies_by_op.setdefault(op, []).extend(samples)
             for key, samples in local_by_key.items():
@@ -845,6 +874,7 @@ def run_workload(client_factory, workload, name):
         error_sample=error_sample,
         latencies_ns=latencies,
         times_s=times,
+        times_by_op=times_by_op,
         latencies_by_op=latencies_by_op,
         errors_by_op=errors_by_op,
         latencies_by_key=latencies_by_key,

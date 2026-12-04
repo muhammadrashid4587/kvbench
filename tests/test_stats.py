@@ -2,7 +2,8 @@
 
 import unittest
 
-from kvbench.stats import histogram, percentile, summarize, time_series
+from kvbench.stats import histogram, percentile, per_op_time_series, \
+    summarize, time_series
 
 
 class TestPercentile(unittest.TestCase):
@@ -100,6 +101,28 @@ class TestTimeSeries(unittest.TestCase):
     def test_mismatched_lengths_raise(self):
         with self.assertRaises(ValueError):
             time_series([1_000_000], [0.1, 0.2])
+
+
+class TestPerOpTimeSeries(unittest.TestCase):
+    def test_known_times(self):
+        # SETs in seconds 0 and 2, GETs in second 0 only: second 1
+        # is empty for both, and an op that never ran is left out.
+        series = per_op_time_series(
+            {"SET": [0.2, 0.9, 2.3], "GET": [0.5]}, 3)
+        self.assertEqual(len(series), 3)
+        self.assertEqual(series[0],
+                         {"second": 0, "ops_by_op": {"SET": 2, "GET": 1}})
+        self.assertEqual(series[1],
+                         {"second": 1, "ops_by_op": {}})
+        self.assertEqual(series[2],
+                         {"second": 2, "ops_by_op": {"SET": 1}})
+
+    def test_empty(self):
+        self.assertEqual(per_op_time_series({}, 2),
+                         [{"second": 0, "ops_by_op": {}},
+                          {"second": 1, "ops_by_op": {}}])
+        self.assertEqual(per_op_time_series({"SET": []}, 1),
+                         [{"second": 0, "ops_by_op": {}}])
 
 
 if __name__ == "__main__":

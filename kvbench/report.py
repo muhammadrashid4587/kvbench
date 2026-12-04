@@ -330,6 +330,9 @@ def write_json(results, workload, command_line, path, comparison=None,
 _CSV_HEADER = ("backend", "second", "ops", "ops_per_sec",
                "mean_ms", "max_ms")
 
+# Per-op CSV columns, in the same order the reports list ops.
+_CSV_OP_ORDER = ("SET", "GET", "INCR", "DEL")
+
 
 def render_csv(results):
     """Render per-second throughput as CSV text.
@@ -339,23 +342,37 @@ def render_csv(results):
     covers exactly one second, so ``ops_per_sec`` is the ops
     completed in that second; a row with 0 ops is a stall second.
     Results with no time series (built without completion times)
-    contribute no rows. The output is plain CSV with a header, so
-    it plots directly (e.g. in a spreadsheet or with matplotlib)
-    without parsing the Markdown report.
+    contribute no rows. One column per operation type that ran in
+    any result (``set_ops``, ``get_ops``, ``incr_ops``,
+    ``del_ops``) carries that op's ops in the same second, so
+    per-op throughput over time plots directly too; a result that
+    never ran an op counts 0 there, and when no result carries
+    per-op completion times the columns are absent and the header
+    is exactly the old one. The output is plain CSV with a header,
+    so it plots directly (e.g. in a spreadsheet or with
+    matplotlib) without parsing the Markdown report.
     """
+    ops = [op for op in _CSV_OP_ORDER
+           if any(op in result.times_by_op for result in results)]
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(_CSV_HEADER)
+    writer.writerow(list(_CSV_HEADER) +
+                    [f"{op.lower()}_ops" for op in ops])
     for result in results:
-        for bucket in result.time_series:
-            writer.writerow([
+        per_op = result.per_op_time_series
+        for i, bucket in enumerate(result.time_series):
+            row = [
                 result.name,
                 bucket["second"],
                 bucket["ops"],
                 bucket["ops"],
                 f"{bucket['mean_ms']:.3f}",
                 f"{bucket['max_ms']:.3f}",
-            ])
+            ]
+            by_op = (per_op[i]["ops_by_op"]
+                     if i < len(per_op) else {})
+            row += [by_op.get(op, 0) for op in ops]
+            writer.writerow(row)
     return buf.getvalue()
 
 

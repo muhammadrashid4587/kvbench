@@ -211,6 +211,35 @@ class TestDictBaseline(unittest.TestCase):
         with self.assertRaises(ValueError):
             Workload(ops=10, clients=1, keys=10, pipeline=0)
 
+    def test_per_op_time_series_counts_all_ops(self):
+        # Per-op completion times are recorded alongside the per-op
+        # latencies: same ops, same counts per op, and the per-second
+        # per-op counts add up to the overall series.
+        workload = Workload(ops=200, clients=4, keys=20, value_size=8)
+        result = run_workload(DictClient, workload, "baseline (dict)")
+        self.assertEqual(set(result.times_by_op),
+                         set(result.latencies_by_op))
+        for op, op_times in result.times_by_op.items():
+            self.assertEqual(len(op_times),
+                             len(result.latencies_by_op[op]))
+        self.assertEqual(
+            sum(len(t) for t in result.times_by_op.values()), 200)
+        per_op = result.per_op_time_series
+        self.assertEqual(len(per_op), len(result.time_series))
+        for bucket, per_op_bucket in zip(result.time_series, per_op):
+            self.assertEqual(
+                sum(per_op_bucket["ops_by_op"].values()),
+                bucket["ops"])
+
+    def test_per_op_time_series_read_only_mix(self):
+        # A read-only mix records GET times only: no SET column data.
+        workload = Workload(ops=100, clients=2, keys=20, value_size=8,
+                            set_weight=0, get_weight=100, incr_weight=0,
+                            del_weight=0)
+        result = run_workload(DictClient, workload, "baseline (dict)")
+        self.assertEqual(set(result.times_by_op), {"GET"})
+        self.assertEqual(len(result.times_by_op["GET"]), 100)
+
 
 class TestDelOp(unittest.TestCase):
     def test_del_in_mix_ratio(self):

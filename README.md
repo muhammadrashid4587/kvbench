@@ -304,7 +304,9 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 python -m kvbench.cli --ops 20000 --clients 4 \
     --slo-preset slo.json
 
-# also write a per-second throughput CSV for plotting
+# also write a per-second throughput CSV for plotting, with one
+# column per op that ran (set_ops, get_ops, incr_ops, del_ops)
+# carrying that op's ops in each second
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -460,7 +462,9 @@ first),
 (default: same name as `--output` with a `.json` extension),
 `--csv` (write a per-second throughput CSV alongside the reports:
 one row per backend per second with ops, ops/sec, mean and max
-latency — see below),
+latency, plus one column per operation type that ran
+(`set_ops`, `get_ops`, `incr_ops`, `del_ops`) carrying that op's
+ops in the same second — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
 default `~/.kvbench/history.jsonl`), `--show-history` (print the
@@ -1367,7 +1371,11 @@ carries the same series per result under `time_series`.
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
-ops_per_sec,mean_ms,max_ms`. Each row covers exactly one second, so
+ops_per_sec,mean_ms,max_ms`, plus one column per operation type
+that ran in any result (`set_ops,get_ops,incr_ops,del_ops`)
+carrying that op's ops in the same second, so per-op throughput
+over time plots directly too; a backend that never ran an op
+counts 0 there. Each row covers exactly one second, so
 `ops_per_sec` is the ops completed in that second; a row with 0 ops
 is a stall second. The file plots directly — ops/sec over time in a
 spreadsheet or with matplotlib — without parsing the Markdown
@@ -1575,6 +1583,14 @@ make test
   writes the same comparison dict. A record before 0.43.0,
   or one whose recorded histograms are malformed, still
   renders a note naming the reason instead. Done in 0.73.0.
+  Next: per-op columns in the `--csv` throughput export — one
+  column per operation type that ran in any result (`set_ops`,
+  `get_ops`, `incr_ops`, `del_ops`), carrying that op's ops in the
+  same second, built from per-op completion times the runner
+  records alongside the per-op latencies, so the per-op counts in
+  a row add up to the row's overall ops; a backend that never ran
+  an op counts 0 there, and a run whose results carry no per-op
+  times keeps the old header exactly. Done in 0.74.0.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -2078,7 +2094,14 @@ make test
 - ~~Throughput-over-time CSV export (`--csv PATH`): one row per
   backend per second with ops, ops/sec, mean and max latency, so
   throughput over time plots directly without parsing the
-  report.~~ Done in 0.12.0.
+  report.~~ Done in 0.12.0. Per-op columns in the same export: one
+  column per operation type that ran in any result (`set_ops`,
+  `get_ops`, `incr_ops`, `del_ops`), carrying that op's ops in the
+  same second — built from per-op completion times the runner
+  records alongside the per-op latencies, so the per-op counts in
+  a row add up to the row's overall ops; a backend that never ran
+  an op counts 0 there, and a run whose results carry no per-op
+  times keeps the old header exactly. Done in 0.74.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both
