@@ -5649,6 +5649,141 @@ class TestBestWorstSweepStepPerOpDeltas(unittest.TestCase):
                 format_best_worst(entries))
 
 
+class TestBestWorstPerOpDeltas(unittest.TestCase):
+    def _moved_entries(self):
+        # The worst run's SET tail sits at 0.250 ms while the
+        # best run's stays at 0.020 ms; GET and INCR are
+        # identical in both runs. Elapsed is 1000 / 40000 =
+        # 0.025 s worst, 1000 / 60000 s best, so SET runs
+        # 20,000 then 30,000 ops/sec, GET 16,000 then 24,000,
+        # INCR 4,000 then 6,000.
+        worst = build_record(_make_result(
+            ops=1000, ops_per_sec=40000.0,
+            latencies_by_op={"SET": [250_000] * 500,
+                             "GET": [20_000] * 400,
+                             "INCR": [20_000] * 100}),
+            _make_workload(), "kvbench")
+        best = build_record(_make_result(
+            ops=1000, ops_per_sec=60000.0,
+            latencies_by_op={"SET": [20_000] * 500,
+                             "GET": [20_000] * 400,
+                             "INCR": [20_000] * 100}),
+            _make_workload(), "kvbench")
+        return [worst, best]
+
+    def test_overall_best_worst_per_op_delta_table(self):
+        # The core of the feature: each backend's best-vs-worst
+        # section ends its overall table with a per-op ops/sec
+        # and p99 delta table — SET reads +50.0% ops/sec with
+        # p99 down 92.0%, GET and INCR +50.0% with p99
+        # unchanged — so a backend whose throughput swung also
+        # shows which op moved.
+        text = format_best_worst(self._moved_entries())
+        self.assertIn(
+            "#### Per-op p99 / ops-sec deltas (best vs worst)",
+            text)
+        self.assertIn(
+            "| SET | 30,000 | 20,000 | +50.0% | 0.020 | 0.250 | "
+            "-92.0% |", text)
+        self.assertIn(
+            "| GET | 24,000 | 16,000 | +50.0% | 0.020 | 0.020 | "
+            "+0.0% |", text)
+        self.assertIn(
+            "| INCR | 6,000 | 4,000 | +50.0% | 0.020 | 0.020 | "
+            "+0.0% |", text)
+
+    def test_overall_best_worst_per_op_deltas_json_carries_same_rows(
+            self):
+        # The best-worst JSON carries the same rows under
+        # per_op_deltas on the backend entry — the same rows
+        # the Markdown table shows, built from the same shared
+        # helper, so a script reading the JSON sees what the
+        # comparison shows.
+        entries = self._moved_entries()
+        rows = {row["op"]: row
+                for row in best_worst_comparison(entries)[
+                    "backends"][0]["per_op_deltas"]}
+        self.assertEqual(rows["SET"]["ops"], 500)
+        self.assertEqual(rows["SET"]["ops_per_sec"], 30000.0)
+        self.assertEqual(rows["SET"]["baseline_ops_per_sec"],
+                         20000.0)
+        self.assertEqual(rows["SET"]["ops_sec_delta_pct"], 50.0)
+        self.assertEqual(rows["SET"]["p50_ms"], 0.02)
+        self.assertEqual(rows["SET"]["baseline_p50_ms"], 0.25)
+        self.assertEqual(rows["SET"]["p99_ms"], 0.02)
+        self.assertEqual(rows["SET"]["baseline_p99_ms"], 0.25)
+        self.assertEqual(rows["SET"]["p99_delta_pct"], -92.0)
+        self.assertEqual(rows["GET"]["ops_per_sec"], 24000.0)
+        self.assertEqual(rows["GET"]["baseline_ops_per_sec"],
+                         16000.0)
+        self.assertEqual(rows["GET"]["ops_sec_delta_pct"], 50.0)
+        self.assertEqual(rows["GET"]["p99_delta_pct"], 0.0)
+        self.assertEqual(rows["INCR"]["ops_per_sec"], 6000.0)
+        self.assertEqual(rows["INCR"]["baseline_ops_per_sec"],
+                         4000.0)
+
+    def test_overall_best_worst_per_op_deltas_single_run_is_none(self):
+        # One recorded run is both best and worst: no delta
+        # table, in both views — the histogram comparison note
+        # already names that.
+        entries = self._moved_entries()[:1]
+        text = format_best_worst(entries)
+        self.assertNotIn("per-op p99 / ops-sec deltas", text)
+        self.assertIsNone(
+            best_worst_comparison(entries)["backends"][0][
+                "per_op_deltas"])
+
+    def test_overall_best_worst_per_op_deltas_before_0_22_is_none(
+            self):
+        # Both runs were recorded before 0.22.0 and carry no
+        # per_op key: no delta table, in both views — the
+        # histogram notes already name that.
+        entries = self._moved_entries()
+        for entry in entries:
+            del entry["per_op"]
+        text = format_best_worst(entries)
+        self.assertNotIn("per-op p99 / ops-sec deltas", text)
+        self.assertIsNone(
+            best_worst_comparison(entries)["backends"][0][
+                "per_op_deltas"])
+
+    def test_overall_best_worst_per_op_deltas_op_missing_in_worst_run(
+            self):
+        # The worst run never ran SET, so the SET row carries
+        # the best run's numbers with n/a deltas, while GET —
+        # which ran in both — reads its real deltas.
+        entries = self._moved_entries()
+        del entries[0]["per_op"]["SET"]
+        text = format_best_worst(entries)
+        self.assertIn(
+            "| SET | 30,000 | n/a | n/a | 0.020 | n/a | n/a |",
+            text)
+        self.assertIn(
+            "| GET | 24,000 | 16,000 | +50.0% | 0.020 | 0.020 | "
+            "+0.0% |", text)
+        rows = {row["op"]: row
+                for row in best_worst_comparison(entries)[
+                    "backends"][0]["per_op_deltas"]}
+        self.assertIsNone(rows["SET"]["baseline_ops_per_sec"])
+        self.assertIsNone(rows["SET"]["ops_sec_delta_pct"])
+        self.assertIsNone(rows["SET"]["baseline_p99_ms"])
+        self.assertIsNone(rows["SET"]["p99_delta_pct"])
+        self.assertEqual(rows["GET"]["ops_sec_delta_pct"], 50.0)
+
+    def test_overall_best_worst_per_op_deltas_malformed_is_none(self):
+        # The best run's SET entry carries a non-numeric
+        # ops/sec: no delta table, in both views, instead of
+        # crashing the comparison on a record shape it cannot
+        # read.
+        entries = self._moved_entries()
+        entries[-1]["per_op"]["SET"]["ops_per_sec"] = "fast"
+        text = format_best_worst(entries)
+        self.assertNotIn("per-op p99 / ops-sec deltas", text)
+        self.assertIsNone(
+            best_worst_comparison(entries)["backends"][0][
+                "per_op_deltas"])
+
+
 class TestWriteBestWorst(unittest.TestCase):
     def _entries(self, rates=(40000.0, 50000.0)):
         workload = _make_workload()

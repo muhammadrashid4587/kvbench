@@ -1908,6 +1908,21 @@ make test
   no table — the histogram comparison note already names the
   reason — and an op the worst run never ran carries its
   best-run numbers with n/a deltas. Done in 0.88.0.
+  Next: the same per-op ops/sec and p99 delta table in the
+  overall `--best-worst` output — each backend's best-vs-worst
+  section also carries one row per op that ran, with the best
+  and worst runs' ops/sec and p99 and the percentage change of
+  each, in the Markdown comparison and under `per_op_deltas`
+  on each best-worst-JSON backend entry, built from the same
+  shared helper the `--trend` output uses for the same
+  overall table, so the JSON and Markdown views cannot
+  disagree and a backend whose throughput swung also shows
+  which op moved, not just its tail; a backend recorded in
+  only one run, or one with no usable per-op numbers on either
+  side, carries no table — the histogram comparison note
+  already names the reason — and an op the worst run never ran
+  carries its best-run numbers with n/a deltas. Done in
+  0.89.0.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

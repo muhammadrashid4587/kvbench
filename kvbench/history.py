@@ -2766,6 +2766,60 @@ def _best_worst_sweep_step_per_op_deltas(best_entry, worst_entry,
     return _sweep_step_per_op_deltas(best_step, worst_step)
 
 
+def _best_worst_per_op_deltas(best_entry, worst_entry):
+    """Per-op ops/sec and p99 deltas for one backend, best to worst.
+
+    ``best_entry``/``worst_entry`` are the backend's best and
+    worst runs by ops/sec. Returns the same row list
+    :func:`kvbench.compare._per_op_deltas` returns for the
+    compare view — one row per op that ran in the best run, with
+    the best run as the current side and the worst run as the
+    baseline, so an op the worst run never ran carries its
+    best-run numbers with n/a deltas — or None when the best and
+    worst runs are the same run (a backend with a single run) or
+    a side carries no usable per-op numbers (a run recorded
+    before 0.22.0, which carries no ``per_op`` at all, or a
+    hand-made record with non-numeric per-op stats). The
+    Markdown and JSON best-worst views both build from this one
+    helper, so the two views cannot disagree — and the table
+    agrees with the trend view's table for the same two runs,
+    since both come from the same rows. The import is local:
+    compare imports this module, so a top-level import would be
+    circular.
+    """
+    if best_entry is worst_entry:
+        return None
+    from .compare import _per_op_deltas, _per_op_or_none
+    best_per_op = _per_op_or_none(best_entry.get("per_op"))
+    worst_per_op = _per_op_or_none(worst_entry.get("per_op"))
+    if best_per_op is None or worst_per_op is None:
+        return None
+    # _per_op_deltas reads the best run's p50_ms directly, so a
+    # hand-made record without it carries no usable per-op
+    # numbers; the worst run's p50 is optional there, read
+    # through _numeric_or_none. History records key the op count
+    # "ops", not "count" — the row shape's "ops" field — and the
+    # rows read in SET/GET/INCR/DEL order, so a hand-made
+    # record's key order cannot shuffle the table.
+    if any(not isinstance(entry.get("p50_ms"), (int, float))
+           for entry in best_per_op.values()):
+        return None
+
+    def _normalized(per_op):
+        ordered = {}
+        for op in ("SET", "GET", "INCR", "DEL"):
+            if op in per_op:
+                ordered[op] = dict(per_op[op],
+                                   count=per_op[op].get("ops"))
+        for op, entry in per_op.items():
+            if op not in ordered:
+                ordered[op] = dict(entry, count=entry.get("ops"))
+        return ordered
+
+    return _per_op_deltas(_normalized(best_per_op),
+                          _normalized(worst_per_op))
+
+
 def _best_worst_sweep_pairs(runs):
     """Per-sweep-step best-vs-worst picks for one backend, as data.
 
@@ -3172,7 +3226,14 @@ def best_worst_comparison(entries, workload=None):
     ``rows`` with ``"from": "worst"`` and ``"to": "best"``, or
     under ``notes`` naming why there is none (a single run, a
     run recorded before 0.43.0, a run with no per-op latencies,
-    or malformed histograms). Each backend also carries a
+    or malformed histograms). Each backend also carries the
+    per-op ops/sec and p99 deltas, best run to worst, under
+    ``per_op_deltas`` — one row per op that ran, with the best
+    and worst runs' ops/sec and p99 and the percentage change
+    of each, or None when the backend was recorded in only one
+    run or a side carries no usable per-op numbers — so a
+    backend whose throughput swung also shows which op moved,
+    not just its tail. Each backend also carries a
     ``sweeps`` list — one entry per sweep step that ran, with
     the step's best and worst runs by the step's own ops/sec,
     the percentage changes between them, and the step's per-op
@@ -3222,6 +3283,10 @@ def best_worst_comparison(entries, workload=None):
         if pair is None:
             continue
         best, worst, ops_delta, p99_delta = pair
+        best_entry = next(entry for entry, numbers in usable
+                          if numbers is best)
+        worst_entry = next(entry for entry, numbers in usable
+                           if numbers is worst)
         per_op = {}
         for op in ("SET", "GET", "INCR", "DEL"):
             op_runs = []
@@ -3272,6 +3337,8 @@ def best_worst_comparison(entries, workload=None):
             "ops_sec_delta_pct": ops_delta,
             "p99_delta_pct": p99_delta,
             "per_op": per_op,
+            "per_op_deltas": _best_worst_per_op_deltas(
+                best_entry, worst_entry),
             "histogram_comparison": _best_worst_histogram_comparison(
                 usable, best, worst),
             "sweeps": _best_worst_sweep_entries(runs),
@@ -3338,9 +3405,12 @@ def format_best_worst(entries, workload=None):
 
     One section per backend: a table with the best and worst
     runs' ops/sec and p99 and the percentage change between
-    them, then the per-operation latency histograms of the best
-    and worst runs, then a per-op histogram comparison between
-    the two runs — each op's p50/p99 in the worst and best runs,
+    them, then a per-op ops/sec and p99 delta table between the
+    best and worst runs — one row per op that ran, built from
+    the same shared helper the JSON carries, so a backend whose
+    throughput swung also shows which op moved — then the
+    per-operation latency histograms of the best and worst runs,
+    then a per-op histogram comparison between the two runs — each op's p50/p99 in the worst and best runs,
     the p99 change, and the bucket drift, built from the same
     shared rows as the trend's first-to-last comparison, so the
     views cannot disagree — then the same table per operation
@@ -3402,6 +3472,19 @@ def format_best_worst(entries, workload=None):
         sections.extend(_best_worst_lines(
             "Overall", backend["best"], backend["worst"],
             backend["ops_sec_delta_pct"], backend["p99_delta_pct"]))
+        # The per-op ops/sec and p99 deltas, best run to worst
+        # — one row per op that ran, from the same shared helper
+        # the JSON carries for the backend, so a backend whose
+        # throughput swung also shows which op moved. A backend
+        # with a single run has no best-vs-worst to compare, and
+        # a run with no usable per-op numbers carries no table;
+        # both cases are already named by the histogram
+        # comparison note below.
+        deltas = backend["per_op_deltas"]
+        if deltas is not None:
+            sections.extend(_per_op_delta_table_lines(
+                "Per-op p99 / ops-sec deltas (best vs worst)",
+                deltas))
         # Per-operation latency histograms for the best and worst
         # runs — the same shared histogram-block helper the
         # single-run report and the compare view use, so the
@@ -3511,7 +3594,12 @@ def write_best_worst_json(path, entries, workload=None):
     comparison dict — the same shape ``best_worst_comparison``
     returns — so a script can read the spread without parsing
     the Markdown table. Each backend carries its per-op
-    sections under ``per_op`` — each op's best and worst runs,
+    ops/sec and p99 deltas under ``per_op_deltas`` — one row
+    per op that ran, with the best and worst runs' ops/sec and
+    p99 and the percentage change of each, or None when the
+    backend was recorded in only one run or a side carries no
+    usable per-op numbers — and its per-op sections under
+    ``per_op`` — each op's best and worst runs,
     the deltas, the op's histogram from both runs, and the
     op's own per-op histogram comparison under
     ``histogram_comparison`` — and its per-step sweep sections
