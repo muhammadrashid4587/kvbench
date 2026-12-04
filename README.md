@@ -693,7 +693,16 @@ between them, plus its best and worst runs' histogram blocks
 next to its first-to-last comparison, drawn with the same
 shared helper as the best/worst view's blocks, so an op whose
 throughput swung mid-window still names the runs that swung
-it; the first-to-last table and blocks stay as they are.
+it, plus that op's own best-vs-worst histogram comparison
+table — its p50/p99 in its worst and best runs, the p99
+change and the bucket drift, built from the same shared helper
+the best/worst view uses, so a p99 move between the op's best
+and worst runs shows how its latency shape moved; a section
+whose op's best and worst runs are the same run, or whose
+best or worst run was recorded before 0.43.0, recorded no
+per-op latencies, or carries malformed histograms, renders a
+note naming the reason instead of a table. The first-to-last
+table and blocks stay as they are.
 Each backend's trend
 also ends with the latest run's per-operation latency
 histograms — the same log-spaced buckets per operation that ran
@@ -782,7 +791,9 @@ present exactly when the Markdown chart shows a first-run
 block for the op, and the same best/worst picks for that op
 under `best_worst` — the op's own best and worst runs by its
 ops/sec, with the percentage changes between them and the
-op's histogram bucket list on each pick — the latest run's
+op's histogram bucket list on each pick, plus that op's own
+best-vs-worst histogram comparison under
+`histogram_comparison` on the pick — the latest run's
 per-operation latency histograms under
 `histograms_by_op` (or a note under `notes` naming why there are
 none), and the per-op histogram comparison between the first and

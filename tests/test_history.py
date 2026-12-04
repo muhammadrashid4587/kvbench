@@ -797,9 +797,23 @@ class TestFormatTrend(unittest.TestCase):
             "#### INCR histogram comparison — first vs last run",
             text)
         self.assertEqual(
-            text.count("#### SET histogram comparison"), 1)
+            text.count("#### SET histogram comparison — first vs "
+                       "last run"), 1)
         # SET p50/p99 0.020 -> 0.200 ms (+900.0%); its whole
         # share moved out of the <= 0.1 ms bucket.
+        self.assertIn(
+            "| SET | 0.020 | 0.200 | 0.020 | 0.200 | +900.0% | "
+            "-100.0 pp (<= 0.1 ms) |",
+            text)
+        # The same section also ends with SET's own best-vs-worst
+        # comparison — here the best run is the latest (25,000
+        # ops/sec) and the worst the first, so the row runs the
+        # same way as the first-to-last one: p50/p99 0.020 ->
+        # 0.200 ms (+900.0%), the whole share moving out of the
+        # <= 0.1 ms bucket.
+        self.assertIn(
+            "#### SET histogram comparison — best vs worst run",
+            text)
         self.assertIn(
             "| SET | 0.020 | 0.200 | 0.020 | 0.200 | +900.0% | "
             "-100.0 pp (<= 0.1 ms) |",
@@ -2346,6 +2360,126 @@ class TestPerOpTrendBestWorst(unittest.TestCase):
         self.assertAlmostEqual(get_pick["ops_sec_delta_pct"], 25.0)
         self.assertEqual(get_pick["best"]["histogram"],
                          [{"upper_ms": 0.1, "count": 400}])
+
+    def test_per_op_best_worst_histogram_comparison_table_renders(self):
+        # The core of the feature: each per-op trend section
+        # ends with that op's own best-vs-worst histogram
+        # comparison table — its p50/p99 in its worst and best
+        # runs, the p99 change and the bucket drift — built from
+        # the same shared rows the best/worst view uses, so the
+        # numbers agree with the overall comparison's row for
+        # the op. SET's best is the first run (0.020 ms) and its
+        # worst the last (0.200 ms), so the row runs worst to
+        # best: -90.0%, the whole share moving back into the
+        # <= 0.1 ms bucket. The table sits after the op's
+        # best/worst blocks, before the next op's section.
+        text = format_trend(self._two_runs())
+        self.assertIn(
+            "#### SET histogram comparison — best vs worst run",
+            text)
+        self.assertIn(
+            "#### GET histogram comparison — best vs worst run",
+            text)
+        self.assertIn(
+            "| SET | 0.200 | 0.020 | 0.200 | 0.020 | -90.0% | "
+            "+100.0 pp (<= 0.1 ms) |",
+            text)
+        self.assertLess(
+            text.index("#### SET — latency histogram (worst run)"),
+            text.index("#### SET histogram comparison — best vs "
+                       "worst run"))
+        self.assertLess(
+            text.index("#### SET histogram comparison — best vs "
+                       "worst run"),
+            text.index("#### GET histogram comparison — best vs "
+                       "worst run"))
+
+    def test_per_op_best_worst_histogram_comparison_in_trend_json(self):
+        # The trend JSON carries the same comparison under
+        # histogram_comparison on each per_op section's
+        # best_worst pick — the same rows the Markdown chart
+        # shows, so a script reading the JSON sees what the
+        # chart shows. The Markdown row is built from the
+        # JSON row, so the two views cannot disagree.
+        entries = self._two_runs()
+        per_op = trend_comparison(entries)["backends"][0]["per_op"]
+        comparison = per_op["SET"]["best_worst"][
+            "histogram_comparison"]
+        self.assertEqual(comparison["from"], "worst")
+        self.assertEqual(comparison["to"], "best")
+        self.assertEqual(comparison["notes"], [])
+        self.assertEqual(len(comparison["rows"]), 1)
+        row = comparison["rows"][0]
+        self.assertEqual(row["op"], "SET")
+        self.assertEqual(row["p50_from_ms"], 0.2)
+        self.assertEqual(row["p50_to_ms"], 0.02)
+        self.assertEqual(row["p99_from_ms"], 0.2)
+        self.assertEqual(row["p99_to_ms"], 0.02)
+        self.assertAlmostEqual(row["p99_change_pct"], -90.0)
+        self.assertEqual(row["bucket_drift_pp"], 100.0)
+        self.assertEqual(row["bucket_drift_bucket"], "<= 0.1 ms")
+        text = format_trend(entries)
+        self.assertIn(
+            f"| SET | {row['p50_from_ms']:.3f} | "
+            f"{row['p50_to_ms']:.3f} | {row['p99_from_ms']:.3f} | "
+            f"{row['p99_to_ms']:.3f} | "
+            f"{row['p99_change_pct']:+.1f}% | "
+            f"+{row['bucket_drift_pp']:.1f} pp "
+            f"({row['bucket_drift_bucket']}) |",
+            text)
+
+    def test_single_run_best_worst_histogram_comparison_has_note(self):
+        # One run in the window ran SET, so it is both its best
+        # and its worst for the op: the table is still there,
+        # but the comparison is a note naming the reason
+        # instead of a table, and the JSON carries the same
+        # note.
+        workload = _make_workload()
+        entries = [
+            build_record(_make_mixed_result(), workload, "kvbench"),
+        ]
+        text = format_trend(entries)
+        self.assertIn(
+            "The best and worst runs for SET are the same run, "
+            "so there is no best-vs-worst histogram comparison "
+            "for SET.",
+            text)
+        self.assertNotIn(
+            "#### SET histogram comparison — best vs worst run",
+            text)
+        comparison = trend_comparison(entries)["backends"][0][
+            "per_op"]["SET"]["best_worst"]["histogram_comparison"]
+        self.assertIsNone(comparison["rows"])
+        self.assertEqual(
+            comparison["notes"],
+            ["The best and worst runs for SET are the same run, "
+             "so there is no best-vs-worst histogram comparison "
+             "for SET."])
+
+    def test_before_0_43_best_worst_histogram_comparison_has_note(self):
+        # The first run was recorded before 0.43.0 and carries
+        # no histograms_by_op key: it is still SET's best run
+        # by ops/sec, so the table renders, but the comparison
+        # is a note naming the reason instead of a table, and
+        # the JSON carries the same note.
+        entries = self._two_runs()
+        del entries[0]["histograms_by_op"]
+        text = format_trend(entries)
+        self.assertIn(
+            "#### SET — best vs worst run", text)
+        self.assertNotIn(
+            "#### SET histogram comparison — best vs worst run",
+            text)
+        self.assertIn(
+            "was recorded before 0.43.0, so this run carries no "
+            "per-op histograms",
+            text)
+        comparison = trend_comparison(entries)["backends"][0][
+            "per_op"]["SET"]["best_worst"]["histogram_comparison"]
+        self.assertIsNone(comparison["rows"])
+        self.assertTrue(any(
+            "was recorded before 0.43.0" in note
+            for note in comparison["notes"]))
 
     def test_json_best_worst_agrees_with_markdown(self):
         # Both views build their per-op picks from the same
