@@ -251,9 +251,10 @@ python -m kvbench.cli --trend --trend-out trend.md
 
 # same trend chart, written as JSON as well, so a script can
 # read the trend — the runs, the sparkline, the first-to-last
-# change, the per-op sections (each with its own first-to-last
-# histogram comparison) and the per-step sweep sections (each
-# with its own per-op ops/sec and p99 delta table) —
+# change, the per-op ops/sec and p99 delta table, the per-op
+# sections (each with its own first-to-last histogram
+# comparison) and the per-step sweep sections (each with its
+# own per-op ops/sec and p99 delta table) —
 # without parsing the Markdown chart
 python -m kvbench.cli --trend --trend-json trend.json
 
@@ -662,7 +663,14 @@ the change versus the previous run of that backend, and p99
 alongside, plus a sparkline of ops/sec over those runs (oldest to
 newest) and the first-to-last change in ops/sec and in p99 — a
 backend whose tail crept up reads at a glance even when its
-throughput moved the other way. A backend with a single
+throughput moved the other way — plus a per-op ops/sec and p99
+delta table, first run to last, one row per op that ran, with
+the first and last runs' ops/sec and p99 and the percentage
+change of each, so an overall move also shows which op moved,
+not just its tail. Runs recorded before 0.22.0 carry no per-op
+data and show no table, and a backend with a single run in the
+window has no first-to-last to compare and shows none either.
+A backend with a single
 recorded run shows its one value with no delta and a single
 block, and no first-to-last lines; an empty history prints the
 same "No runs recorded yet"
@@ -786,7 +794,12 @@ With `--trend-json PATH` the same trend is also written as JSON
 — one entry per backend under `backends`, with the runs in the
 window (timestamp, ops/sec, the change versus the previous run,
 and p99), the sparkline, the first-to-last change in ops/sec and
-in p99, the same table per operation type that ran under
+in p99, the per-op ops/sec and p99 deltas, first run to last,
+under `per_op_deltas` — one row per op that ran, with the first
+and last runs' ops/sec and p99 and the percentage change of
+each, or None when the backend was recorded in only one run in
+the window or a side carries no usable per-op numbers — the
+same table per operation type that ran under
 `per_op` — each op's section also carrying its own
 first-to-last per-op histogram comparison under
 `histogram_comparison` (that op's p50/p99 in the first and
@@ -1853,6 +1866,34 @@ make test
   table — the histogram comparison note already names the
   reason — and an op the first run never ran carries its
   current numbers with n/a deltas. Done in 0.86.0.
+  Next: the same per-op ops/sec and p99 delta table for the
+  overall trend — each backend's overall section also carries
+  one row per op that ran, with the first and last runs'
+  ops/sec and p99 and the percentage change of each, in the
+  Markdown chart and under `per_op_deltas` on each trend-JSON
+  backend entry, built from the same shared helper the
+  `--compare` output uses for a whole run's table, so the JSON
+  and Markdown views cannot disagree and an overall move also
+  shows which op moved, not just its tail; a backend recorded
+  in only one run in the window, or one with no usable per-op
+  numbers on either side, carries no table — the histogram
+  comparison note already names the reason — and an op the
+  first run never ran carries its current numbers with n/a
+  deltas. Done in 0.87.0.
+  Next: the same per-op ops/sec and p99 delta table per sweep step
+  in the `--best-worst` output — each step's best-vs-worst
+  section also carries one row per op that ran in the step,
+  with the best and worst runs' step ops/sec and p99 and the
+  percentage change of each, in the Markdown comparison and
+  under `per_op_deltas` on each best-worst-JSON `sweeps` entry,
+  built from the same shared helper the `--trend` output uses
+  for the same step's table, so the JSON and Markdown views
+  cannot disagree and a step that slowed down also shows which
+  op moved, not just its tail; a step recorded in only one run,
+  or one with no usable per-op numbers on either side, carries
+  no table — the histogram comparison note already names the
+  reason — and an op the worst run never ran carries its
+  best-run numbers with n/a deltas.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

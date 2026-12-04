@@ -392,7 +392,12 @@ def _ops_sec_delta(entry, previous):
         return "-"
     prev = previous.get("ops_per_sec")
     current = entry.get("ops_per_sec")
-    if not prev or not current:
+    # A hand-made record may carry a non-numeric ops/sec — a
+    # string reads truthy, so the arithmetic below would crash
+    # the whole chart on it; it reads as no delta instead.
+    if (not isinstance(prev, (int, float))
+            or not isinstance(current, (int, float))
+            or not prev or not current):
         return "-"
     change = (current - prev) / prev * 100
     return f"{change:+.1f}%"
@@ -1373,7 +1378,10 @@ def format_trend(entries, limit=20):
     ops/sec, the change versus the previous run of that backend,
     and p99 alongside, plus a sparkline of ops/sec over those runs
     (oldest to newest) and the first-to-last change in ops/sec and
-    in p99, followed by
+    in p99, followed by the per-op ops/sec and p99 delta table —
+    one row per op that ran, first run in the window to the last,
+    built from the same shared helper the trend JSON carries, so
+    an overall move also shows which op moved — followed by
     the same chart per operation type (SET, GET, INCR, DEL) for the ops
     that ran, so each op's throughput trend reads on its own, with
     a p99 first-to-last change per op beside the ops/sec one, and
@@ -1472,6 +1480,18 @@ def format_trend(entries, limit=20):
         line = _p99_first_last_line("p99", p99_values)
         if line is not None:
             sections.append(line)
+        # The per-op ops/sec and p99 deltas, first run in the
+        # window to the last — one row per op that ran, from the
+        # same shared helper the trend JSON carries, so an overall
+        # move also shows which op moved. A backend with a single
+        # run in the window has no first-to-last to compare, and
+        # a run with no usable per-op numbers carries no table;
+        # both cases are already named by the histogram comparison
+        # note below.
+        deltas = _first_last_per_op_deltas(window[0], window[-1])
+        if deltas is not None:
+            sections += _per_op_delta_table_lines(
+                "Per-op p99 / ops-sec deltas (first → last)", deltas)
         sections.append("")
         # Per-op trend, same shape as the overall chart, one section
         # per operation type that ran in this window.
@@ -1821,7 +1841,14 @@ def trend_comparison(entries, limit=20):
     gets the same trend the Markdown view renders, as data: its
     most recent ``limit`` runs with ops/sec, the change versus
     the previous run, and p99, plus the sparkline and the
-    first-to-last change in ops/sec and in p99, the same table
+    first-to-last change in ops/sec and in p99, plus the per-op
+    ops/sec and p99 deltas, first run in the window to the last,
+    under ``per_op_deltas`` — one row per op that ran, or None
+    when the backend was recorded in only one run in the window
+    or a side carries no usable per-op numbers, built from the
+    same shared helper the Markdown chart renders for the
+    overall section, so a script reading the JSON sees what the
+    chart shows — plus the same table
     per operation type (SET, GET, INCR, DEL) that ran — each
     with its own first-to-last per-op histogram comparison
     under ``histogram_comparison`` — the latest run's
@@ -1975,6 +2002,17 @@ def trend_comparison(entries, limit=20):
             "runs": overall["runs"],
             "sparkline": _sparkline(values),
             "first_to_last": overall["first_to_last"],
+            # The per-op ops/sec and p99 deltas, first run in the
+            # window to the last — one row per op that ran, from
+            # the same shared helper the Markdown chart renders
+            # for the overall section, so a script reading the
+            # JSON sees what the chart shows. None when the
+            # backend was recorded in only one run in the window,
+            # or a side carries no usable per-op numbers; the
+            # histogram comparison on the same entry already
+            # names the reason.
+            "per_op_deltas": _first_last_per_op_deltas(
+                window[0], window[-1]),
             "per_op": per_op,
             "sweeps": _best_worst_sweep_entries(window),
             "sweep_trends": _sweep_trend_entries(runs, window),
@@ -1992,9 +2030,15 @@ def write_trend_json(path, entries, limit=20):
     Creates the parent directory when needed. Returns the
     comparison dict — the same shape :func:`trend_comparison`
     returns — so a script can read the trend without parsing
-    the Markdown chart. Each backend's per-op sections under
-    ``per_op`` carry their own first-to-last per-op histogram
-    comparison under ``histogram_comparison`` — each op's
+    the Markdown chart. Each backend's per-op ops/sec and p99
+    deltas, first run in the window to the last, sit under
+    ``per_op_deltas`` — one row per op that ran, or None when
+    the backend was recorded in only one run in the window or
+    a side carries no usable per-op numbers — the same rows the
+    Markdown chart renders for the overall section. Each
+    backend's per-op sections under ``per_op`` carry their own
+    first-to-last per-op histogram comparison under
+    ``histogram_comparison`` — each op's
     p50/p99 in the first and last runs that ran it, the p99
     change, and the bucket drift — built from the same shared
     rows as the overall comparison — and the first run's
@@ -2612,6 +2656,58 @@ def _trend_sweep_step_histogram_comparison(label, step_label,
         "notes": [],
         "percentiles_from_histograms": True,
     }
+
+
+def _first_last_per_op_deltas(first_entry, last_entry):
+    """Per-op ops/sec and p99 deltas for one backend, first to last run.
+
+    ``first_entry``/``last_entry`` are the first and last runs in
+    the trend window. Returns the same row list
+    :func:`kvbench.compare._per_op_deltas` returns for the compare
+    view — one row per op that ran in the last run, with the first
+    run as the baseline, so an op the first run never ran carries
+    its current numbers with n/a deltas — or None when the first
+    and last runs are the same run (a backend with a single run in
+    the window) or a side carries no usable per-op numbers (a run
+    recorded before 0.22.0, which carries no ``per_op`` at all, or
+    a hand-made record with non-numeric per-op stats). The
+    Markdown and JSON trend views both build from this one helper,
+    so the two views cannot disagree — and the trend table agrees
+    with the compare view's table for the same two runs, since
+    both come from the same rows. The import is local: compare
+    imports this module, so a top-level import would be circular.
+    """
+    if first_entry is last_entry:
+        return None
+    from .compare import _per_op_deltas, _per_op_or_none
+    first_per_op = _per_op_or_none(first_entry.get("per_op"))
+    last_per_op = _per_op_or_none(last_entry.get("per_op"))
+    if first_per_op is None or last_per_op is None:
+        return None
+    # _per_op_deltas reads the last run's p50_ms directly, so a
+    # hand-made record without it carries no usable per-op
+    # numbers; the first run's p50 is optional there, read
+    # through _numeric_or_none. History records key the op count
+    # "ops", not "count" — the row shape's "ops" field — and the
+    # rows read in SET/GET/INCR/DEL order, so a hand-made
+    # record's key order cannot shuffle the table.
+    if any(not isinstance(entry.get("p50_ms"), (int, float))
+           for entry in last_per_op.values()):
+        return None
+
+    def _normalized(per_op):
+        ordered = {}
+        for op in ("SET", "GET", "INCR", "DEL"):
+            if op in per_op:
+                ordered[op] = dict(per_op[op],
+                                   count=per_op[op].get("ops"))
+        for op, entry in per_op.items():
+            if op not in ordered:
+                ordered[op] = dict(entry, count=entry.get("ops"))
+        return ordered
+
+    return _per_op_deltas(_normalized(last_per_op),
+                          _normalized(first_per_op))
 
 
 def _sweep_step_first_last_per_op_deltas(first_entry, last_entry,
