@@ -1041,8 +1041,15 @@ histograms (the p50/p99 are bucket upper edges, since a step
 carries no per-op percentile fields) — under
 `per_op_histogram_comparison` on the row in JSON and as a table
 per step under the sweep table in Markdown, so a step that slowed
-down also shows which op's latency shape moved; a step the
-baseline never ran, or a step that carries no per-op histograms
+down also shows which op's latency shape moved; each step's row
+also carries the same best/worst op picks for that step — the op
+whose ops/sec rose most and the op whose p99 fell most within
+that step, and the other end of each, with each picked op's
+histograms from both runs and a per-op histogram comparison
+table for the picked ops — under `best_worst` on the row in
+JSON and as a section under the step's blocks in Markdown, so a
+step that slowed down also names the op that moved most; a step
+the baseline never ran, or a step that carries no per-op histograms
 (a report written before 0.33.0, or a history record before
 0.49.0), renders a note naming the reason instead of a table.
 A history baseline
@@ -1776,7 +1783,23 @@ make test
   comparison, so the two views cannot disagree and the
   table's numbers agree with the section's best/worst row for
   the op; an op whose best and worst runs are the same run
-  carries a note naming the reason instead of a table.
+  carries a note naming the reason instead of a table. Done
+  in 0.83.0. Next: the same best/worst op picks per sweep step
+  in the `--compare` output — each sweep-step comparison row
+  carries the op whose ops/sec rose most and the op whose p99
+  fell most within that step, and the other end of each, under
+  `best_worst` on the row in JSON and as a section under the
+  step's per-op histogram blocks in Markdown, built by the
+  same shared helper as the main comparison's best/worst op
+  section from the step's own per-op numbers — each op's
+  ops/sec derived from its histogram sample count over the
+  step's elapsed time, its p50/p99 read off its buckets — so
+  the JSON and Markdown views cannot disagree and a step that
+  slowed down also names the op that moved most; the
+  `--compare-file-json` and `--compare-history-json` exports
+  carry it too, since they write the same comparison dict. A
+  step with no usable per-op numbers, or one that ran in only
+  one of the two runs, carries no picks. Done in 0.84.0.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

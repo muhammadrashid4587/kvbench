@@ -14,6 +14,9 @@ moved most also shows how its latency shape moved — and a per-op
 histogram comparison table for the picked best/worst ops — each
 op's p50 and p99 in both runs, the p99 change, and the bucket
 drift, so the shape move reads as numbers as well as bars — and
+each sweep step that ran in both runs carries the same best/worst
+op picks for that step, so a step that slowed down also names the
+op that moved most — and
 the per-operation latency histograms of both runs, so a p99 move
 names the op whose latency shape moved.
 ``--regression-threshold PCT`` turns the comparison into a gate:
@@ -45,7 +48,8 @@ import os
 from datetime import datetime, timezone
 
 from .history import (_WORKLOAD_KEYS, _sweep_step_histograms,
-                      _sweep_step_per_op, load_history)
+                      _sweep_step_op_numbers, _sweep_step_per_op,
+                      load_history)
 from .report import (_bucket_drift, _histogram_comparison_rows_from,
                      _histograms_or_none)
 
@@ -477,6 +481,70 @@ def _sweep_step_histogram_comparison(current_step, baseline_step,
     }
 
 
+def _sweep_step_best_worst(current_step, baseline_step, step_value):
+    """Best/worst op picks for one sweep step, or None.
+
+    ``current_step``/``baseline_step`` are the step dicts for
+    the same step value in the two runs; ``step_value`` names
+    the step in the notes. The picks come from per-op delta
+    rows built from the steps' own per-op numbers — each op's
+    ops/sec derived from its histogram sample count over the
+    step's elapsed time and its p50/p99 read off its buckets
+    (see :func:`kvbench.history._sweep_step_op_numbers`) —
+    fed to the shared :func:`_best_worst_per_op` helper, so the
+    picks, the histogram blocks and the comparison table agree
+    with the step's per-op histogram comparison, and a step
+    that slowed down also names the op that moved most. The
+    p50/p99 in the rows are read off the buckets, so the dict
+    flags that with ``percentiles_from_histograms``. Returns
+    None when a side carries no usable per-op numbers — a step
+    recorded before 0.49.0, one recorded with no per-op
+    latencies, or one with malformed histograms — the step's
+    per-op histogram comparison already carries the note
+    naming the reason, so the Markdown view renders nothing
+    extra for the step.
+    """
+    now_numbers = _sweep_step_op_numbers(current_step, "")
+    prev_numbers = _sweep_step_op_numbers(baseline_step, "")
+    if now_numbers is None or prev_numbers is None:
+        return None
+    now_cleaned, _reason = _sweep_step_histograms(current_step)
+    prev_cleaned, _reason = _sweep_step_histograms(baseline_step)
+    now_p50 = _sweep_step_per_op(now_cleaned)
+    prev_p50 = _sweep_step_per_op(prev_cleaned)
+    per_op = []
+    for op in ("SET", "GET", "INCR", "DEL"):
+        if op not in now_numbers:
+            continue
+        baseline = prev_numbers.get(op)
+        now_p99 = now_numbers[op]["p99_ms"]
+        base_p99 = baseline["p99_ms"] if baseline else None
+        per_op.append({
+            "op": op,
+            "ops_per_sec": now_numbers[op]["ops_per_sec"],
+            "baseline_ops_per_sec": (
+                baseline["ops_per_sec"] if baseline else None),
+            "ops_sec_delta_pct": (
+                _delta_pct(now_numbers[op]["ops_per_sec"],
+                           baseline["ops_per_sec"])
+                if baseline else None),
+            "p50_ms": now_p50[op]["p50_ms"],
+            "baseline_p50_ms": (
+                prev_p50[op]["p50_ms"] if baseline else None),
+            "p99_ms": now_p99,
+            "baseline_p99_ms": base_p99,
+            "p99_delta_pct": (
+                _delta_pct(now_p99, base_p99)
+                if now_p99 is not None and base_p99 is not None
+                else None),
+        })
+    best_worst = _best_worst_per_op(
+        per_op, current_histograms=now_cleaned,
+        baseline_histograms=prev_cleaned)
+    best_worst["percentiles_from_histograms"] = True
+    return best_worst
+
+
 def _sweep_step_deltas(current_steps, baseline_steps, step_key):
     """Per-step ops/sec and p99 deltas for one sweep kind.
 
@@ -500,7 +568,15 @@ def _sweep_step_deltas(current_steps, baseline_steps, step_key):
     bucket drift, from the steps' per-op histograms (see
     :func:`_sweep_step_histogram_comparison`) — or rows None
     and a note naming why there is none, so a step that slowed
-    down also shows which op's latency shape moved.
+    down also shows which op's latency shape moved. Each row
+    also carries a best/worst op section under ``best_worst``
+    — the op whose ops/sec rose most and the op whose p99 fell
+    most within that step, and the other end of each, with
+    each picked op's histograms from both runs (see
+    :func:`_sweep_step_best_worst`) — or None when a side
+    carries no usable per-op numbers, or the step ran in only
+    one of the two runs, so a step that slowed down also names
+    the op that moved most.
     """
     if not baseline_steps:
         return {"rows": [],
@@ -543,6 +619,9 @@ def _sweep_step_deltas(current_steps, baseline_steps, step_key):
                     "prev_histograms_by_op": None,
                     "now_histograms_by_op": now_cleaned,
                 },
+                # No baseline step to pick against: there is no
+                # best or worst op for this step.
+                "best_worst": None,
             })
             notes.append(
                 f"step {step[step_key]!r} ran in this run but not "
@@ -561,6 +640,15 @@ def _sweep_step_deltas(current_steps, baseline_steps, step_key):
             "per_op_histogram_comparison":
                 _sweep_step_histogram_comparison(
                     step, baseline, step[step_key]),
+            # The op whose ops/sec rose most and the op whose
+            # p99 fell most within this step, and the other end
+            # of each — the same picks the main comparison
+            # carries per backend, from the step's own per-op
+            # numbers, so a step that slowed down also names
+            # the op that moved most. None when a side carries
+            # no usable per-op numbers.
+            "best_worst": _sweep_step_best_worst(
+                step, baseline, step[step_key]),
         })
     for value in by_step:
         if value not in current_values:

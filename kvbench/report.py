@@ -1886,7 +1886,17 @@ def _sweep_comparison_lines(name, sweeps):
     ``prev_histograms_by_op`` — so the shape move reads as bars
     as well as numbers; a step with only one side's histograms
     draws no blocks, and a comparison built before 0.77.0
-    carries no histogram maps and draws none. A comparison built before
+    carries no histogram maps and draws none. Each step's
+    table is followed in turn by the step's best/worst op
+    picks — the op whose ops/sec rose most and the op whose
+    p99 fell most within that step, and the other end of
+    each, with each picked op's histograms from both runs
+    and a per-op histogram comparison table for the picked
+    ops — rendered from the row's own ``best_worst`` dict,
+    the same one the JSON report carries, so a step that
+    slowed down also names the op that moved most; a
+    comparison built before 0.84.0 carries no ``best_worst``
+    and renders no per-step section. A comparison built before
     0.75.0 carries no ``sweeps`` dict and renders no tables, and
     a row built before 0.76.0 carries no
     ``per_op_histogram_comparison`` and renders no per-step
@@ -1978,6 +1988,23 @@ def _sweep_comparison_lines(name, sweeps):
                         f"{step_heading} (now)", now_hists)
                     lines += _per_op_histogram_block(
                         f"{step_heading} (prev)", prev_hists)
+                # The step's best/worst op picks — the op whose
+                # ops/sec rose most and the op whose p99 fell
+                # most within this step, and the other end of
+                # each — rendered from the row's own
+                # ``best_worst`` dict, the same one the JSON
+                # report carries, so the two views cannot
+                # disagree. A row built before 0.84.0 carries
+                # no ``best_worst`` key and renders nothing,
+                # and a step with no usable per-op numbers, or
+                # one that ran in only one of the two runs,
+                # carries None and renders nothing either — the
+                # step's per-op histogram comparison above
+                # already names the reason.
+                lines += _best_worst_op_lines(
+                    f"{name} — {_SWEEP_COMPARISON_HEADINGS[kind]} "
+                    f"{_sweep_step_label(kind, row['step'])}",
+                    row.get("best_worst"))
         for note in section.get("notes") or []:
             lines.append(f"- {note}")
         if section.get("notes"):
@@ -2014,7 +2041,10 @@ def _comparison_lines(comparison):
     present in only one of the two runs are named rather than
     silently dropped, and a workload that differs from the
     baseline run's is flagged: the numbers still print, but the
-    comparison is approximate.
+    comparison is approximate. Each sweep step that ran in both
+    runs also carries the same best/worst op picks for that
+    step, so a step that slowed down also names the op that
+    moved most.
     """
     if not comparison:
         return []

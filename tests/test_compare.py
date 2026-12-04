@@ -949,6 +949,106 @@ class TestSweepComparison(unittest.TestCase):
         self.assertAlmostEqual(
             second_rows["GET"]["p99_change_pct"], 0.0)
 
+    def test_matching_steps_carry_best_worst_op_picks(self):
+        # Both steps carry per-op histograms: each row also
+        # carries best/worst op picks for that step — the op
+        # whose ops/sec rose most and the op whose p99 fell
+        # most, and the other end of each — from the step's own
+        # per-op numbers, so a step that slowed down also names
+        # the op that moved most. SET takes 75 of the step's
+        # samples now against 50 in the baseline, so its step
+        # ops/sec rose while GET's fell; GET's p99 fell while
+        # SET's did not move.
+        current = self._steps([(100, 12_000, 0.10),
+                               (1000, 9_000, 0.15)])
+        current[0]["histograms_by_op"] = {
+            "SET": histogram([100_000] * 75),
+            "GET": histogram([200_000] * 25)}
+        current[1]["histograms_by_op"] = self._step_histograms(
+            100_000, 200_000)
+        baseline = _sweep_steps_or_none(
+            self._steps([(100, 10_000, 0.12),
+                         (1000, 9_000, 0.15)]), "keys")
+        baseline[0]["histograms_by_op"] = self._step_histograms(
+            100_000, 400_000)
+        baseline[1]["histograms_by_op"] = self._step_histograms(
+            100_000, 200_000)
+        compared = _sweep_step_deltas(current, baseline, "keys")
+        first, second = compared["rows"]
+        best_worst = first["best_worst"]
+        self.assertTrue(best_worst["percentiles_from_histograms"])
+        self.assertEqual(best_worst["notes"], [])
+        self.assertEqual(best_worst["best_by_ops_sec"]["op"], "SET")
+        self.assertAlmostEqual(
+            best_worst["best_by_ops_sec"]["ops_sec_delta_pct"], 80.0)
+        self.assertEqual(best_worst["worst_by_ops_sec"]["op"], "GET")
+        self.assertAlmostEqual(
+            best_worst["worst_by_ops_sec"]["ops_sec_delta_pct"],
+            -40.0)
+        self.assertEqual(best_worst["best_by_p99"]["op"], "GET")
+        self.assertAlmostEqual(
+            best_worst["best_by_p99"]["p99_delta_pct"], -50.0)
+        self.assertEqual(best_worst["worst_by_p99"]["op"], "SET")
+        self.assertAlmostEqual(
+            best_worst["worst_by_p99"]["p99_delta_pct"], 0.0)
+        # Each pick carries its op's histograms from both runs,
+        # so the Markdown view draws the shapes next to the
+        # table from the same dicts.
+        self.assertEqual(
+            best_worst["best_by_ops_sec"]["histogram"],
+            histogram([100_000] * 75))
+        self.assertEqual(
+            best_worst["best_by_ops_sec"]["baseline_histogram"],
+            histogram([100_000] * 50))
+        self.assertEqual(
+            best_worst["best_by_p99"]["histogram"],
+            histogram([200_000] * 25))
+        self.assertEqual(
+            best_worst["best_by_p99"]["baseline_histogram"],
+            histogram([400_000] * 50))
+        # The picked ops' histogram comparison table reads off
+        # the buckets, like the step's own table.
+        rows = {row["op"]: row for row in
+                best_worst["histogram_comparison"]["rows"]}
+        self.assertEqual(sorted(rows), ["GET", "SET"])
+        self.assertAlmostEqual(rows["GET"]["p99_from_ms"], 0.5)
+        self.assertAlmostEqual(rows["GET"]["p99_to_ms"], 0.25)
+        self.assertAlmostEqual(rows["GET"]["p99_change_pct"], -50.0)
+        self.assertAlmostEqual(rows["SET"]["p99_change_pct"], 0.0)
+        # The identical second step still picks, but notes that
+        # the two runs are identical instead of naming a spread.
+        self.assertIn(
+            "identical", second["best_worst"]["notes"][0])
+
+    def test_step_without_histograms_has_no_best_worst(self):
+        # Neither step carries per-op histograms: there are no
+        # per-op numbers to pick from, so the row carries no
+        # best/worst picks — the per-op histogram comparison
+        # above already names the reason.
+        current = self._steps([(100, 12_000, 0.10)])
+        baseline = _sweep_steps_or_none(
+            self._steps([(100, 10_000, 0.12)]), "keys")
+        compared = _sweep_step_deltas(current, baseline, "keys")
+        self.assertIsNone(compared["rows"][0]["best_worst"])
+
+    def test_step_missing_from_baseline_has_no_best_worst(self):
+        # The baseline swept 100 keys only: the 1000-key step
+        # has no baseline step to pick against, so it carries
+        # no best/worst picks.
+        current = self._steps([(100, 12_000, 0.10),
+                               (1000, 9_000, 0.15)])
+        current[0]["histograms_by_op"] = self._step_histograms(
+            100_000, 200_000)
+        current[1]["histograms_by_op"] = self._step_histograms(
+            100_000, 200_000)
+        baseline = _sweep_steps_or_none(
+            self._steps([(100, 10_000, 0.12)]), "keys")
+        baseline[0]["histograms_by_op"] = self._step_histograms(
+            100_000, 400_000)
+        compared = _sweep_step_deltas(current, baseline, "keys")
+        self.assertIsNotNone(compared["rows"][0]["best_worst"])
+        self.assertIsNone(compared["rows"][1]["best_worst"])
+
     def test_matching_steps_carry_both_step_histograms(self):
         # The same comparison also carries the two runs' cleaned
         # per-op histograms for the step — the shapes the table
@@ -1079,6 +1179,58 @@ class TestSweepComparison(unittest.TestCase):
         self.assertNotIn("per-op histogram comparison — prev vs now",
                          text)
         self.assertIn("no per-op histograms", text)
+
+    def test_compare_results_carries_step_best_worst(self):
+        # End to end: the JSON comparison carries the step's
+        # best/worst op picks, and the Markdown renders a
+        # per-step best/worst section under the step's blocks
+        # from the same dict — SET takes 75 of the step's
+        # samples now against 50 in the baseline, so its step
+        # ops/sec rose while GET's fell, and GET's p99 fell.
+        result = _result_with_ops()
+        result.sweep = self._steps([(100, 12_000, 0.10)])
+        result.sweep[0]["histograms_by_op"] = {
+            "SET": histogram([100_000] * 75),
+            "GET": histogram([200_000] * 25)}
+        steps = self._steps([(100, 10_000, 0.12)])
+        steps[0]["histograms_by_op"] = self._step_histograms(
+            100_000, 400_000)
+        doc = _baseline_doc(sweeps={"keyspace_sweep": steps})
+        comparison = compare_results(
+            [result], doc, _workload_dict(_workload()), "prev.json")
+        best_worst = comparison["entries"][0]["sweeps"][
+            "keyspace"]["rows"][0]["best_worst"]
+        self.assertEqual(best_worst["best_by_ops_sec"]["op"], "SET")
+        self.assertAlmostEqual(
+            best_worst["best_by_ops_sec"]["ops_sec_delta_pct"], 80.0)
+        self.assertEqual(best_worst["worst_by_ops_sec"]["op"], "GET")
+        self.assertEqual(best_worst["best_by_p99"]["op"], "GET")
+        self.assertAlmostEqual(
+            best_worst["best_by_p99"]["p99_delta_pct"], -50.0)
+        text = render_markdown([result], _workload(), "kvbench",
+                               comparison=comparison)
+        self.assertIn(
+            "Keyspace sweep 100 keys — best/worst op vs "
+            "previous run", text)
+        self.assertIn("| Ops/sec Δ | SET (+80.0%) | GET (-40.0%) |",
+                      text)
+        self.assertIn("| p99 Δ | GET (-50.0%) | SET (+0.0%) |", text)
+        # And the picked ops' histogram comparison table for
+        # the step, under the picked ops' blocks.
+        self.assertIn(
+            "Keyspace sweep 100 keys — best/worst op histogram "
+            "comparison", text)
+        # The JSON report carries the same picks, so a script
+        # reading it sees what the Markdown draws.
+        parsed = json.loads(render_json(
+            [result], _workload(), "kvbench",
+            comparison=comparison))
+        json_best_worst = parsed["comparison"]["entries"][0][
+            "sweeps"]["keyspace"]["rows"][0]["best_worst"]
+        self.assertEqual(
+            json_best_worst["best_by_ops_sec"]["op"], "SET")
+        self.assertTrue(
+            json_best_worst["percentiles_from_histograms"])
 
     def test_markdown_sweep_step_with_one_sided_histograms_has_no_blocks(self):
         # The current run's step carries histograms but the
