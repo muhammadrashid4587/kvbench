@@ -179,7 +179,9 @@ def _result_dict(result, top_n=5):
         # Keyspace sweep: one per-size summary per swept size
         # (keys, ops, ops/sec, mean and p99, plus the per-op latency
         # histograms of that run under ``histograms_by_op`` — the
-        # same log-spaced buckets per op as the main run's); with
+        # same log-spaced buckets per op as the main run's — and
+        # the per-op error counts of that run under
+        # ``errors_by_op``); with
         # ``--repeat`` above 1 each size runs that many times, the
         # ops/sec and p99 are the medians over the runs, and the
         # entry carries the per-run values and the run-to-run
@@ -1984,14 +1986,14 @@ def _per_op_delta_table_lines(heading, per_op,
     rows carry per-op error counts — the whole-run rows do
     (``errors`` for the current side, ``baseline_errors`` for
     the baseline side, each None when that side carries none,
-    e.g. a baseline written before 0.92.0) — the table also
+    e.g. a baseline written before 0.92.0), and the sweep-step
+    rows do too since 0.95.0 (a step recorded before 0.95.0
+    carries none, so its side reads n/a) — the table also
     shows an Errors column per side, after the p99 Δ, so a
     comparison shows whether the op that got slower also
-    started failing; a side with no count reads n/a. Sweep-step
-    rows carry no error counts (a step's numbers come from
-    histogram buckets), and the repeat view's per-run summaries
-    record none either, so those tables show no Errors
-    columns. When every row's baseline ops/sec is None and
+    started failing; a side with no count reads n/a. The
+    repeat view's per-run summaries record no per-op errors,
+    so those tables show no Errors columns. When every row's baseline ops/sec is None and
     ``baseline_missing_note``
     names why, the note renders under the table instead of
     leaving a bare n/a column. ``current_label`` /

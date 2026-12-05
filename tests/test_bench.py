@@ -684,6 +684,43 @@ class TestClientSweep(unittest.TestCase):
         # The base workload is untouched: the sweep copies it per count.
         self.assertEqual(workload.clients, 2)
 
+    def test_sweep_step_carries_per_op_errors(self):
+        # A step where every SET fails still names SET per-op:
+        # the step carries the run's per-op error counts, so the
+        # step's per-op tables can show the failed op instead of
+        # only the step's total. A clean sweep records an empty
+        # map, not a missing key.
+        class FailingSetClient:
+            def __init__(self):
+                self._inner = DictClient()
+
+            def command(self, *args):
+                if args[0] == "SET":
+                    raise RuntimeError("SET rejected")
+                return self._inner.command(*args)
+
+            def pipeline(self, commands):
+                replies = []
+                for cmd in commands:
+                    try:
+                        replies.append(self.command(*cmd))
+                    except Exception as exc:  # noqa: BLE001
+                        replies.append(exc)
+                return replies
+
+            def close(self):
+                pass
+
+        workload = Workload(ops=200, clients=2, keys=20, value_size=8,
+                            set_weight=50, get_weight=40, incr_weight=10)
+        sweep = run_keyspace_sweep(FailingSetClient, workload, [20])
+        self.assertEqual(len(sweep), 1)
+        self.assertEqual(set(sweep[0]["errors_by_op"]), {"SET"})
+        self.assertGreater(sweep[0]["errors_by_op"]["SET"], 0)
+        self.assertNotIn("SET", sweep[0]["histograms_by_op"])
+        clean = run_keyspace_sweep(DictClient, workload, [20])
+        self.assertEqual(clean[0]["errors_by_op"], {})
+
     def test_sweep_stops_on_unreachable_backend(self):
         def failing_factory():
             raise ConnectionError("connection refused")

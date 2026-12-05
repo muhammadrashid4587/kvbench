@@ -101,7 +101,7 @@ class TestRepeatedKeyspaceSweep(unittest.TestCase):
                 self.assertEqual(
                     set(entry),
                     {"keys", "ops", "ops_per_sec", "mean_ms", "p99_ms",
-                     "histograms_by_op"})
+                     "histograms_by_op", "errors_by_op"})
 
     def test_repeat_zero_raises(self):
         workload = Workload(ops=10, clients=1, keys=5)
@@ -181,7 +181,7 @@ class TestRepeatedPipelineSweep(unittest.TestCase):
             self.assertEqual(
                 set(entry),
                 {"pipeline", "ops", "ops_per_sec", "mean_ms", "p99_ms",
-                 "histograms_by_op"})
+                 "histograms_by_op", "errors_by_op"})
 
     def test_sweep_stops_on_unreachable_backend(self):
         def failing_factory():
@@ -232,7 +232,7 @@ class TestRepeatedMixSweep(unittest.TestCase):
             self.assertEqual(
                 set(entry),
                 {"mix", "ops", "ops_per_sec", "mean_ms", "p99_ms",
-                 "histograms_by_op"})
+                 "histograms_by_op", "errors_by_op"})
 
     def test_repeat_zero_raises(self):
         workload = Workload(ops=10, clients=1, keys=5)

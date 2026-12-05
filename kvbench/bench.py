@@ -316,7 +316,10 @@ class BenchmarkResult:
     # that run, plus the per-operation latency histograms of that
     # run (``histograms_by_op`` — the same log-spaced buckets per
     # op as the main run's, so a slow op type's shape shows per
-    # size). With ``--repeat`` above 1 each size runs that many
+    # size) and the per-op error counts of that run
+    # (``errors_by_op`` — an op that failed every attempt in the
+    # step has no histogram, so its per-op row is built from
+    # this count instead). With ``--repeat`` above 1 each size runs that many
     # times: the ops/sec and p99 are the medians over the runs and
     # the entry carries the per-run values and the run-to-run
     # spread under ``repeat`` (``runs`` and ``spread``, the same
@@ -1072,6 +1075,14 @@ def _sweep_step(client_factory, swept, name, step, repeat):
         "mean_ms": summary["mean_ms"],
         "p99_ms": summary["p99_ms"],
         "histograms_by_op": result.per_op_histograms,
+        # Per-op error counts for the step (the representative
+        # run's, like the main run's ``errors_by_op`` when
+        # ``repeat`` is above 1), so a step where an op failed
+        # every attempt still names that op per-op instead of
+        # only in the step's total: an op with errors but no
+        # successful samples has no histogram, so its per-op
+        # row is built from this count, not its buckets.
+        "errors_by_op": result.errors_by_op,
     })
     if repeat > 1:
         entry["repeat"] = {

@@ -16,7 +16,7 @@ from kvbench.history import DEFAULT_HISTORY_FILE, \
     format_trend, import_history, load_export, load_history, \
     record_run, trend_comparison, write_best_worst, \
     write_best_worst_json, write_trend, write_trend_json, \
-    _sparkline
+    _sparkline, _sweep_step_op_numbers
 
 
 def _make_result(name="cinder (127.0.0.1:6379)", ops=1000,
@@ -217,6 +217,28 @@ class TestBuildRecord(unittest.TestCase):
                  "histograms_by_op": step_histograms},
             ],
         })
+
+    def test_record_carries_sweep_step_errors(self):
+        # A step whose SETs failed records the count on the step,
+        # so the trend can show the failed op per step; a step
+        # without the key records none, like a run before 0.95.0.
+        step_histograms = {"SET": [{"upper_ms": 0.1, "count": 1000}]}
+        result = _make_result()
+        result.sweep = [
+            {"keys": 100, "ops": 1000, "ops_per_sec": 40000.0,
+             "mean_ms": 0.020, "p99_ms": 0.020,
+             "histograms_by_op": step_histograms,
+             "errors_by_op": {"SET": 3}},
+            {"keys": 1000, "ops": 1000, "ops_per_sec": 60000.0,
+             "mean_ms": 0.020, "p99_ms": 0.020,
+             "histograms_by_op": step_histograms},
+        ]
+        record = build_record(result, _make_workload(), "kvbench")
+        self.assertEqual(
+            record["sweeps"]["keyspace"][0]["errors_by_op"],
+            {"SET": 3})
+        self.assertNotIn(
+            "errors_by_op", record["sweeps"]["keyspace"][1])
 
     def test_record_sweep_step_without_histograms_key(self):
         # A step that carries no histograms_by_op — a hand-built
@@ -1585,12 +1607,78 @@ class TestSweepStepTrendComparison(unittest.TestCase):
         self.assertEqual(rows["SET"]["p99_change_pct"], -60.0)
 
 
+class TestSweepStepOpNumbers(unittest.TestCase):
+    def _step(self, ops_per_sec=12000.0, ops=100, **extra):
+        step = {"keys": 100, "ops": ops, "ops_per_sec": ops_per_sec,
+                "mean_ms": 0.1, "p99_ms": 0.1}
+        step.update(extra)
+        return step
+
+    def test_error_only_op_gets_a_row(self):
+        # SET and GET have histograms; DEL failed every attempt,
+        # so it has no histogram — it still gets a row, with 0
+        # ops/sec, a null p99, no bucket list and its error count,
+        # while SET still reads its numbers off its buckets.
+        # Elapsed is 100 / 12000 s, so 50 SET samples run 6,000
+        # ops/sec.
+        step = self._step(
+            histograms_by_op={
+                "SET": [{"upper_ms": 0.1, "count": 50}],
+                "GET": [{"upper_ms": 0.25, "count": 50}]},
+            errors_by_op={"DEL": 40, "SET": 2})
+        numbers = _sweep_step_op_numbers(step, "2026-12-05 00:00:00")
+        self.assertEqual(sorted(numbers), ["DEL", "GET", "SET"])
+        self.assertEqual(numbers["DEL"]["ops_per_sec"], 0.0)
+        self.assertIsNone(numbers["DEL"]["p99_ms"])
+        self.assertIsNone(numbers["DEL"]["histogram"])
+        self.assertEqual(numbers["DEL"]["errors"], 40)
+        self.assertEqual(numbers["SET"]["ops_per_sec"], 6000.0)
+        self.assertEqual(numbers["SET"]["p99_ms"], 0.1)
+        self.assertEqual(numbers["SET"]["errors"], 2)
+        self.assertEqual(numbers["GET"]["errors"], 0)
+
+    def test_step_without_errors_by_op_carries_none(self):
+        # A step recorded before 0.95.0 carries no error counts:
+        # its rows read None instead of claiming 0 errors.
+        step = self._step(
+            histograms_by_op={
+                "SET": [{"upper_ms": 0.1, "count": 50}],
+                "GET": [{"upper_ms": 0.25, "count": 50}]})
+        numbers = _sweep_step_op_numbers(step, "2026-12-05 00:00:00")
+        self.assertIsNone(numbers["SET"]["errors"])
+        self.assertIsNone(numbers["GET"]["errors"])
+
+    def test_all_failed_step_still_has_numbers(self):
+        # Every op failed in the step, so there are no histograms
+        # at all — the error counts alone still build rows.
+        step = self._step(
+            histograms_by_op={},
+            errors_by_op={"SET": 50, "GET": 50})
+        numbers = _sweep_step_op_numbers(step, "2026-12-05 00:00:00")
+        self.assertEqual(sorted(numbers), ["GET", "SET"])
+        self.assertEqual(numbers["SET"]["ops_per_sec"], 0.0)
+        self.assertIsNone(numbers["SET"]["p99_ms"])
+        self.assertIsNone(numbers["SET"]["histogram"])
+        self.assertEqual(numbers["SET"]["errors"], 50)
+
+    def test_step_with_no_histograms_and_no_errors_has_none(self):
+        # Nothing to build rows from — no latencies, no errors —
+        # so the views render their note, as before.
+        step = self._step(histograms_by_op={})
+        self.assertIsNone(
+            _sweep_step_op_numbers(step, "2026-12-05 00:00:00"))
+        step = self._step()
+        self.assertIsNone(
+            _sweep_step_op_numbers(step, "2026-12-05 00:00:00"))
+
+
 class TestSweepStepTrendPerOpDeltas(unittest.TestCase):
     def _step_record(self, ops_per_sec, set_count=500,
                      get_count=400, keys=100, clients=None,
                      value_size=None, pipeline=None, mix=None,
                      histograms="real", p99_ms=0.020,
-                     set_buckets=None, get_buckets=None):
+                     set_buckets=None, get_buckets=None,
+                     errors_by_op=None):
         # Same shape as TestSweepStepTrendComparison's helper:
         # one recorded run whose sweep step(s) carry per-op
         # histograms — SET set_count samples and GET get_count
@@ -1613,6 +1701,8 @@ class TestSweepStepTrendPerOpDeltas(unittest.TestCase):
             step["histograms_by_op"] = {}
         elif histograms == "malformed":
             step["histograms_by_op"] = {"SET": {}}
+        if errors_by_op is not None:
+            step["errors_by_op"] = errors_by_op
         result.sweep = [step]
         if clients is not None:
             client_step = dict(step)
@@ -1678,14 +1768,32 @@ class TestSweepStepTrendPerOpDeltas(unittest.TestCase):
         # "Ops/sec first" — not the compare view's "now"/"prev",
         # which the shared helper defaults to; the heading says
         # "(first → last)" and the headers have to agree with it.
-        # A sweep step carries no per-op error counts, so the
-        # table shows no Errors columns.
+        # A sweep step recorded before 0.95.0 carries no per-op
+        # error counts, so the table shows no Errors columns.
         text = format_trend(self._moved_entries())
         self.assertIn(
             "| Op | Ops/sec last | Ops/sec first | Ops/sec Δ | "
             "p99 last (ms) | p99 first (ms) | p99 Δ |", text)
         self.assertNotIn("Ops/sec now", text)
         self.assertNotIn("Ops/sec prev", text)
+
+    def test_step_trend_per_op_delta_table_carries_error_only_op(self):
+        # The last run's DEL failed every attempt in the step: it
+        # has no histogram, so the first-to-last per-op delta
+        # table still carries a DEL row — 0 ops/sec, n/a p99 and
+        # 40 errors — with an Errors column on the last side.
+        entries = [
+            self._step_record(40000.0),
+            self._step_record(60000.0, errors_by_op={"DEL": 40}),
+        ]
+        text = format_trend(entries)
+        self.assertIn(
+            "#### Keyspace sweep — 100 keys — per-op p99 / "
+            "ops-sec deltas (first → last)", text)
+        self.assertIn(
+            "| DEL | 0 | n/a | n/a | n/a | n/a | n/a | 40 | n/a |",
+            text)
+        self.assertIn("Errors last | Errors first", text)
 
     def test_step_trend_per_op_deltas_json_carries_same_rows(self):
         # The trend JSON carries the same rows under

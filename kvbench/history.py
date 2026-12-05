@@ -247,7 +247,10 @@ def _sweeps_record(result):
     ops/sec, mean and p99, plus the step's per-operation latency
     histograms (``histograms_by_op`` — the same log-spaced buckets
     per operation as the main run's, so the trend view can show
-    each step's latency shape, not just its p99) —
+    each step's latency shape, not just its p99) and the step's
+    per-op error counts (``errors_by_op`` — an op that failed
+    every attempt in the step has no histogram, so its per-op
+    row is built from this count instead) —
     per sweep kind that ran, keyed ``keyspace`` / ``clients`` /
     ``value_size`` / ``pipeline`` / ``mix``. The repeat detail
     stays in the JSON report; the trend only needs ops/sec, p99
@@ -275,6 +278,8 @@ def _sweeps_record(result):
                      "p99_ms": step["p99_ms"]}
             if "histograms_by_op" in step:
                 entry["histograms_by_op"] = step["histograms_by_op"]
+            if "errors_by_op" in step:
+                entry["errors_by_op"] = step["errors_by_op"]
             entries.append(entry)
         if entries:
             sweeps[kind] = entries
@@ -1039,9 +1044,9 @@ def _sweep_trend_lines(runs, window):
                 # view draws them with, so the shape behind the
                 # comparison numbers reads as bars as well as
                 # numbers, best first, then worst. A pick with
-                # no bucket list draws no block; the picks only
-                # exist for steps with usable histograms, so
-                # this is a guard, not a case the chart hits.
+                # no bucket list draws no block — an op whose
+                # attempts all failed in the step has no shape
+                # to draw, so its pick is a table row only.
                 for pick_label, op_numbers in (
                         ("best", op_best), ("worst", op_worst)):
                     histogram = op_numbers.get("histogram")
@@ -2294,16 +2299,22 @@ def _sweep_step_op_numbers(step, timestamp):
     elapsed time (step ops over step ops/sec), and its p99 is
     read off its own buckets with :func:`_sweep_step_per_op`.
     Returns ``{op: numbers}`` with the run's timestamp, the op's
-    ops/sec and p99, and the op's bucket list under
-    ``"histogram"``, or None when the step carries no usable
-    histograms or no numeric overall ops/sec — a step recorded
-    before 0.49.0, one recorded with no per-op latencies, or one
-    with malformed histograms has no per-op numbers to pick
-    from. An op with no samples in its buckets is left out.
+    ops/sec and p99, the op's bucket list under
+    ``"histogram"``, and the op's failed attempts under
+    ``"errors"`` — None when the step carries no
+    ``errors_by_op`` (a step recorded before 0.95.0), 0 for an
+    op that never failed — or None when the step carries no
+    usable per-op numbers at all: a step recorded before 0.49.0
+    with no error counts either, one recorded with no per-op
+    latencies and no errors, or one with malformed histograms
+    and no errors. An op with no samples in its buckets is left
+    out — except an op whose attempts all failed: it has no
+    histogram, so it is carried with 0 ops/sec, a null p99 and
+    no bucket list (``"histogram"`` None), plus its error count,
+    so a step that fails every SET still names SET per-op
+    instead of only in the step's total. An op that never ran
+    in the step at all is still left out.
     """
-    cleaned, _reason = _sweep_step_histograms(step)
-    if cleaned is None:
-        return None
     ops = step.get("ops")
     ops_per_sec = step.get("ops_per_sec")
     if (not isinstance(ops, (int, float))
@@ -2313,18 +2324,37 @@ def _sweep_step_op_numbers(step, timestamp):
     elapsed_s = ops / ops_per_sec
     if not elapsed_s:
         return None
-    per_op = _sweep_step_per_op(cleaned)
+    cleaned, _reason = _sweep_step_histograms(step)
+    errors_by_op = step.get("errors_by_op")
+    if not isinstance(errors_by_op, dict):
+        errors_by_op = None
     numbers = {}
-    for op, buckets in cleaned.items():
-        count = sum(bucket["count"] for bucket in buckets)
-        if not count:
-            continue
-        numbers[op] = {
-            "timestamp": timestamp,
-            "ops_per_sec": count / elapsed_s,
-            "p99_ms": per_op[op]["p99_ms"],
-            "histogram": buckets,
-        }
+    if cleaned is not None:
+        per_op = _sweep_step_per_op(cleaned)
+        for op, buckets in cleaned.items():
+            count = sum(bucket["count"] for bucket in buckets)
+            if not count:
+                continue
+            numbers[op] = {
+                "timestamp": timestamp,
+                "ops_per_sec": count / elapsed_s,
+                "p99_ms": per_op[op]["p99_ms"],
+                "histogram": buckets,
+                "errors": (errors_by_op.get(op, 0)
+                           if errors_by_op is not None else None),
+            }
+    if errors_by_op is not None:
+        for op in ("SET", "GET", "INCR", "DEL"):
+            errors = errors_by_op.get(op, 0)
+            if op in numbers or not errors:
+                continue
+            numbers[op] = {
+                "timestamp": timestamp,
+                "ops_per_sec": 0.0,
+                "p99_ms": None,
+                "histogram": None,
+                "errors": errors,
+            }
     return numbers or None
 
 
@@ -2342,12 +2372,16 @@ def _trend_sweep_step_per_op_picks(window, kind, step_key, step_value):
     Markdown trend view renders per op and the trend JSON
     carries under ``per_op`` on the step's ``sweep_trends``
     entry, so the two views cannot disagree. A step recorded
-    before 0.49.0, one recorded with no per-op latencies, or
-    one whose recorded histograms are malformed carries no
-    per-op picks; an op with no samples in a step's buckets is
-    left out. A step recorded in only one run in the window has
-    that run as both best and worst for each op, with 0.0%
-    deltas — the same rule the best/worst view uses.
+    before 0.49.0 with no error counts either, one recorded
+    with no per-op latencies and no errors, or one whose
+    recorded histograms are malformed and which carries no
+    errors, carries no per-op picks; an op with no samples in
+    a step's buckets is left out, except an op whose attempts
+    all failed — it is picked by its 0 ops/sec, with no
+    histogram block to draw. A step recorded in only one run
+    in the window has that run as both best and worst for each
+    op, with 0.0% deltas — the same rule the best/worst view
+    uses.
     """
     op_runs = {}
     for entry in window:
@@ -2862,9 +2896,12 @@ def _best_worst_sweep_pairs(runs):
     run has that run as both best and worst, with 0.0% deltas;
     a step that never ran gets no entry at all, and a step
     whose recorded ops/sec is not a number is skipped instead
-    of crashing the comparison. A step recorded before 0.49.0,
-    one recorded with no per-op latencies, or one whose
-    recorded histograms are malformed carries no per-op picks.
+    of crashing the comparison. A step recorded before 0.49.0
+    with no error counts either, one recorded with no per-op
+    latencies and no errors, or one whose recorded histograms
+    are malformed and which carries no errors, carries no
+    per-op picks; an op whose attempts all failed is picked by
+    its 0 ops/sec, with no histogram block to draw.
     """
     for kind, step_key, label, unit in _SWEEP_KINDS:
         steps = sorted({

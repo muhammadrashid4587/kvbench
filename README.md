@@ -1092,8 +1092,12 @@ in JSON and as a table under the step's sweep table in Markdown,
 built from the step's own per-op numbers (each op's ops/sec from
 its histogram sample count over the step's elapsed time, its
 p50/p99 read off its buckets), so a step that slowed down also
-shows which op's throughput moved; the step's table has no
-Errors columns, since a step carries no per-op error counts.; each step's row also
+shows which op's throughput moved; the step's table carries
+an Errors column per side when the steps carry per-op error
+counts (steps recorded since 0.95.0 do — a step recorded
+before that reads n/a on its side, and an op that failed
+every attempt in the step still gets a row, with 0 ops/sec,
+n/a p99 and its error count); each step's row also
 carries a per-op histogram comparison for that step — each op's
 p50 and p99 in the previous and current runs' steps, the p99
 change, and the bucket drift, read off the steps' per-op
@@ -2006,10 +2010,10 @@ make test
   renders an Errors column per side whenever the rows carry a
   count, so the `--compare`, `--trend` and `--best-worst`
   whole-run tables show them in both views from the same rows;
-  sweep-step tables carry no error counts (a step's numbers
-  come from histogram buckets) and the repeat tables carry
-  none either (per-run summaries record no per-op errors), so
-  those tables render unchanged.
+  sweep-step tables carry error counts since 0.95.0 (a step
+  recorded before that carries none, so its side reads n/a)
+  and the repeat tables carry none either (per-run summaries
+  record no per-op errors), so those tables render unchanged.
   Next: an op whose attempts all failed still has no
   successful samples and is left out of the per-op tables
   entirely, so its errors are invisible per-op — carry
@@ -2034,6 +2038,31 @@ make test
   step's per-op numbers come from histogram buckets, so an
   op that failed every attempt in a step still has no
   per-op row there.
+  Next: the same error-only-op visibility in the sweep-step
+  per-op tables — carry the step's per-op error counts, so a
+  step where an op failed every attempt still names that op
+  per-op instead of only in the step's total. Done in 0.95.0:
+  each sweep step carries its per-op error counts under
+  `errors_by_op` (the representative run's when `--repeat`
+  is above 1), recorded in the JSON report and the history
+  record, and the shared step per-op numbers carry an
+  error-only op with 0 ops/sec, a null p99, no histogram and
+  its error count, so the `--compare`, `--trend` and
+  `--best-worst` step per-op delta tables show the row with
+  an Errors column per side, and the step's per-op best/worst
+  picks can name it the worst op by ops/sec; a step recorded
+  before 0.95.0 carries no counts and reads n/a on that side,
+  an op that never ran in the step is still left out, and an
+  error-only op stays out of the per-op histograms and
+  histogram comparisons, like the main run since 0.94.0. A
+  step where every op failed carries rows from the error
+  counts alone, with no histograms to compare.
+  Next: the same per-op error counts in the repeat-run
+  per-op delta tables — per-run summaries record no per-op
+  errors, so the repeat tables show no Errors columns;
+  record each run's per-op error counts in its repeat
+  summary, so a noisy repeat run shows whether the op that
+  moved also started failing.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

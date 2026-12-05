@@ -525,27 +525,34 @@ def _sweep_step_per_op_deltas(current_step, baseline_step):
     be None for a step the baseline never ran. One row per op
     that ran in the step — the same row shape
     :func:`_per_op_deltas` returns for the main comparison,
-    except the error counts: a step carries no per-op error
-    counts (its numbers come from histogram buckets), so the
-    rows carry no ``errors`` fields and the table shows no
-    Errors columns — with the current and baseline ops/sec and
-    p99 and the percentage change of each, plus each side's
-    p50, so a step that slowed down shows which op's
-    throughput moved, not just its tail. Each op's ops/sec is
+    including the error counts: each row carries ``errors`` for
+    the current side and ``baseline_errors`` for the baseline
+    (each None when that side carries none, e.g. a step
+    recorded before 0.95.0) — with the current and baseline
+    ops/sec and p99 and the percentage change of each, plus
+    each side's p50, so a step that slowed down shows which op's
+    throughput moved, not just its tail, and whether the op
+    that got slower also started failing. Each op's ops/sec is
     its histogram sample count over the step's elapsed time
     and its p50/p99 are read off its buckets (see
     :func:`kvbench.history._sweep_step_op_numbers`), so the
     numbers are the same ones the step's best/worst picks and
     per-op histogram comparison are built from, and the views
-    cannot disagree. A step the baseline never ran keeps its
-    current numbers with the baseline fields and deltas None,
-    like :func:`_per_op_deltas` does for an op the baseline
-    never ran. Returns None when a side carries no usable
-    per-op numbers — a step recorded before 0.49.0, one
-    recorded with no per-op latencies, or one with malformed
-    histograms — so there is no per-op table for the step, and
-    the step's per-op histogram comparison already carries the
-    note naming the reason.
+    cannot disagree. An op whose attempts all failed in the
+    step has no histogram, so it is carried with 0 ops/sec, a
+    null p99 and its error count instead of being left out —
+    like the main comparison carries error-only ops since
+    0.94.0 — and it stays out of the step's per-op histogram
+    comparison, which has no shape to compare for it. A step
+    the baseline never ran keeps its current numbers with the
+    baseline fields and deltas None, like :func:`_per_op_deltas`
+    does for an op the baseline never ran. Returns None when a
+    side carries no usable per-op numbers — a step recorded
+    before 0.49.0 with no error counts either, one recorded
+    with no per-op latencies and no errors, or one with
+    malformed histograms and no errors — so there is no per-op
+    table for the step, and the step's per-op histogram
+    comparison already carries the note naming the reason.
     """
     now_numbers = _sweep_step_op_numbers(current_step, "")
     if now_numbers is None:
@@ -559,7 +566,8 @@ def _sweep_step_per_op_deltas(current_step, baseline_step):
             return None
         prev_cleaned, _reason = _sweep_step_histograms(baseline_step)
     now_cleaned, _reason = _sweep_step_histograms(current_step)
-    now_p50 = _sweep_step_per_op(now_cleaned)
+    now_p50 = (_sweep_step_per_op(now_cleaned)
+               if now_cleaned is not None else {})
     prev_p50 = (_sweep_step_per_op(prev_cleaned)
                 if prev_cleaned is not None else None)
     per_op = []
@@ -571,8 +579,10 @@ def _sweep_step_per_op_deltas(current_step, baseline_step):
         base_p99 = baseline["p99_ms"] if baseline else None
         per_op.append({
             "op": op,
-            "ops": sum(bucket["count"]
-                       for bucket in now_cleaned[op]),
+            "ops": (sum(bucket["count"]
+                        for bucket in now_cleaned[op])
+                    if now_cleaned is not None and op in now_cleaned
+                    else 0),
             "ops_per_sec": now_numbers[op]["ops_per_sec"],
             "baseline_ops_per_sec": (
                 baseline["ops_per_sec"] if baseline else None),
@@ -580,15 +590,19 @@ def _sweep_step_per_op_deltas(current_step, baseline_step):
                 _delta_pct(now_numbers[op]["ops_per_sec"],
                            baseline["ops_per_sec"])
                 if baseline else None),
-            "p50_ms": now_p50[op]["p50_ms"],
+            "p50_ms": (now_p50.get(op) or {}).get("p50_ms"),
             "baseline_p50_ms": (
-                prev_p50[op]["p50_ms"] if baseline else None),
+                (prev_p50.get(op) or {}).get("p50_ms")
+                if baseline and prev_p50 is not None else None),
             "p99_ms": now_p99,
             "baseline_p99_ms": base_p99,
             "p99_delta_pct": (
                 _delta_pct(now_p99, base_p99)
                 if now_p99 is not None and base_p99 is not None
                 else None),
+            "errors": now_numbers[op].get("errors"),
+            "baseline_errors": (
+                baseline.get("errors") if baseline else None),
         })
     return per_op
 

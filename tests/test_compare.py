@@ -1304,6 +1304,71 @@ class TestSweepComparison(unittest.TestCase):
         self.assertEqual(rows["GET"]["baseline_p99_ms"], 0.5)
         self.assertAlmostEqual(rows["GET"]["p99_delta_pct"], -50.0)
 
+    def test_matching_steps_carry_error_only_op_row(self):
+        # DEL failed every attempt in the current step's run: it
+        # has no histogram, so its per-op row is built from the
+        # step's error counts — 0 ops/sec, a null p99 and 40
+        # errors — while SET and GET still read their numbers
+        # off their buckets, with their own error counts on both
+        # sides. DEL ran fine in the baseline, so its ops/sec
+        # fell 100% and it is the step's worst op by ops/sec.
+        current = self._steps([(100, 12_000, 0.10)])
+        current[0]["histograms_by_op"] = self._step_histograms(
+            100_000, 200_000)
+        current[0]["errors_by_op"] = {"DEL": 40, "SET": 2}
+        baseline = _sweep_steps_or_none(
+            self._steps([(100, 10_000, 0.12)]), "keys")
+        baseline[0]["histograms_by_op"] = {
+            "SET": histogram([100_000] * 50),
+            "GET": histogram([400_000] * 50),
+            "DEL": histogram([100_000] * 50)}
+        baseline[0]["errors_by_op"] = {"SET": 1, "GET": 0}
+        compared = _sweep_step_deltas(current, baseline, "keys")
+        per_op = compared["rows"][0]["per_op"]
+        rows = {row["op"]: row for row in per_op}
+        self.assertEqual(sorted(rows), ["DEL", "GET", "SET"])
+        self.assertEqual(rows["DEL"]["ops"], 0)
+        self.assertEqual(rows["DEL"]["ops_per_sec"], 0.0)
+        self.assertEqual(rows["DEL"]["baseline_ops_per_sec"], 5_000)
+        self.assertAlmostEqual(
+            rows["DEL"]["ops_sec_delta_pct"], -100.0)
+        self.assertIsNone(rows["DEL"]["p50_ms"])
+        self.assertEqual(rows["DEL"]["baseline_p50_ms"], 0.1)
+        self.assertIsNone(rows["DEL"]["p99_ms"])
+        self.assertEqual(rows["DEL"]["baseline_p99_ms"], 0.1)
+        self.assertIsNone(rows["DEL"]["p99_delta_pct"])
+        self.assertEqual(rows["DEL"]["errors"], 40)
+        self.assertEqual(rows["DEL"]["baseline_errors"], 0)
+        self.assertEqual(rows["SET"]["errors"], 2)
+        self.assertEqual(rows["SET"]["baseline_errors"], 1)
+        self.assertEqual(rows["GET"]["errors"], 0)
+        self.assertEqual(rows["GET"]["baseline_errors"], 0)
+        best_worst = compared["rows"][0]["best_worst"]
+        self.assertEqual(best_worst["worst_by_ops_sec"]["op"], "DEL")
+        self.assertIsNone(
+            best_worst["worst_by_ops_sec"]["histogram"])
+        self.assertEqual(
+            best_worst["worst_by_ops_sec"]["baseline_histogram"],
+            histogram([100_000] * 50))
+
+    def test_step_without_error_counts_carries_none(self):
+        # Steps recorded before 0.95.0 carry no per-op error
+        # counts: the rows read None on both sides instead of
+        # claiming 0 errors, and the table shows no Errors
+        # columns.
+        current = self._steps([(100, 12_000, 0.10)])
+        current[0]["histograms_by_op"] = self._step_histograms(
+            100_000, 200_000)
+        baseline = _sweep_steps_or_none(
+            self._steps([(100, 10_000, 0.12)]), "keys")
+        baseline[0]["histograms_by_op"] = self._step_histograms(
+            100_000, 400_000)
+        compared = _sweep_step_deltas(current, baseline, "keys")
+        per_op = compared["rows"][0]["per_op"]
+        for row in per_op:
+            self.assertIsNone(row["errors"])
+            self.assertIsNone(row["baseline_errors"])
+
     def test_step_missing_from_baseline_carries_per_op_with_na_deltas(self):
         # The baseline never ran this step: the row still carries
         # its per-op numbers, with the baseline fields and
@@ -1398,6 +1463,49 @@ class TestSweepComparison(unittest.TestCase):
         self.assertNotIn(
             "Keyspace sweep 100 keys — per-op p99 / ops-sec "
             "deltas", text)
+
+    def test_compare_results_carries_step_error_only_op(self):
+        # End to end: the JSON comparison carries the error-only
+        # op's row on the step, and the Markdown renders it with
+        # an Errors column — a step that fails every DEL still
+        # names DEL in the per-op table, with 0 ops/sec, n/a p99
+        # and its 40 errors against the baseline's 5,000 DEL
+        # ops/sec.
+        result = _result_with_ops()
+        result.sweep = self._steps([(100, 12_000, 0.10)])
+        result.sweep[0]["histograms_by_op"] = \
+            self._step_histograms(100_000, 200_000)
+        result.sweep[0]["errors_by_op"] = {"DEL": 40}
+        steps = self._steps([(100, 10_000, 0.12)])
+        steps[0]["histograms_by_op"] = {
+            "SET": histogram([100_000] * 50),
+            "GET": histogram([400_000] * 50),
+            "DEL": histogram([100_000] * 50)}
+        doc = _baseline_doc(sweeps={"keyspace_sweep": steps})
+        comparison = compare_results(
+            [result], doc, _workload_dict(_workload()), "prev.json")
+        per_op = comparison["entries"][0]["sweeps"][
+            "keyspace"]["rows"][0]["per_op"]
+        rows = {row["op"]: row for row in per_op}
+        self.assertEqual(rows["DEL"]["errors"], 40)
+        self.assertEqual(rows["DEL"]["ops_per_sec"], 0.0)
+        self.assertIsNone(rows["DEL"]["p99_ms"])
+        text = render_markdown([result], _workload(), "kvbench",
+                               comparison=comparison)
+        self.assertIn("Errors now | Errors prev", text)
+        self.assertIn(
+            "| DEL | 0 | 5,000 | -100.0% | n/a | 0.100 | n/a | "
+            "40 | n/a |", text)
+        # The JSON report carries the same row, so a script
+        # reading it sees what the Markdown draws.
+        parsed = json.loads(render_json(
+            [result], _workload(), "kvbench",
+            comparison=comparison))
+        json_rows = {row["op"]: row for row in parsed[
+            "comparison"]["entries"][0]["sweeps"]["keyspace"][
+            "rows"][0]["per_op"]}
+        self.assertEqual(json_rows["DEL"]["errors"], 40)
+        self.assertEqual(json_rows["DEL"]["ops_per_sec"], 0.0)
 
     def test_markdown_sweep_step_with_one_sided_histograms_has_no_blocks(self):
         # The current run's step carries histograms but the
