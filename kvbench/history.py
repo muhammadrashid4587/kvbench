@@ -1085,7 +1085,8 @@ def _sweep_trend_lines(runs, window):
                 lines += _per_op_delta_table_lines(
                     f"{label} — {step_label} — per-op p99 / "
                     "ops-sec deltas (first → last)",
-                    deltas)
+                    deltas,
+                    current_label="last", baseline_label="first")
             lines.append("")
     return lines
 
@@ -1491,7 +1492,8 @@ def format_trend(entries, limit=20):
         deltas = _first_last_per_op_deltas(window[0], window[-1])
         if deltas is not None:
             sections += _per_op_delta_table_lines(
-                "Per-op p99 / ops-sec deltas (first → last)", deltas)
+                "Per-op p99 / ops-sec deltas (first → last)", deltas,
+                current_label="last", baseline_label="first")
         sections.append("")
         # Per-op trend, same shape as the overall chart, one section
         # per operation type that ran in this window.
@@ -3079,7 +3081,8 @@ def _best_worst_sweep_lines(runs):
             lines += _per_op_delta_table_lines(
                 f"{label} — {step_label} — per-op p99 / "
                 "ops-sec deltas (best vs worst)",
-                deltas)
+                deltas,
+                current_label="best", baseline_label="worst")
         lines.append("")
     return lines
 
@@ -3484,7 +3487,8 @@ def format_best_worst(entries, workload=None):
         if deltas is not None:
             sections.extend(_per_op_delta_table_lines(
                 "Per-op p99 / ops-sec deltas (best vs worst)",
-                deltas))
+                deltas,
+                current_label="best", baseline_label="worst"))
         # Per-operation latency histograms for the best and worst
         # runs — the same shared histogram-block helper the
         # single-run report and the compare view use, so the

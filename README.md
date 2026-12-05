@@ -1950,6 +1950,19 @@ make test
   table needs only the runs' per-op stats, not their
   histograms, so it still renders when the histogram
   comparison is unavailable. Done in 0.90.0.
+  Next: the per-op delta tables' column headers name the
+  sides they actually compare — the `--trend` tables read
+  "Ops/sec last" / "Ops/sec first" and "p99 last" / "p99
+  first", and the `--best-worst` tables read "Ops/sec best" /
+  "Ops/sec worst" and "p99 best" / "p99 worst" — instead of
+  reusing the compare view's "now"/"prev" defaults, which
+  mislabelled the columns under headings that already said
+  "(first → last)" and "(best vs worst)"; the shared helper
+  already took the labels, so the four history-view call
+  sites now pass their own, and the compare and repeat views
+  keep "now"/"prev" and "fastest"/"slowest" exactly as
+  before. The JSON rows carry no labels and are unchanged.
+  Done in 0.91.0.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

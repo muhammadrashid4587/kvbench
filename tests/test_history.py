@@ -1633,6 +1633,20 @@ class TestSweepStepTrendPerOpDeltas(unittest.TestCase):
             "| GET | 24,000 | 16,000 | +50.0% | 0.100 | 0.100 | "
             "+0.0% |", text)
 
+    def test_step_trend_per_op_delta_table_headers_name_first_and_last(
+            self):
+        # The table compares the first and last runs, so its
+        # column headers name those sides — "Ops/sec last" and
+        # "Ops/sec first" — not the compare view's "now"/"prev",
+        # which the shared helper defaults to; the heading says
+        # "(first → last)" and the headers have to agree with it.
+        text = format_trend(self._moved_entries())
+        self.assertIn(
+            "| Op | Ops/sec last | Ops/sec first | Ops/sec Δ | "
+            "p99 last (ms) | p99 first (ms) | p99 Δ |", text)
+        self.assertNotIn("Ops/sec now", text)
+        self.assertNotIn("Ops/sec prev", text)
+
     def test_step_trend_per_op_deltas_json_carries_same_rows(self):
         # The trend JSON carries the same rows under
         # per_op_deltas on the step's sweep_trends entry — the
@@ -1807,6 +1821,20 @@ class TestTrendPerOpDeltas(unittest.TestCase):
         self.assertIn(
             "| INCR | 6,000 | 4,000 | +50.0% | 0.020 | 0.020 | "
             "+0.0% |", text)
+
+    def test_overall_trend_per_op_delta_table_headers_name_first_and_last(
+            self):
+        # The table compares the first and last runs, so its
+        # column headers name those sides — "Ops/sec last" and
+        # "Ops/sec first" — not the compare view's "now"/"prev",
+        # which the shared helper defaults to; the heading says
+        # "(first → last)" and the headers have to agree with it.
+        text = format_trend(self._moved_entries())
+        self.assertIn(
+            "| Op | Ops/sec last | Ops/sec first | Ops/sec Δ | "
+            "p99 last (ms) | p99 first (ms) | p99 Δ |", text)
+        self.assertNotIn("Ops/sec now", text)
+        self.assertNotIn("Ops/sec prev", text)
 
     def test_overall_trend_per_op_deltas_json_carries_same_rows(self):
         # The trend JSON carries the same rows under
@@ -5531,6 +5559,20 @@ class TestBestWorstSweepStepPerOpDeltas(unittest.TestCase):
             "| GET | 24,000 | 16,000 | +50.0% | 0.100 | 0.100 | "
             "+0.0% |", text)
 
+    def test_step_best_worst_per_op_delta_table_headers_name_best_and_worst(
+            self):
+        # The table compares the best and worst runs, so its
+        # column headers name those sides — "Ops/sec best" and
+        # "Ops/sec worst" — not the compare view's "now"/"prev",
+        # which the shared helper defaults to; the heading says
+        # "(best vs worst)" and the headers have to agree with it.
+        text = format_best_worst(self._moved_entries())
+        self.assertIn(
+            "| Op | Ops/sec best | Ops/sec worst | Ops/sec Δ | "
+            "p99 best (ms) | p99 worst (ms) | p99 Δ |", text)
+        self.assertNotIn("Ops/sec now", text)
+        self.assertNotIn("Ops/sec prev", text)
+
     def test_step_best_worst_per_op_deltas_json_carries_same_rows(self):
         # The best-worst JSON carries the same rows under
         # per_op_deltas on the step's sweeps entry — the
@@ -5691,6 +5733,20 @@ class TestBestWorstPerOpDeltas(unittest.TestCase):
         self.assertIn(
             "| INCR | 6,000 | 4,000 | +50.0% | 0.020 | 0.020 | "
             "+0.0% |", text)
+
+    def test_overall_best_worst_per_op_delta_table_headers_name_best_and_worst(
+            self):
+        # The table compares the best and worst runs, so its
+        # column headers name those sides — "Ops/sec best" and
+        # "Ops/sec worst" — not the compare view's "now"/"prev",
+        # which the shared helper defaults to; the heading says
+        # "(best vs worst)" and the headers have to agree with it.
+        text = format_best_worst(self._moved_entries())
+        self.assertIn(
+            "| Op | Ops/sec best | Ops/sec worst | Ops/sec Δ | "
+            "p99 best (ms) | p99 worst (ms) | p99 Δ |", text)
+        self.assertNotIn("Ops/sec now", text)
+        self.assertNotIn("Ops/sec prev", text)
 
     def test_overall_best_worst_per_op_deltas_json_carries_same_rows(
             self):

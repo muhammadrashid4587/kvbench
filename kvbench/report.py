@@ -1964,7 +1964,11 @@ def _per_op_delta_table_lines(heading, per_op,
     leaving a bare n/a column. ``current_label`` /
     ``baseline_label`` name the two sides in the column headers
     ("now"/"prev" for the compare view, "fastest"/"slowest"
-    for the repeat-run comparison); ``heading_level`` is the
+    for the repeat-run comparison, "last"/"first" for the
+    trend view's first-to-last tables, "best"/"worst" for the
+    best-worst view's tables — the defaults are only right for
+    the compare view, so every other caller passes its own);
+    ``heading_level`` is the
     Markdown heading level for the table title.
     """
     if not per_op:
