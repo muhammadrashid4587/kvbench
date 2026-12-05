@@ -112,6 +112,11 @@ def _sweep_entries_with_repeat_comparison(entries):
     ``fastest_histograms_by_op`` and
     ``slowest_histograms_by_op``, the same maps the Markdown
     blocks next to the comparison table draw, and the per-op
+    ops/sec and p99 delta table under
+    ``histogram_comparison.per_op_deltas`` — one row per op
+    that ran, with the fastest and slowest runs' ops/sec and
+    p99 and the percentage change of each, the same rows the
+    Markdown per-step repeat block draws — and the per-op
     fastest-vs-slowest comparisons under
     ``histogram_comparison.per_op`` — one entry per op that ran,
     each the same dict the Markdown per-op sections render, so
@@ -251,7 +256,12 @@ def _result_dict(result, top_n=5):
         # per-op histograms under ``fastest_histograms_by_op``
         # and ``slowest_histograms_by_op``; the repeat section
         # already draws every run's per-op block, so the two
-        # shapes are visible there without a dedicated block.
+        # shapes are visible there without a dedicated block;
+        # and the per-op ops/sec and p99 delta table under
+        # ``histogram_comparison.per_op_deltas`` — one row per
+        # op that ran, with the fastest and slowest runs'
+        # ops/sec and p99 and the percentage change of each,
+        # the same rows the Markdown repeat section draws.
         # Its ``per_op`` carries one fastest-vs-slowest
         # comparison per op that ran — the op's own fastest and
         # slowest runs by that op's ops/sec, with the op's own
@@ -837,7 +847,12 @@ def _sweep_repeat_lines(label, entries):
     fastest and slowest runs' per-op histograms under
     ``fastest_histograms_by_op`` and
     ``slowest_histograms_by_op``, the same maps the Markdown
-    blocks draw, and the per-op comparisons under
+    blocks draw, and the per-op ops/sec and p99 delta table
+    under ``histogram_comparison.per_op_deltas`` — one row per
+    op that ran, with the fastest and slowest runs' ops/sec
+    and p99 and the percentage change of each, the same rows
+    the Markdown per-step repeat block draws — and the per-op
+    comparisons under
     ``histogram_comparison.per_op`` — one entry per op that ran,
     each the same dict the Markdown per-op section renders, so
     the two views cannot disagree. Entries without ``repeat``
@@ -883,7 +898,9 @@ def _sweep_repeat_lines(label, entries):
             comparison,
             f"##### {label(entry)} — fastest vs slowest repeat run",
             f"##### {label(entry)} — fastest vs slowest repeat run "
-            "histogram comparison")
+            "histogram comparison",
+            f"##### {label(entry)} — fastest vs slowest repeat run "
+            "per-op deltas")
         lines += _fastest_slowest_histogram_block_lines(
             comparison, label(entry))
         lines += _per_op_fastest_slowest_lines(runs, label(entry))
@@ -988,6 +1005,45 @@ def _repeat_spread_lines(result):
     return lines
 
 
+def _repeat_per_op_deltas(fastest, slowest):
+    """Per-op ops/sec and p99 deltas, fastest vs slowest repeat run.
+
+    ``fastest``/``slowest`` are per-run summaries in the shape
+    :func:`kvbench.bench.run_repeated_workload` records. One row
+    per op that ran in the fastest run, with the fastest and
+    slowest runs' ops/sec and p99 and the percentage change of
+    each — the same rows :func:`kvbench.compare._per_op_deltas`
+    returns for a whole-run comparison, so the repeat view
+    cannot disagree with the ``--compare`` view about what a
+    per-op delta is — or None when the fastest run carries no
+    usable per-op stats. An op the slowest run never ran keeps
+    its fastest-run numbers with n/a deltas. A repeat run's
+    per-op entry carries its op count under ``"ops"`` and its
+    p50 under ``"p50_ms"`` (since 0.66.0, possibly absent on
+    older runs), so both are normalized into the shape
+    :func:`_per_op_deltas` reads.
+    """
+    from .compare import _per_op_deltas, _per_op_or_none
+    fastest_per_op = _per_op_or_none(fastest.get("per_op") or {})
+    if fastest_per_op is None:
+        return None
+
+    def _normalized(per_op):
+        return {
+            op: {
+                "count": entry.get("ops"),
+                "ops_per_sec": entry["ops_per_sec"],
+                "p50_ms": entry.get("p50_ms"),
+                "p99_ms": entry["p99_ms"],
+            }
+            for op, entry in per_op.items()
+        }
+
+    return _per_op_deltas(
+        _normalized(fastest_per_op),
+        _per_op_or_none(slowest.get("per_op") or {}))
+
+
 def _fastest_slowest_histogram_comparison(runs):
     """The fastest-vs-slowest repeat-run histogram comparison, as data.
 
@@ -1015,6 +1071,17 @@ def _fastest_slowest_histogram_comparison(runs):
     when one of the two runs carries no per-op histograms,
     recorded no per-op latencies, or carries malformed
     histograms; the two histogram fields are None then too.
+    ``per_op_deltas`` is the per-op ops/sec and p99 delta table
+    — one row per op that ran in the fastest run, with the
+    fastest and slowest runs' ops/sec and p99 and the
+    percentage change of each, from the same shared helper the
+    ``--compare`` output uses for a whole run's table — so a
+    noisy repeat run shows which op's throughput moved, not
+    just its tail. It needs only the runs' per-op stats, not
+    their histograms, so it is still carried when the histogram
+    comparison is unavailable; it is None when there is no
+    fastest/slowest pair to compare, or the fastest run carries
+    no usable per-op stats.
     The Markdown repeat section — and each sweep step's repeat
     block — render the same comparison from this one helper, so
     the views cannot disagree. Per-op p50/p99 read from each
@@ -1040,6 +1107,7 @@ def _fastest_slowest_histogram_comparison(runs):
             "notes": [note],
             "fastest_histograms_by_op": None,
             "slowest_histograms_by_op": None,
+            "per_op_deltas": None,
         }
     usable = [entry for entry in runs
               if isinstance(entry.get("ops_per_sec"), (int, float))]
@@ -1056,6 +1124,7 @@ def _fastest_slowest_histogram_comparison(runs):
                       "histogram comparison."],
             "fastest_histograms_by_op": None,
             "slowest_histograms_by_op": None,
+            "per_op_deltas": None,
         }
     fastest = max(usable, key=lambda e: e["ops_per_sec"])
     slowest = min(usable, key=lambda e: e["ops_per_sec"])
@@ -1072,7 +1141,9 @@ def _fastest_slowest_histogram_comparison(runs):
                       "histogram comparison."],
             "fastest_histograms_by_op": None,
             "slowest_histograms_by_op": None,
+            "per_op_deltas": None,
         }
+    per_op_deltas = _repeat_per_op_deltas(fastest, slowest)
     notes = []
     for which, entry in (("slowest", slowest), ("fastest", fastest)):
         histograms = entry.get("histograms_by_op")
@@ -1104,6 +1175,7 @@ def _fastest_slowest_histogram_comparison(runs):
             "notes": notes,
             "fastest_histograms_by_op": None,
             "slowest_histograms_by_op": None,
+            "per_op_deltas": per_op_deltas,
         }
     p99_slowest = slowest.get("p99_ms")
     p99_fastest = fastest.get("p99_ms")
@@ -1133,6 +1205,7 @@ def _fastest_slowest_histogram_comparison(runs):
         "notes": [],
         "fastest_histograms_by_op": fastest_clean,
         "slowest_histograms_by_op": slowest_clean,
+        "per_op_deltas": per_op_deltas,
     }
 
 
@@ -1307,23 +1380,35 @@ def _repeat_fastest_slowest_histogram_comparison(result):
 
 
 def _fastest_slowest_comparison_lines(comparison, heading,
-                                      table_heading):
+                                      table_heading,
+                                      delta_table_heading):
     """Fastest-vs-slowest comparison lines from one comparison dict.
 
     ``comparison`` is a :func:`_fastest_slowest_histogram_comparison`
     dict; ``heading`` titles the section and ``table_heading``
     titles the per-op histogram comparison table. The fastest and
     slowest runs' overall p50/p99 and the p99 change between them
-    come first, then the per-op table — each op's p50/p99 in the
-    slowest and fastest runs, the p99 change, and the bucket
-    drift — drawn by the shared
+    come first, then the per-op ops/sec and p99 delta table —
+    one row per op, with the fastest and slowest runs' ops/sec
+    and p99 and the percentage change of each, from the
+    comparison's own ``per_op_deltas`` (the same rows the JSON
+    report carries), drawn by the shared
+    :func:`_per_op_delta_table_lines` helper the compare view
+    uses — so a noisy repeat run shows which op's throughput
+    moved, not just its tail — then the per-op table — each op's
+    p50/p99 in the slowest and fastest runs, the p99 change, and
+    the bucket drift — drawn by the shared
     :func:`_histogram_comparison_table_lines` helper the trend
-    and best/worst views use. When nothing is comparable — a
-    single repeat run, identical runs, or a picked run with no
-    usable histograms — a note names the reason instead of a
-    table. The main repeat section and each sweep step's repeat
-    block both render through here, from the same comparison
-    dict the JSON report carries, so the views cannot disagree.
+    and best/worst views use. ``delta_table_heading`` titles the
+    delta table, at the same heading level as ``table_heading``.
+    When nothing is comparable — a single repeat run, identical
+    runs, or a picked run with no usable histograms — a note
+    names the reason instead of a table; the delta table still
+    renders when only the histograms are missing, since it needs
+    only the runs' per-op stats. The main repeat section and each
+    sweep step's repeat block both render through here, from the
+    same comparison dict the JSON report carries, so the views
+    cannot disagree.
     """
     lines = [heading, ""]
 
@@ -1345,6 +1430,14 @@ def _fastest_slowest_comparison_lines(comparison, heading,
             f"(p99 {change_text})."
         )
         lines.append("")
+    deltas = comparison.get("per_op_deltas")
+    if deltas:
+        level = (len(delta_table_heading)
+                 - len(delta_table_heading.lstrip("#")))
+        lines += _per_op_delta_table_lines(
+            delta_table_heading.lstrip("#").strip(), deltas,
+            current_label="fastest", baseline_label="slowest",
+            heading_level=level)
     rows = comparison.get("rows")
     if rows:
         lines += _histogram_comparison_table_lines(
@@ -1497,7 +1590,15 @@ def _repeat_fastest_slowest_lines(result):
 
     One section per repeated result: the fastest and slowest
     runs' overall p50/p99 and the p99 change between them, then
-    the per-op histogram comparison table — each op's p50/p99 in
+    the per-op ops/sec and p99 delta table — one row per op,
+    with the fastest and slowest runs' ops/sec and p99 and the
+    percentage change of each, drawn by the shared
+    :func:`_per_op_delta_table_lines` helper the compare view
+    uses, from the same rows the JSON report carries under
+    ``repeat.histogram_comparison.per_op_deltas``, so the two
+    views cannot disagree and a noisy repeat run shows which
+    op's throughput moved, not just its tail — and then the
+    per-op histogram comparison table — each op's p50/p99 in
     the slowest and fastest runs, the p99 change, and the bucket
     drift — drawn by the shared
     :func:`_histogram_comparison_table_lines` helper the trend
@@ -1522,7 +1623,9 @@ def _repeat_fastest_slowest_lines(result):
         comparison,
         f"### Fastest vs slowest repeat run — {result.name}",
         f"#### {result.name} — fastest vs slowest repeat run "
-        "histogram comparison")
+        "histogram comparison",
+        f"#### {result.name} — fastest vs slowest repeat run "
+        "per-op deltas")
     lines += _per_op_fastest_slowest_lines(result.repeat_runs,
                                            result.name)
     return lines
@@ -1539,8 +1642,10 @@ def _repeat_lines(result):
     operation), and then by a per-operation latency histogram per
     run — the same shared helper the sweep sections use, so a
     run where one op type slows down names the op — and then by
-    the fastest-vs-slowest repeat-run histogram comparison, so a
-    noisy repeat run shows which op's latency shape moved — and
+    the fastest-vs-slowest repeat-run comparison — the per-op
+    ops/sec and p99 delta table, so a noisy repeat run shows
+    which op's throughput moved, and the histogram comparison,
+    so it shows which op's latency shape moved — and
     then by a per-op fastest-vs-slowest section for each op that
     ran, so a repeat run where one op's runs swing while the
     overall winner stays steady still names the op.
@@ -1838,7 +1943,9 @@ def _best_worst_op_lines(name, best_worst):
 
 
 def _per_op_delta_table_lines(heading, per_op,
-                              baseline_missing_note=None):
+                              baseline_missing_note=None,
+                              current_label="now", baseline_label="prev",
+                              heading_level=4):
     """Per-op ops/sec and p99 delta table, or [].
 
     ``per_op`` is the per-op delta rows
@@ -1854,15 +1961,20 @@ def _per_op_delta_table_lines(heading, per_op,
     its p99 reads n/a and its p99 delta is n/a too. When every row's
     baseline ops/sec is None and ``baseline_missing_note``
     names why, the note renders under the table instead of
-    leaving a bare n/a column.
+    leaving a bare n/a column. ``current_label`` /
+    ``baseline_label`` name the two sides in the column headers
+    ("now"/"prev" for the compare view, "fastest"/"slowest"
+    for the repeat-run comparison); ``heading_level`` is the
+    Markdown heading level for the table title.
     """
     if not per_op:
         return []
     lines = [
-        f"#### {heading}",
+        f"{'#' * heading_level} {heading}",
         "",
-        "| Op | Ops/sec now | Ops/sec prev | Ops/sec Δ | "
-        "p99 now (ms) | p99 prev (ms) | p99 Δ |",
+        f"| Op | Ops/sec {current_label} | Ops/sec {baseline_label} | "
+        f"Ops/sec Δ | p99 {current_label} (ms) | "
+        f"p99 {baseline_label} (ms) | p99 Δ |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for row in per_op:

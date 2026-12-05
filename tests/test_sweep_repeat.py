@@ -421,6 +421,45 @@ class TestSweepStepFastestSlowestComparison(unittest.TestCase):
                 _fastest_slowest_histogram_comparison(
                     step["repeat"]["runs"]))
 
+    def test_comparison_carries_per_op_deltas(self):
+        # Each step's repeat block carries the same per-op delta
+        # table as the main repeat section — fastest vs slowest
+        # run of that step — in the Markdown block and under
+        # ``repeat.histogram_comparison.per_op_deltas`` in JSON.
+        workload = Workload(ops=200, clients=2, repeat=3)
+        result = run_workload(DictClient, workload, "baseline (dict)")
+        result.sweep = self._steps_with_distinct_speeds()
+        text = render_markdown([result], workload, "kvbench")
+        for label in ("5 keys", "20 keys"):
+            self.assertIn(
+                f"##### {label} — fastest vs slowest repeat run "
+                "per-op deltas", text)
+        parsed = json.loads(render_json([result], workload, "kvbench"))
+        for entry, step in zip(parsed["results"][0]["keyspace_sweep"],
+                               result.sweep):
+            comparison = entry["repeat"]["histogram_comparison"]
+            runs = {run["run"]: run
+                    for run in step["repeat"]["runs"]}
+            deltas = {row["op"]: row
+                      for row in comparison["per_op_deltas"]}
+            self.assertEqual(set(deltas), set(runs[2]["per_op"]))
+            for op, row in deltas.items():
+                self.assertEqual(
+                    row["ops_per_sec"],
+                    runs[2]["per_op"][op]["ops_per_sec"])
+                self.assertEqual(
+                    row["baseline_ops_per_sec"],
+                    runs[1]["per_op"][op]["ops_per_sec"])
+                self.assertEqual(
+                    row["p99_ms"], runs[2]["per_op"][op]["p99_ms"])
+                self.assertEqual(
+                    row["baseline_p99_ms"],
+                    runs[1]["per_op"][op]["p99_ms"])
+            self.assertEqual(
+                comparison["per_op_deltas"],
+                _fastest_slowest_histogram_comparison(
+                    step["repeat"]["runs"])["per_op_deltas"])
+
     def test_comparison_carries_fastest_and_slowest_histograms(self):
         sweep = self._steps_with_distinct_speeds()
         for entry in sweep:

@@ -309,6 +309,96 @@ class TestRepeatFastestSlowestComparison(unittest.TestCase):
         self.assertTrue(comparison["rows"])
         self.assertIn("overall", comparison)
 
+    def test_comparison_carries_per_op_deltas(self):
+        result = self._result_with_distinct_speeds()
+        comparison = _repeat_fastest_slowest_histogram_comparison(result)
+        runs = {entry["run"]: entry for entry in result.repeat_runs}
+        deltas = {row["op"]: row
+                  for row in comparison["per_op_deltas"]}
+        # One row per op that ran in the fastest run, with the
+        # fastest run's numbers as the current side and the
+        # slowest run's as the baseline side.
+        self.assertEqual(set(deltas), set(runs[2]["per_op"]))
+        for op, row in deltas.items():
+            fastest = runs[2]["per_op"][op]
+            slowest = runs[1]["per_op"][op]
+            self.assertEqual(row["ops_per_sec"],
+                             fastest["ops_per_sec"])
+            self.assertEqual(row["baseline_ops_per_sec"],
+                             slowest["ops_per_sec"])
+            self.assertAlmostEqual(
+                row["ops_sec_delta_pct"],
+                (fastest["ops_per_sec"] - slowest["ops_per_sec"])
+                / slowest["ops_per_sec"] * 100)
+            self.assertEqual(row["p99_ms"], fastest["p99_ms"])
+            self.assertEqual(row["baseline_p99_ms"],
+                             slowest["p99_ms"])
+            self.assertAlmostEqual(
+                row["p99_delta_pct"],
+                (fastest["p99_ms"] - slowest["p99_ms"])
+                / slowest["p99_ms"] * 100)
+
+    def test_per_op_deltas_in_markdown_and_json(self):
+        result = self._result_with_distinct_speeds()
+        workload = Workload(ops=200, clients=2, repeat=3)
+        text = render_markdown([result], workload, "kvbench")
+        self.assertIn(
+            "#### baseline (dict) — fastest vs slowest repeat run "
+            "per-op deltas", text)
+        self.assertIn("Ops/sec fastest", text)
+        self.assertIn("Ops/sec slowest", text)
+        parsed = json.loads(render_json([result], workload, "kvbench"))
+        comparison = parsed["results"][0]["repeat"][
+            "histogram_comparison"]
+        self.assertEqual(
+            comparison["per_op_deltas"],
+            _repeat_fastest_slowest_histogram_comparison(
+                result)["per_op_deltas"])
+
+    def test_single_repeat_run_carries_no_per_op_deltas(self):
+        workload = Workload(ops=200, clients=2)
+        result = run_repeated_workload(DictClient, workload,
+                                       "baseline (dict)", 1)
+        comparison = _repeat_fastest_slowest_histogram_comparison(result)
+        self.assertIsNone(comparison["per_op_deltas"])
+        text = render_markdown([result], workload, "kvbench")
+        self.assertNotIn("per-op deltas", text)
+
+    def test_identical_runs_carry_no_per_op_deltas(self):
+        result = self._result_with_distinct_speeds()
+        for entry in result.repeat_runs:
+            entry["ops_per_sec"] = 10000.0
+        comparison = _repeat_fastest_slowest_histogram_comparison(result)
+        self.assertIsNone(comparison["per_op_deltas"])
+
+    def test_missing_histograms_still_carry_per_op_deltas(self):
+        # The delta table needs only the runs' per-op stats, not
+        # their histograms, so it is still carried — and rendered
+        # — when the histogram comparison is unavailable.
+        result = self._result_with_distinct_speeds()
+        del result.repeat_runs[1]["histograms_by_op"]
+        comparison = _repeat_fastest_slowest_histogram_comparison(result)
+        self.assertIsNone(comparison["rows"])
+        self.assertTrue(comparison["per_op_deltas"])
+        workload = Workload(ops=200, clients=2, repeat=3)
+        text = render_markdown([result], workload, "kvbench")
+        self.assertIn("per-op deltas", text)
+        self.assertIn("carries no per-op histograms", text)
+
+    def test_op_missing_from_slowest_run_has_na_deltas(self):
+        result = self._result_with_distinct_speeds()
+        del result.repeat_runs[0]["per_op"]["GET"]
+        comparison = _repeat_fastest_slowest_histogram_comparison(result)
+        deltas = {row["op"]: row
+                  for row in comparison["per_op_deltas"]}
+        get_row = deltas["GET"]
+        self.assertIsNone(get_row["baseline_ops_per_sec"])
+        self.assertIsNone(get_row["ops_sec_delta_pct"])
+        self.assertIsNone(get_row["baseline_p99_ms"])
+        self.assertIsNone(get_row["p99_delta_pct"])
+        # The other ops still compare.
+        self.assertIsNotNone(deltas["SET"]["ops_sec_delta_pct"])
+
     def test_single_repeat_run_renders_a_note(self):
         workload = Workload(ops=200, clients=2)
         result = run_repeated_workload(DictClient, workload,

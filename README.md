@@ -1441,12 +1441,20 @@ histograms, so a run where one op type slows down names the op.
 Below the histogram blocks a fastest-vs-slowest comparison
 compares the fastest and slowest repeat runs by ops/sec — the
 two runs' overall p50 and p99 and the p99 change between them,
-plus a per-op table with each op's p50 and p99 in both runs,
+plus a per-op ops/sec and p99 delta table — one row per op,
+with the fastest and slowest runs' ops/sec and p99 and the
+percentage change of each — so a noisy repeat run shows which
+op's throughput moved as well as its tail — plus a per-op table
+with each op's p50 and p99 in both runs,
 the p99 change and the bucket drift, built from the same shared
 rows the trend and best/worst views use, so a noisy repeat run
 shows which op's latency shape moved; a single repeat run, or
 runs whose ops/sec are all identical, renders a note naming
-the reason instead of a comparison. Below the comparison each
+the reason instead of a comparison. The JSON report carries
+the delta table under
+`repeat.histogram_comparison.per_op_deltas`, and each sweep
+step's repeat block carries the same comparison — delta table
+included — for that step's fastest and slowest runs. Below the comparison each
 op that ran gets its own fastest-vs-slowest section — the op's
 own fastest and slowest runs by that op's ops/sec, with the
 op's own histogram comparison table, so a repeat run where one
@@ -1923,6 +1931,25 @@ make test
   already names the reason — and an op the worst run never ran
   carries its best-run numbers with n/a deltas. Done in
   0.89.0.
+  Next: the same per-op ops/sec and p99 delta table in the
+  repeat-run section — the fastest-vs-slowest comparison also
+  carries one row per op that ran, with the fastest and
+  slowest runs' ops/sec and p99 and the percentage change of
+  each, in the Markdown repeat section and under
+  `repeat.histogram_comparison.per_op_deltas` in JSON, built
+  from the same shared helper the `--compare` output uses for
+  a whole run's table, so the JSON and Markdown views cannot
+  disagree and a noisy repeat run shows which op's throughput
+  moved, not just its tail; each sweep step's repeat block
+  carries the same table for that step's fastest and slowest
+  runs, from the same shared helper, so a noisy step shows
+  which op moved too. A single repeat run, or runs whose
+  ops/sec are all identical, carries no table — the note
+  already names the reason — and an op the slowest run never
+  ran carries its fastest-run numbers with n/a deltas; the
+  table needs only the runs' per-op stats, not their
+  histograms, so it still renders when the histogram
+  comparison is unavailable. Done in 0.90.0.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
