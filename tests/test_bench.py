@@ -5,7 +5,7 @@ import unittest
 
 from kvbench.bench import DictClient, DictStore, Workload, \
     format_duration, run_client_sweep, run_keyspace_sweep, \
-    run_value_size_sweep, run_workload
+    run_repeated_workload, run_value_size_sweep, run_workload
 
 
 class TestDictBaseline(unittest.TestCase):
@@ -214,6 +214,98 @@ class TestDictBaseline(unittest.TestCase):
         self.assertEqual(result.errors, 0)
         for entry in result.per_op_summary.values():
             self.assertEqual(entry["errors"], 0)
+
+    def test_per_op_summary_carries_error_only_op(self):
+        # A client that fails every SET (but serves GET/INCR)
+        # must still list SET in the per-op summary: 0 successful
+        # ops, 0 ops/sec, null latencies (n/a, not a measured
+        # 0 ms) and the failed attempts as its error count — so
+        # a run that fails every SET still says so per-op instead
+        # of only in the run's total. SET has no latency shape,
+        # so it stays out of the per-op histograms.
+        class FailingSetClient:
+            def __init__(self):
+                self._inner = DictClient()
+
+            def command(self, *args):
+                if args[0] == "SET":
+                    raise RuntimeError("SET rejected")
+                return self._inner.command(*args)
+
+            def pipeline(self, commands):
+                replies = []
+                for cmd in commands:
+                    try:
+                        replies.append(self.command(*cmd))
+                    except Exception as exc:  # noqa: BLE001
+                        replies.append(exc)
+                return replies
+
+            def close(self):
+                pass
+
+        workload = Workload(ops=200, clients=2, keys=20, value_size=8,
+                            set_weight=50, get_weight=40, incr_weight=10)
+        result = run_workload(FailingSetClient, workload, "flaky")
+        self.assertGreater(result.errors, 0)
+        per_op = result.per_op_summary
+        self.assertIn("SET", per_op)
+        self.assertEqual(per_op["SET"]["count"], 0)
+        self.assertEqual(per_op["SET"]["ops_per_sec"], 0.0)
+        for field in ("mean_ms", "p50_ms", "p95_ms", "p99_ms",
+                      "min_ms", "max_ms"):
+            self.assertIsNone(per_op["SET"][field])
+        self.assertEqual(per_op["SET"]["errors"],
+                         result.errors_by_op["SET"])
+        self.assertGreater(per_op["SET"]["errors"], 0)
+        self.assertEqual(
+            sum(s["errors"] for s in per_op.values()), result.errors)
+        self.assertNotIn("SET", result.per_op_histograms)
+        self.assertIn("GET", result.per_op_histograms)
+
+    def test_repeated_run_with_error_only_op(self):
+        # The same failing client under --repeat 2: the median
+        # p99 for the error-only op is null (no run measured it),
+        # the per-run summaries carry null p99s, and the spread
+        # carries no p99 for the op — without crashing the
+        # median or spread math on a null.
+        class FailingSetClient:
+            def __init__(self):
+                self._inner = DictClient()
+
+            def command(self, *args):
+                if args[0] == "SET":
+                    raise RuntimeError("SET rejected")
+                return self._inner.command(*args)
+
+            def pipeline(self, commands):
+                replies = []
+                for cmd in commands:
+                    try:
+                        replies.append(self.command(*cmd))
+                    except Exception as exc:  # noqa: BLE001
+                        replies.append(exc)
+                return replies
+
+            def close(self):
+                pass
+
+        workload = Workload(ops=200, clients=2, keys=20, value_size=8,
+                            set_weight=50, get_weight=40, incr_weight=10)
+        result = run_repeated_workload(FailingSetClient, workload,
+                                       "flaky", 2)
+        self.assertEqual(len(result.repeat_runs), 2)
+        self.assertIn("SET", result.per_op_summary)
+        self.assertIsNone(result.per_op_summary["SET"]["p99_ms"])
+        self.assertIsNone(result.median_per_op["SET"]["p99_ms"])
+        self.assertEqual(result.median_per_op["SET"]["ops_per_sec"],
+                         0.0)
+        for run in result.repeat_runs:
+            self.assertIsNone(run["per_op"]["SET"]["p99_ms"])
+            self.assertIsNone(run["per_op"]["SET"]["p50_ms"])
+        self.assertIn("SET", result.repeat_spread["per_op"])
+        self.assertNotIn("p99_ms",
+                         result.repeat_spread["per_op"]["SET"])
 
     def test_whole_batch_failure_split_by_op(self):
         # A client whose pipeline raises outright fails every op in

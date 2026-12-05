@@ -11,7 +11,8 @@ from kvbench.bench import BenchmarkResult, Workload
 from kvbench.cli import main
 from kvbench.compare import compare_results, format_verdict, \
     load_baseline, load_history_baseline, workload_differences, \
-    write_comparison_json, _sweep_step_deltas, _sweep_steps_or_none
+    write_comparison_json, _per_op_deltas, _per_op_or_none, \
+    _sweep_step_deltas, _sweep_steps_or_none
 from kvbench.report import _per_op_delta_table_lines, _workload_dict, \
     render_json, render_markdown
 from kvbench.stats import histogram
@@ -1557,6 +1558,78 @@ class TestCompareResults(unittest.TestCase):
             self.assertIsNone(row["baseline_p99_ms"])
             self.assertIsNone(row["ops_sec_delta_pct"])
             self.assertIsNone(row["p99_delta_pct"])
+
+    def test_error_only_op_carries_null_p99_and_error_count(self):
+        # A current run whose SETs all failed carries SET in the
+        # delta rows with 0 ops/sec, a null p99 and a null p99
+        # delta — there is no latency to compare — while its
+        # ops/sec delta still compares (0 against the baseline's
+        # rate) and both sides' error counts still show.
+        current = {
+            "SET": {"count": 0, "ops_per_sec": 0.0, "mean_ms": None,
+                    "p50_ms": None, "p95_ms": None, "p99_ms": None,
+                    "min_ms": None, "max_ms": None, "errors": 50},
+            "GET": {"count": 50, "ops_per_sec": 5_000,
+                    "mean_ms": 0.2, "p50_ms": 0.2, "p95_ms": 0.2,
+                    "p99_ms": 0.2, "min_ms": 0.2, "max_ms": 0.2,
+                    "errors": 0},
+        }
+        rows = _per_op_deltas(
+            current, _per_op_or_none(_baseline_per_op_with_errors()))
+        set_row, get_row = rows
+        self.assertEqual(set_row["op"], "SET")
+        self.assertEqual(set_row["ops"], 0)
+        self.assertEqual(set_row["ops_per_sec"], 0.0)
+        self.assertEqual(set_row["baseline_ops_per_sec"], 4_000)
+        self.assertAlmostEqual(set_row["ops_sec_delta_pct"], -100.0)
+        self.assertIsNone(set_row["p50_ms"])
+        self.assertIsNone(set_row["p99_ms"])
+        self.assertEqual(set_row["baseline_p99_ms"], 0.2)
+        self.assertIsNone(set_row["p99_delta_pct"])
+        self.assertEqual(set_row["errors"], 50)
+        self.assertEqual(set_row["baseline_errors"], 1)
+        self.assertAlmostEqual(get_row["p99_delta_pct"], 100.0)
+
+    def test_error_only_baseline_op_has_null_p99_delta(self):
+        # The baseline's SETs all failed too: its p99 is null,
+        # so the current run's SET p99 delta is null as well,
+        # while the ops/sec delta still compares.
+        baseline = {
+            "SET": {"count": 0, "ops_per_sec": 0.0, "mean_ms": None,
+                    "p50_ms": None, "p95_ms": None, "p99_ms": None,
+                    "min_ms": None, "max_ms": None, "errors": 50},
+            "GET": {"count": 50, "ops_per_sec": 5_000,
+                    "p50_ms": 0.1, "p95_ms": 0.1, "p99_ms": 0.1,
+                    "errors": 0},
+        }
+        rows = _per_op_deltas(_result_with_ops().per_op_summary,
+                              _per_op_or_none(baseline))
+        set_row = rows[0]
+        self.assertEqual(set_row["ops_per_sec"], 5_000)
+        self.assertEqual(set_row["baseline_ops_per_sec"], 0.0)
+        self.assertIsNone(set_row["ops_sec_delta_pct"])
+        self.assertAlmostEqual(set_row["p99_ms"], 0.1)
+        self.assertIsNone(set_row["baseline_p99_ms"])
+        self.assertIsNone(set_row["p99_delta_pct"])
+        self.assertEqual(set_row["baseline_errors"], 50)
+
+    def test_per_op_or_none_accepts_null_p99(self):
+        # A per-op mapping with a null p99 (an error-only op,
+        # records since 0.94.0) is usable: the whole mapping
+        # must not be dropped because one op has no latencies.
+        mapping = {
+            "SET": {"count": 0, "ops_per_sec": 0.0, "p99_ms": None,
+                    "errors": 50},
+            "GET": {"count": 50, "ops_per_sec": 5_000,
+                    "p99_ms": 0.2, "errors": 0},
+        }
+        self.assertIs(_per_op_or_none(mapping), mapping)
+        # A non-null p99 that is not a number still invalidates
+        # the mapping, and so does a missing ops/sec.
+        self.assertIsNone(_per_op_or_none({
+            "SET": {"ops_per_sec": 0.0, "p99_ms": "fast"}}))
+        self.assertIsNone(_per_op_or_none({
+            "SET": {"p99_ms": 0.2}}))
 
     def test_entries_carry_per_op_errors(self):
         # Current run: SET failed twice, GET once; baseline:

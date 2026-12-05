@@ -431,21 +431,45 @@ class BenchmarkResult:
         the op's failed attempts from ``errors_by_op``, so a run
         with errors shows which op failed instead of only a total.
         Ops with no samples are left out, so a read-only mix
-        reports GET alone. For a repeated run the ops/sec and p99 of
-        each op are the medians over the repeats, like the overall
-        figures, and the errors are the representative run's — the
-        same run the mean/p50/p95 come from.
+        reports GET alone — except an op whose attempts all
+        failed: it has no successful samples but its errors are
+        real attempts, so it is carried with count 0, ops/sec 0
+        and null latencies (n/a in the reports, not a measured
+        0 ms) plus its error count, so a run that fails every SET
+        still says so per-op instead of only in the run's total.
+        For a repeated run the ops/sec and p99 of each op are the
+        medians over the repeats, like the overall figures, and
+        the errors are the representative run's — the same run the
+        mean/p50/p95 come from; an op with no successful sample
+        in any repeat carries a null median p99.
         """
         out = {}
         for op in ("SET", "GET", "INCR", "DEL"):
             samples = self.latencies_by_op.get(op)
-            if not samples:
+            errors = self.errors_by_op.get(op, 0)
+            if not samples and not errors:
                 continue
-            entry = summarize(samples)
-            entry["ops_per_sec"] = (
-                len(samples) / self.elapsed_s if self.elapsed_s > 0 else 0.0
-            )
-            entry["errors"] = self.errors_by_op.get(op, 0)
+            if samples:
+                entry = summarize(samples)
+                entry["ops_per_sec"] = (
+                    len(samples) / self.elapsed_s
+                    if self.elapsed_s > 0 else 0.0
+                )
+            else:
+                # Error-only op: no successful samples, so there
+                # are no latencies to summarize — null, not 0.0,
+                # so no reader mistakes them for a measured 0 ms.
+                entry = {
+                    "count": 0,
+                    "mean_ms": None,
+                    "p50_ms": None,
+                    "p95_ms": None,
+                    "p99_ms": None,
+                    "min_ms": None,
+                    "max_ms": None,
+                    "ops_per_sec": 0.0,
+                }
+            entry["errors"] = errors
             medians = self.median_per_op.get(op)
             if medians is not None:
                 entry["ops_per_sec"] = medians["ops_per_sec"]
@@ -964,12 +988,18 @@ def run_repeated_workload(client_factory, workload, name, repeat):
     for op in ("SET", "GET", "INCR", "DEL"):
         ops_values = [entry["per_op"][op]["ops_per_sec"]
                       for entry in per_run if op in entry["per_op"]]
+        # A run's p99 for an op is null when the op failed every
+        # attempt there (no successful samples), so only the runs
+        # that measured the op contribute to its median p99; an
+        # op that failed everywhere carries a null median.
         p99_values = [entry["per_op"][op]["p99_ms"]
-                      for entry in per_run if op in entry["per_op"]]
+                      for entry in per_run
+                      if op in entry["per_op"]
+                      and entry["per_op"][op]["p99_ms"] is not None]
         if ops_values:
             median_per_op[op] = {
                 "ops_per_sec": median(ops_values),
-                "p99_ms": median(p99_values),
+                "p99_ms": (median(p99_values) if p99_values else None),
             }
     representative.repeat_runs = per_run
     representative.median_ops_per_sec = median(
@@ -986,13 +1016,20 @@ def run_repeated_workload(client_factory, workload, name, repeat):
         for op in ("SET", "GET", "INCR", "DEL"):
             ops_values = [entry["per_op"][op]["ops_per_sec"]
                           for entry in per_run if op in entry["per_op"]]
+            # Like the median above, only runs that measured the
+            # op contribute a p99; an op that failed every attempt
+            # in every run carries no p99 spread at all.
             p99_values = [entry["per_op"][op]["p99_ms"]
-                          for entry in per_run if op in entry["per_op"]]
+                          for entry in per_run
+                          if op in entry["per_op"]
+                          and entry["per_op"][op]["p99_ms"] is not None]
             if ops_values:
-                per_op_spread[op] = {
+                entry = {
                     "ops_per_sec": spread_summary(ops_values),
-                    "p99_ms": spread_summary(p99_values),
                 }
+                if p99_values:
+                    entry["p99_ms"] = spread_summary(p99_values)
+                per_op_spread[op] = entry
         representative.repeat_spread = {
             "overall": {
                 "ops_per_sec": spread_summary(

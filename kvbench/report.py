@@ -687,10 +687,22 @@ def _sweep_per_op_histogram_lines(label, entries):
 
 
 def _per_op_lines(result):
-    """Per-operation stats table for one result, or [] when empty."""
+    """Per-operation stats table for one result, or [] when empty.
+
+    An op whose attempts all failed carries no latencies, so its
+    mean/p50/p95/p99 cells read "-" (null in the JSON report's
+    ``per_op``) while its Ops and Errors cells still show what
+    happened — 0 successful ops and the failed attempts — so a
+    run that fails every SET still names SET in the table.
+    """
     per_op = result.per_op_summary
     if not per_op:
         return []
+
+    def _fmt(value):
+        return (f"{value:.3f}"
+                if isinstance(value, (int, float)) else "-")
+
     lines = [
         f"### Per-operation stats — {result.name}",
         "",
@@ -701,8 +713,8 @@ def _per_op_lines(result):
     for op, s in per_op.items():
         lines.append(
             f"| {op} | {s['count']} | {s['ops_per_sec']:,.0f} | "
-            f"{s['mean_ms']:.3f} | {s['p50_ms']:.3f} | "
-            f"{s['p95_ms']:.3f} | {s['p99_ms']:.3f} | "
+            f"{_fmt(s['mean_ms'])} | {_fmt(s['p50_ms'])} | "
+            f"{_fmt(s['p95_ms'])} | {_fmt(s['p99_ms'])} | "
             f"{s.get('errors', 0)} |"
         )
     lines.append("")
@@ -996,12 +1008,17 @@ def _repeat_spread_lines(result):
             f"{ops['median']:,.0f} | {ops['max']:,.0f} | "
             f"{ops['spread']:,.0f} | {_spread_pct_text(ops)} |"
         )
-        p99 = entry["p99_ms"]
-        lines.append(
-            f"| {op} p99 (ms) | {p99['min']:.3f} | "
-            f"{p99['median']:.3f} | {p99['max']:.3f} | "
-            f"{p99['spread']:.3f} | {_spread_pct_text(p99)} |"
-        )
+        # An op that failed every attempt in every run carries no
+        # p99 spread (see run_repeated_workload): its ops/sec row
+        # above still shows the 0s, and there is no p99 row to
+        # draw instead of a meaningless one.
+        p99 = entry.get("p99_ms")
+        if p99 is not None:
+            lines.append(
+                f"| {op} p99 (ms) | {p99['min']:.3f} | "
+                f"{p99['median']:.3f} | {p99['max']:.3f} | "
+                f"{p99['spread']:.3f} | {_spread_pct_text(p99)} |"
+            )
     lines.append("")
     return lines
 

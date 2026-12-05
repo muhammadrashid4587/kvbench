@@ -670,7 +670,10 @@ change of each, plus an Errors column per side with each side's
 per-op error count (n/a for a side recorded before 0.92.0, when
 records carried no per-op error counts), so an overall move also
 shows which op moved, not just its tail, and whether it also
-started failing. Runs recorded before 0.22.0 carry no per-op
+started failing. An op that failed every attempt on one side
+still gets a row there (records since 0.94.0): 0 ops/sec, a
+n/a p99 and a n/a p99 delta, with its error count on that side.
+Runs recorded before 0.22.0 carry no per-op
 data and show no table, and a backend with a single run in the
 window has no first-to-last to compare and shows none either.
 A backend with a single
@@ -1489,8 +1492,10 @@ ops, ops/sec, mean, p50, p95 and p99 latency split by SET, GET,
 INCR and DEL, plus an Errors column carrying each op's failed
 attempts — so a run with errors shows which op failed instead of
 only a total. Ops that never ran (e.g. INCR in an `80:20` read:write mix)
-are left out. The JSON report carries the same split per result
-under `per_op`.
+are left out, but an op whose attempts all failed is carried with
+0 ops, 0 ops/sec, n/a latencies and its error count, so a run that
+fails every SET still names SET in the table. The JSON report carries the same split per result
+under `per_op`, with the error-only op's latencies as null.
 
 Below that, each backend gets a tail-latency attribution section:
 a finding naming the factor the slowest ops come from — one
@@ -2010,7 +2015,25 @@ make test
   entirely, so its errors are invisible per-op — carry
   error-only ops into `per_op_summary` with their error count
   and n/a latencies, so a run that fails every SET still says
-  so per-op instead of only in the run's total.
+  so per-op instead of only in the run's total. Done in
+  0.94.0: an op with errors but no successful samples is
+  carried in `per_op_summary` with 0 ops, 0 ops/sec, null
+  latencies (n/a in Markdown, null in JSON — not a measured
+  0 ms) and its error count, superseding the 0.92.0 rule that
+  left such ops out; the Per-operation stats table, the JSON
+  report's `per_op` and the history record all carry it, the
+  `--compare` / `--trend` / `--best-worst` per-op delta tables
+  still list it with a null p99 and null p99 delta (its
+  ops/sec delta and both sides' error counts still compare),
+  the per-op trend sections show 0 ops/sec with a "-" p99,
+  and a repeated run carries a null median p99 for the op and
+  no p99 spread for it. An op that never ran at all is still
+  left out, and an error-only op has no latency shape, so it
+  stays out of the per-op histograms and histogram
+  comparisons. Sweep-step per-op tables are unchanged: a
+  step's per-op numbers come from histogram buckets, so an
+  op that failed every attempt in a step still has no
+  per-op row there.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

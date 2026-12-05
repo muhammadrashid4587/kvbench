@@ -423,6 +423,73 @@ class TestReport(unittest.TestCase):
         self.assertIn("| GET | 40 | 4,000 | 0.200 | 0.200 | 0.200 | "
                       "0.200 | 0 |", text)
 
+    def test_error_only_op_in_json_and_markdown(self):
+        # A result whose SETs all failed carries SET in the
+        # per-op split with 0 ops, 0 ops/sec, null latencies and
+        # the failed attempts — in JSON as nulls, in the Markdown
+        # table as "-" cells with the error count — so the run
+        # still names the op that failed instead of only the
+        # run's total.
+        result = BenchmarkResult(
+            name="cinder (127.0.0.1:6379)",
+            ops=80,
+            elapsed_s=0.01,
+            errors=40,
+            latencies_ns=[200_000] * 40,
+            latencies_by_op={"GET": [200_000] * 40},
+            errors_by_op={"SET": 40},
+        )
+        parsed = json.loads(render_json([result], _workload(),
+                                        "kvbench"))
+        per_op = parsed["results"][0]["per_op"]
+        self.assertEqual(per_op["SET"]["count"], 0)
+        self.assertEqual(per_op["SET"]["ops_per_sec"], 0.0)
+        for field in ("mean_ms", "p50_ms", "p95_ms", "p99_ms",
+                      "min_ms", "max_ms"):
+            self.assertIsNone(per_op["SET"][field])
+        self.assertEqual(per_op["SET"]["errors"], 40)
+        text = render_markdown([result], _workload(), "kvbench")
+        self.assertIn("| SET | 0 | 0 | - | - | - | - | 40 |", text)
+        self.assertIn("| GET | 40 | 4,000 | 0.200 | 0.200 | 0.200 | "
+                      "0.200 | 0 |", text)
+
+    def test_repeat_spread_without_per_op_p99_renders(self):
+        # A repeated run whose SET failed every attempt in every
+        # run carries no p99 spread for SET: the spread table
+        # still renders its ops/sec row and skips the p99 row
+        # instead of crashing on the missing figure.
+        from kvbench.report import _repeat_spread_lines
+        from kvbench.stats import spread_summary
+
+        result = BenchmarkResult(
+            name="cinder (127.0.0.1:6379)",
+            ops=80,
+            elapsed_s=0.01,
+            errors=40,
+            latencies_ns=[200_000] * 40,
+            latencies_by_op={"GET": [200_000] * 40},
+            errors_by_op={"SET": 40},
+        )
+        result.repeat_spread = {
+            "overall": {
+                "ops_per_sec": spread_summary([8_000.0, 8_000.0]),
+                "p99_ms": spread_summary([0.2, 0.2]),
+            },
+            "per_op": {
+                "GET": {
+                    "ops_per_sec": spread_summary([4_000.0, 4_000.0]),
+                    "p99_ms": spread_summary([0.2, 0.2]),
+                },
+                "SET": {
+                    "ops_per_sec": spread_summary([0.0, 0.0]),
+                },
+            },
+        }
+        text = "\n".join(_repeat_spread_lines(result))
+        self.assertIn("| SET ops/sec | 0 | 0 | 0 | 0 |", text)
+        self.assertNotIn("| SET p99 (ms) |", text)
+        self.assertIn("| GET p99 (ms) | 0.200 |", text)
+
     def test_per_op_absent_without_split(self):
         # Results built without per-op latencies (e.g. older callers)
         # render no per-op section and an empty split in JSON.

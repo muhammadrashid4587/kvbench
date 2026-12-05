@@ -282,17 +282,24 @@ def _per_op_or_none(value):
     history baseline or an older report carries none, and a
     hand-made file may carry something else entirely. Only a
     non-empty dict of op name to dicts with numeric
-    ``ops_per_sec`` and ``p99_ms`` passes through — anything else
-    reads as no baseline per-op stats, instead of crashing the
-    report on a shape it cannot compare.
+    ``ops_per_sec`` passes through — anything else reads as no
+    baseline per-op stats, instead of crashing the report on a
+    shape it cannot compare. ``p99_ms`` may be null for an
+    error-only op (records since 0.94.0 carry the op with no
+    successful samples and no latencies to report); a null p99
+    is usable — the delta rows carry it as null with a null
+    p99 delta — while a non-null p99 that is not a number still
+    invalidates the mapping.
     """
     if not isinstance(value, dict) or not value:
         return None
     for entry in value.values():
         if not isinstance(entry, dict):
             return None
-        if (not isinstance(entry.get("ops_per_sec"), (int, float))
-                or not isinstance(entry.get("p99_ms"), (int, float))):
+        if not isinstance(entry.get("ops_per_sec"), (int, float)):
+            return None
+        p99 = entry.get("p99_ms")
+        if p99 is not None and not isinstance(p99, (int, float)):
             return None
     return value
 
@@ -334,7 +341,12 @@ def _per_op_deltas(current_per_op, baseline_per_op):
     before 0.92.0, or a per-op entry built by a normalizer that
     drops it (the repeat view's per-run summaries record no
     per-op errors) — reads as None, not 0: the count is
-    unknown, not zero, and the table shows n/a for it.
+    unknown, not zero, and the table shows n/a for it. A side
+    whose op failed every attempt carries a null p99 (records
+    since 0.94.0), so its p99 delta is null too — there is no
+    latency to compare — while its ops/sec delta still compares
+    (0 against the baseline's rate), and its error count still
+    shows on the row.
     """
     deltas = []
     for op, entry in current_per_op.items():
@@ -346,15 +358,21 @@ def _per_op_deltas(current_per_op, baseline_per_op):
                 "ops_per_sec": entry["ops_per_sec"],
                 "baseline_ops_per_sec": None,
                 "ops_sec_delta_pct": None,
-                "p50_ms": entry["p50_ms"],
+                # p50/p99 read with .get: a hand-made record may
+                # omit them, and a record since 0.94.0 may carry
+                # them as null for an error-only op — either reads
+                # as no latency to report, not a crash.
+                "p50_ms": entry.get("p50_ms"),
                 "baseline_p50_ms": None,
-                "p99_ms": entry["p99_ms"],
+                "p99_ms": entry.get("p99_ms"),
                 "baseline_p99_ms": None,
                 "p99_delta_pct": None,
                 "errors": entry.get("errors"),
                 "baseline_errors": None,
             })
             continue
+        p99 = entry.get("p99_ms")
+        baseline_p99 = baseline.get("p99_ms")
         deltas.append({
             "op": op,
             "ops": entry.get("count"),
@@ -362,13 +380,16 @@ def _per_op_deltas(current_per_op, baseline_per_op):
             "baseline_ops_per_sec": baseline["ops_per_sec"],
             "ops_sec_delta_pct": _delta_pct(
                 entry["ops_per_sec"], baseline["ops_per_sec"]),
-            "p50_ms": entry["p50_ms"],
+            "p50_ms": entry.get("p50_ms"),
             "baseline_p50_ms": _numeric_or_none(
                 baseline.get("p50_ms")),
-            "p99_ms": entry["p99_ms"],
-            "baseline_p99_ms": baseline["p99_ms"],
-            "p99_delta_pct": _delta_pct(
-                entry["p99_ms"], baseline["p99_ms"]),
+            "p99_ms": p99,
+            "baseline_p99_ms": baseline_p99,
+            "p99_delta_pct": (
+                _delta_pct(p99, baseline_p99)
+                if isinstance(p99, (int, float))
+                and isinstance(baseline_p99, (int, float))
+                else None),
             "errors": entry.get("errors"),
             "baseline_errors": baseline.get("errors"),
         })

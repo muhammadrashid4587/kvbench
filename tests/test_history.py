@@ -97,6 +97,30 @@ class TestBuildRecord(unittest.TestCase):
         per_op = record["per_op"]
         self.assertEqual(per_op["SET"]["errors"], 3)
         self.assertEqual(per_op["GET"]["errors"], 0)
+
+    def test_record_carries_error_only_op(self):
+        # A run whose SETs all failed records SET with 0 ops,
+        # 0 ops/sec, null latencies and the failed attempts —
+        # so the record still names the op that failed instead
+        # of only the run's total.
+        result = BenchmarkResult(
+            name="cinder (127.0.0.1:6379)", ops=1000,
+            elapsed_s=0.02, errors=500,
+            latencies_ns=[20_000] * 500,
+            latencies_by_op={"GET": [20_000] * 400,
+                             "INCR": [20_000] * 100},
+            errors_by_op={"SET": 500})
+        record = build_record(result, _make_workload(),
+                              "kvbench --ops 1000")
+        per_op = record["per_op"]
+        self.assertIn("SET", per_op)
+        self.assertEqual(per_op["SET"]["ops"], 0)
+        self.assertEqual(per_op["SET"]["ops_per_sec"], 0.0)
+        self.assertIsNone(per_op["SET"]["mean_ms"])
+        self.assertIsNone(per_op["SET"]["p50_ms"])
+        self.assertIsNone(per_op["SET"]["p99_ms"])
+        self.assertEqual(per_op["SET"]["errors"], 500)
+        self.assertEqual(per_op["GET"]["errors"], 0)
         self.assertEqual(per_op["INCR"]["errors"], 0)
 
     def test_record_with_no_per_op_latencies_has_empty_per_op(self):
@@ -1858,6 +1882,47 @@ class TestTrendPerOpDeltas(unittest.TestCase):
         self.assertIn(
             "| GET | 24,000 | 16,000 | +50.0% | 0.020 | 0.020 | "
             "+0.0% | 0 | 0 |", text)
+
+    def test_overall_trend_per_op_delta_table_shows_error_only_op(self):
+        # The last run's SETs all failed: its per-op entry
+        # carries 0 ops, 0 ops/sec, null latencies and 500
+        # errors, so the first-to-last delta table still lists
+        # SET — with n/a p99 and p99 delta and the error counts
+        # on both sides — instead of dropping the op entirely,
+        # and the trend JSON carries the same row.
+        first = build_record(_make_result(
+            ops=1000, ops_per_sec=40000.0,
+            latencies_by_op={"SET": [250_000] * 500,
+                             "GET": [20_000] * 400,
+                             "INCR": [20_000] * 100}),
+            _make_workload(), "kvbench")
+        last = build_record(BenchmarkResult(
+            name="cinder (127.0.0.1:6379)", ops=1000,
+            elapsed_s=1000 / 60000.0, errors=500,
+            latencies_ns=[20_000] * 500,
+            latencies_by_op={"GET": [20_000] * 400,
+                             "INCR": [20_000] * 100},
+            errors_by_op={"SET": 500}),
+            _make_workload(), "kvbench")
+        entries = [first, last]
+        text = format_trend(entries)
+        self.assertIn(
+            "| SET | 0 | 20,000 | -100.0% | n/a | 0.250 | n/a | "
+            "500 | 0 |", text)
+        self.assertIn("#### SET ops/sec trend", text)
+        self.assertNotIn("SET p99 first → last", text)
+        rows = {row["op"]: row
+                for row in trend_comparison(entries)["backends"][0][
+                    "per_op_deltas"]}
+        self.assertEqual(rows["SET"]["ops_per_sec"], 0.0)
+        self.assertEqual(rows["SET"]["baseline_ops_per_sec"],
+                         20000.0)
+        self.assertEqual(rows["SET"]["ops_sec_delta_pct"], -100.0)
+        self.assertIsNone(rows["SET"]["p99_ms"])
+        self.assertEqual(rows["SET"]["baseline_p99_ms"], 0.25)
+        self.assertIsNone(rows["SET"]["p99_delta_pct"])
+        self.assertEqual(rows["SET"]["errors"], 500)
+        self.assertEqual(rows["SET"]["baseline_errors"], 0)
 
     def test_overall_trend_per_op_delta_table_headers_name_first_and_last(
             self):
@@ -5777,6 +5842,25 @@ class TestBestWorstPerOpDeltas(unittest.TestCase):
         self.assertIn(
             "| INCR | 6,000 | 4,000 | +50.0% | 0.020 | 0.020 | "
             "+0.0% | 0 | 0 |", text)
+
+    def test_overall_best_worst_per_op_delta_table_shows_error_only_op(
+            self):
+        # The best run's SETs all failed: its per-op entry
+        # carries 0 ops, 0 ops/sec, null latencies and 500
+        # errors, so the best-vs-worst delta table still lists
+        # SET — with n/a p99 and p99 delta and the error counts
+        # on both sides — instead of dropping the op entirely.
+        entries = self._moved_entries()
+        best = entries[1]
+        best["per_op"]["SET"] = {
+            "ops": 0, "ops_per_sec": 0.0, "mean_ms": None,
+            "p50_ms": None, "p95_ms": None, "p99_ms": None,
+            "errors": 500,
+        }
+        text = format_best_worst(entries)
+        self.assertIn(
+            "| SET | 0 | 20,000 | -100.0% | n/a | 0.250 | n/a | "
+            "500 | 0 |", text)
 
     def test_overall_best_worst_per_op_delta_table_shows_errors(self):
         # Records since 0.92.0 carry per-op error counts: the

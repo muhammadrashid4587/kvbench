@@ -302,9 +302,13 @@ def build_record(result, workload, command_line):
         # each operation type on its own: a SET regression hides
         # inside the overall ops/sec when GETs dominate the mix.
         # Ops that never ran are left out, so a read-only mix
-        # records GET alone; records written before 0.22.0 have no
-        # "per_op" key at all, and the trend view skips those runs
-        # for the per-op sections instead of failing.
+        # records GET alone; an op whose attempts all failed is
+        # carried with 0 ops, 0 ops/sec, null latencies and its
+        # error count (records since 0.94.0), so its failure is
+        # visible per-op instead of only in the run's total.
+        # Records written before 0.22.0 have no "per_op" key at
+        # all, and the trend view skips those runs for the per-op
+        # sections instead of failing.
         "per_op": {
             op: {
                 "ops": entry["count"],
@@ -2694,11 +2698,15 @@ def _first_last_per_op_deltas(first_entry, last_entry):
     # _per_op_deltas reads the last run's p50_ms directly, so a
     # hand-made record without it carries no usable per-op
     # numbers; the first run's p50 is optional there, read
-    # through _numeric_or_none. History records key the op count
-    # "ops", not "count" — the row shape's "ops" field — and the
-    # rows read in SET/GET/INCR/DEL order, so a hand-made
-    # record's key order cannot shuffle the table.
-    if any(not isinstance(entry.get("p50_ms"), (int, float))
+    # through _numeric_or_none. A null p50 is usable too — an
+    # error-only op (records since 0.94.0) has no successful
+    # samples and no p50 to report — so only a non-null p50 that
+    # is not a number invalidates the table. History records key
+    # the op count "ops", not "count" — the row shape's "ops"
+    # field — and the rows read in SET/GET/INCR/DEL order, so a
+    # hand-made record's key order cannot shuffle the table.
+    if any(entry.get("p50_ms") is not None
+           and not isinstance(entry.get("p50_ms"), (int, float))
            for entry in last_per_op.values()):
         return None
 
@@ -2804,11 +2812,15 @@ def _best_worst_per_op_deltas(best_entry, worst_entry):
     # _per_op_deltas reads the best run's p50_ms directly, so a
     # hand-made record without it carries no usable per-op
     # numbers; the worst run's p50 is optional there, read
-    # through _numeric_or_none. History records key the op count
-    # "ops", not "count" — the row shape's "ops" field — and the
-    # rows read in SET/GET/INCR/DEL order, so a hand-made
-    # record's key order cannot shuffle the table.
-    if any(not isinstance(entry.get("p50_ms"), (int, float))
+    # through _numeric_or_none. A null p50 is usable too — an
+    # error-only op (records since 0.94.0) has no successful
+    # samples and no p50 to report — so only a non-null p50 that
+    # is not a number invalidates the table. History records key
+    # the op count "ops", not "count" — the row shape's "ops"
+    # field — and the rows read in SET/GET/INCR/DEL order, so a
+    # hand-made record's key order cannot shuffle the table.
+    if any(entry.get("p50_ms") is not None
+           and not isinstance(entry.get("p50_ms"), (int, float))
            for entry in best_per_op.values()):
         return None
 
