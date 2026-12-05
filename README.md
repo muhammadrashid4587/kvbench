@@ -1474,7 +1474,9 @@ under `repeat.histogram_comparison.per_op`.
 
 Below the table, each backend gets a per-operation stats table:
 ops, ops/sec, mean, p50, p95 and p99 latency split by SET, GET,
-INCR and DEL. Ops that never ran (e.g. INCR in an `80:20` read:write mix)
+INCR and DEL, plus an Errors column carrying each op's failed
+attempts — so a run with errors shows which op failed instead of
+only a total. Ops that never ran (e.g. INCR in an `80:20` read:write mix)
 are left out. The JSON report carries the same split per result
 under `per_op`.
 
@@ -1963,6 +1965,22 @@ make test
   keep "now"/"prev" and "fastest"/"slowest" exactly as
   before. The JSON rows carry no labels and are unchanged.
   Done in 0.91.0.
+  Next: a per-op Errors column in the Per-operation stats table —
+  each op's failed attempts from the runner's `errors_by_op`,
+  carried on the op's `per_op_summary` entry, so the Markdown
+  table, the JSON report's `per_op` and the history record all
+  show which op failed instead of only the run's total error
+  count; the overall results table already had an Errors column,
+  but a run with errors never said which op they came from. An
+  op that never failed shows 0, an op with no successful samples
+  is left out like before, and a repeated run shows its
+  representative run's per-op errors, the same run its
+  mean/p50/p95 come from. History records written before 0.92.0
+  carry no per-op `errors` key, and readers treat a missing key
+  as 0. Done in 0.92.0.
+  Next: the same per-op error counts in the `--compare` per-op
+  delta tables — one Errors column per side, so a comparison
+  shows whether the op that got slower also started failing.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

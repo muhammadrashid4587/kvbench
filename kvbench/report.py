@@ -695,14 +695,15 @@ def _per_op_lines(result):
         f"### Per-operation stats — {result.name}",
         "",
         "| Op | Ops | Ops/sec | Mean (ms) | p50 (ms) | p95 (ms) | "
-        "p99 (ms) |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "p99 (ms) | Errors |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for op, s in per_op.items():
         lines.append(
             f"| {op} | {s['count']} | {s['ops_per_sec']:,.0f} | "
             f"{s['mean_ms']:.3f} | {s['p50_ms']:.3f} | "
-            f"{s['p95_ms']:.3f} | {s['p99_ms']:.3f} |"
+            f"{s['p95_ms']:.3f} | {s['p99_ms']:.3f} | "
+            f"{s.get('errors', 0)} |"
         )
     lines.append("")
     return lines

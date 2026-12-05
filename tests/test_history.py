@@ -85,6 +85,20 @@ class TestBuildRecord(unittest.TestCase):
         self.assertEqual(per_op["INCR"]["ops"], 100)
         self.assertEqual(per_op["INCR"]["ops_per_sec"], 5000.0)
 
+    def test_record_carries_per_op_errors(self):
+        # A run whose SETs failed 3 times records the count on the
+        # SET entry, with 0 on the ops that never failed — so a
+        # history record shows which op failed, not just the total.
+        result = _make_mixed_result()
+        result.errors = 3
+        result.errors_by_op = {"SET": 3}
+        record = build_record(result, _make_workload(),
+                              "kvbench --ops 1000")
+        per_op = record["per_op"]
+        self.assertEqual(per_op["SET"]["errors"], 3)
+        self.assertEqual(per_op["GET"]["errors"], 0)
+        self.assertEqual(per_op["INCR"]["errors"], 0)
+
     def test_record_with_no_per_op_latencies_has_empty_per_op(self):
         record = build_record(_make_result(), _make_workload(),
                               "kvbench --ops 1000")

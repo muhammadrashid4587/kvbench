@@ -158,6 +158,63 @@ class TestDictBaseline(unittest.TestCase):
         self.assertGreater(attempted_set, 0)
         self.assertEqual(result.errors, attempted_set)
 
+    def test_per_op_summary_carries_errors(self):
+        # A client that fails every other SET (but serves the rest)
+        # must carry the failure count on the SET entry of the
+        # per-op summary, with 0 on the ops that never failed — so
+        # the per-op stats table can show which op failed, not
+        # just the run's total error count.
+        import threading
+
+        class FlakySetClient:
+            def __init__(self):
+                self._inner = DictClient()
+                self._lock = threading.Lock()
+                self._sets = 0
+
+            def command(self, *args):
+                if args[0] == "SET":
+                    with self._lock:
+                        self._sets += 1
+                        fail = self._sets % 2 == 0
+                    if fail:
+                        raise RuntimeError("SET rejected")
+                return self._inner.command(*args)
+
+            def pipeline(self, commands):
+                replies = []
+                for cmd in commands:
+                    try:
+                        replies.append(self.command(*cmd))
+                    except Exception as exc:  # noqa: BLE001
+                        replies.append(exc)
+                return replies
+
+            def close(self):
+                pass
+
+        workload = Workload(ops=200, clients=2, keys=20, value_size=8,
+                            set_weight=50, get_weight=40, incr_weight=10)
+        result = run_workload(FlakySetClient, workload, "flaky")
+        self.assertGreater(result.errors, 0)
+        per_op = result.per_op_summary
+        self.assertEqual(set(result.errors_by_op), {"SET"})
+        self.assertEqual(per_op["SET"]["errors"],
+                         result.errors_by_op["SET"])
+        self.assertGreater(per_op["SET"]["errors"], 0)
+        self.assertEqual(per_op["GET"]["errors"], 0)
+        self.assertEqual(per_op["INCR"]["errors"], 0)
+        self.assertEqual(
+            sum(s["errors"] for s in per_op.values()), result.errors)
+
+    def test_per_op_summary_errors_zero_without_failures(self):
+        workload = Workload(ops=200, clients=2, keys=20, value_size=8,
+                            set_weight=50, get_weight=40, incr_weight=10)
+        result = run_workload(DictClient, workload, "baseline (dict)")
+        self.assertEqual(result.errors, 0)
+        for entry in result.per_op_summary.values():
+            self.assertEqual(entry["errors"], 0)
+
     def test_whole_batch_failure_split_by_op(self):
         # A client whose pipeline raises outright fails every op in
         # the batch; the failures still split by op.

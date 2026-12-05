@@ -427,10 +427,14 @@ class BenchmarkResult:
         """Per-op latency summaries, in stable SET/GET/INCR/DEL order.
 
         Each entry is the :func:`summarize` dict for that op plus its
-        own ``ops_per_sec`` (count / elapsed). Ops with no samples are
-        left out, so a read-only mix reports GET alone. For a
-        repeated run the ops/sec and p99 of each op are the medians
-        over the repeats, like the overall figures.
+        own ``ops_per_sec`` (count / elapsed) and its ``errors`` —
+        the op's failed attempts from ``errors_by_op``, so a run
+        with errors shows which op failed instead of only a total.
+        Ops with no samples are left out, so a read-only mix
+        reports GET alone. For a repeated run the ops/sec and p99 of
+        each op are the medians over the repeats, like the overall
+        figures, and the errors are the representative run's — the
+        same run the mean/p50/p95 come from.
         """
         out = {}
         for op in ("SET", "GET", "INCR", "DEL"):
@@ -441,6 +445,7 @@ class BenchmarkResult:
             entry["ops_per_sec"] = (
                 len(samples) / self.elapsed_s if self.elapsed_s > 0 else 0.0
             )
+            entry["errors"] = self.errors_by_op.get(op, 0)
             medians = self.median_per_op.get(op)
             if medians is not None:
                 entry["ops_per_sec"] = medians["ops_per_sec"]

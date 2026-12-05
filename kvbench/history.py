@@ -313,6 +313,11 @@ def build_record(result, workload, command_line):
                 "p50_ms": entry["p50_ms"],
                 "p95_ms": entry["p95_ms"],
                 "p99_ms": entry["p99_ms"],
+                # The op's failed attempts, so a history record
+                # shows which op failed instead of only a total;
+                # records written before 0.92.0 carry no "errors"
+                # key, and readers treat a missing key as 0.
+                "errors": entry.get("errors", 0),
             }
             for op, entry in result.per_op_summary.items()
         },
