@@ -12,7 +12,8 @@ from kvbench.cli import main
 from kvbench.compare import compare_results, format_verdict, \
     load_baseline, load_history_baseline, workload_differences, \
     write_comparison_json, _sweep_step_deltas, _sweep_steps_or_none
-from kvbench.report import _workload_dict, render_json, render_markdown
+from kvbench.report import _per_op_delta_table_lines, _workload_dict, \
+    render_json, render_markdown
 from kvbench.stats import histogram
 
 
@@ -103,6 +104,36 @@ def _result_with_ops(name="cinder (127.0.0.1:6379)"):
         latencies_ns=by_op["SET"] + by_op["GET"],
         latencies_by_op=by_op,
     )
+
+
+def _result_with_op_errors(name="cinder (127.0.0.1:6379)"):
+    """A result with per-op latencies and per-op errors: 50 SETs
+    at 0.1 ms with 2 failed attempts, 50 GETs at 0.2 ms with 1
+    failed attempt, so its per-op summaries carry error counts
+    to compare."""
+    by_op = {"SET": [100_000] * 50, "GET": [200_000] * 50}
+    return BenchmarkResult(
+        name=name,
+        ops=103,
+        elapsed_s=0.01,
+        errors=3,
+        latencies_ns=by_op["SET"] + by_op["GET"],
+        latencies_by_op=by_op,
+        errors_by_op={"SET": 2, "GET": 1},
+    )
+
+
+def _baseline_per_op_with_errors():
+    """Baseline per-op stats with error counts: SET at 4,000
+    ops/sec and p99 0.2 ms with 1 failed attempt, GET at 5,000
+    ops/sec and p99 0.1 ms with none — both differ from the
+    current run's, so a test can tell the two sides apart."""
+    return {
+        "SET": {"count": 50, "ops_per_sec": 4_000, "p50_ms": 0.2,
+                "p99_ms": 0.2, "errors": 1},
+        "GET": {"count": 50, "ops_per_sec": 5_000, "p50_ms": 0.1,
+                "p99_ms": 0.1, "errors": 0},
+    }
 
 
 def _baseline_histograms():
@@ -1527,6 +1558,51 @@ class TestCompareResults(unittest.TestCase):
             self.assertIsNone(row["ops_sec_delta_pct"])
             self.assertIsNone(row["p99_delta_pct"])
 
+    def test_entries_carry_per_op_errors(self):
+        # Current run: SET failed twice, GET once; baseline:
+        # SET failed once, GET never — the rows carry each
+        # side's per-op error count, so the JSON shows whether
+        # the op that got slower also started failing.
+        comparison = compare_results(
+            [_result_with_op_errors()],
+            _baseline_doc(ops_per_sec=8_000, p99_ms=0.12,
+                          per_op=_baseline_per_op_with_errors()),
+            _workload_dict(_workload()), "prev.json")
+        per_op = comparison["entries"][0]["per_op"]
+        self.assertEqual(per_op[0]["errors"], 2)
+        self.assertEqual(per_op[0]["baseline_errors"], 1)
+        self.assertEqual(per_op[1]["errors"], 1)
+        self.assertEqual(per_op[1]["baseline_errors"], 0)
+
+    def test_baseline_without_per_op_errors_has_none(self):
+        # A baseline written before 0.92.0 carries no per-op
+        # "errors" key: the field is None, not invented as 0 —
+        # the count is unknown, not zero.
+        comparison = compare_results(
+            [_result_with_op_errors()],
+            _baseline_doc(ops_per_sec=8_000, p99_ms=0.12,
+                          per_op=_baseline_per_op()),
+            _workload_dict(_workload()), "prev.json")
+        per_op = comparison["entries"][0]["per_op"]
+        self.assertEqual(per_op[0]["errors"], 2)
+        self.assertIsNone(per_op[0]["baseline_errors"])
+        self.assertEqual(per_op[1]["errors"], 1)
+        self.assertIsNone(per_op[1]["baseline_errors"])
+
+    def test_op_missing_from_baseline_has_no_baseline_errors(self):
+        # The baseline ran SET only: GET's baseline errors are
+        # None, like its other baseline fields.
+        baseline_per_op = {"SET": {"count": 50, "ops_per_sec": 4_000,
+                                   "p99_ms": 0.2, "errors": 1}}
+        comparison = compare_results(
+            [_result_with_op_errors()],
+            _baseline_doc(per_op=baseline_per_op),
+            _workload_dict(_workload()), "prev.json")
+        per_op = comparison["entries"][0]["per_op"]
+        self.assertEqual(per_op[0]["baseline_errors"], 1)
+        self.assertIsNone(per_op[1]["baseline_errors"])
+        self.assertIsNone(per_op[1]["baseline_ops_per_sec"])
+
     def test_entries_carry_best_worst(self):
         # Same numbers as test_entries_carry_per_op_deltas: SET
         # +25.0% ops/sec and -50.0% p99, GET +0.0% and +100.0% —
@@ -2091,17 +2167,80 @@ class TestComparisonInReports(unittest.TestCase):
             "deltas", text)
         self.assertIn(
             "| Op | Ops/sec now | Ops/sec prev | Ops/sec Δ | "
-            "p99 now (ms) | p99 prev (ms) | p99 Δ |", text)
+            "p99 now (ms) | p99 prev (ms) | p99 Δ | Errors now | "
+            "Errors prev |", text)
         # SET: 5,000 now vs 4,000 prev (+25.0%), p99 0.100 vs
         # 0.200 (-50.0%); GET: 5,000 vs 5,000 (+0.0%), p99 0.200
-        # vs 0.100 (+100.0%).
+        # vs 0.100 (+100.0%). Neither run recorded per-op errors
+        # here — this run had none, the baseline fixture carries
+        # no "errors" key — so the current side reads 0 and the
+        # baseline side n/a.
+        self.assertIn(
+            "| SET | 5,000 | 4,000 | +25.0% | 0.100 | 0.200 | "
+            "-50.0% | 0 | n/a |", text)
+        self.assertIn(
+            "| GET | 5,000 | 5,000 | +0.0% | 0.200 | 0.100 | "
+            "+100.0% | 0 | n/a |", text)
+        self.assertIn("per-operation p99 / ops-sec delta table", text)
+
+    def test_markdown_per_op_delta_table_shows_errors(self):
+        # Both sides recorded per-op errors: SET failed twice
+        # now and once before, GET once now and never before —
+        # the Errors columns show each side's count, so a
+        # comparison shows whether the op that got slower also
+        # started failing.
+        comparison = compare_results(
+            [_result_with_op_errors()],
+            _baseline_doc(ops_per_sec=8_000, p99_ms=0.12,
+                          per_op=_baseline_per_op_with_errors()),
+            _workload_dict(_workload()), "prev.json")
+        text = render_markdown([_result_with_op_errors()],
+                               _workload(), "kvbench", comparison)
+        self.assertIn(
+            "| Op | Ops/sec now | Ops/sec prev | Ops/sec Δ | "
+            "p99 now (ms) | p99 prev (ms) | p99 Δ | Errors now | "
+            "Errors prev |", text)
+        self.assertIn(
+            "| SET | 5,000 | 4,000 | +25.0% | 0.100 | 0.200 | "
+            "-50.0% | 2 | 1 |", text)
+        self.assertIn(
+            "| GET | 5,000 | 5,000 | +0.0% | 0.200 | 0.100 | "
+            "+100.0% | 1 | 0 |", text)
+
+    def test_per_op_delta_table_without_error_counts_has_no_errors_columns(self):
+        # Rows that carry no error counts — sweep-step rows,
+        # whose numbers come from histogram buckets — render
+        # exactly as before, with no Errors columns.
+        lines = _per_op_delta_table_lines(
+            "per-op p99 / ops-sec deltas",
+            [{"op": "SET", "ops": 50, "ops_per_sec": 5_000,
+              "baseline_ops_per_sec": 4_000,
+              "ops_sec_delta_pct": 25.0, "p50_ms": 0.1,
+              "baseline_p50_ms": 0.2, "p99_ms": 0.1,
+              "baseline_p99_ms": 0.2, "p99_delta_pct": -50.0}])
+        text = "\n".join(lines)
+        self.assertNotIn("Errors", text)
         self.assertIn(
             "| SET | 5,000 | 4,000 | +25.0% | 0.100 | 0.200 | "
             "-50.0% |", text)
-        self.assertIn(
-            "| GET | 5,000 | 5,000 | +0.0% | 0.200 | 0.100 | "
-            "+100.0% |", text)
-        self.assertIn("per-operation p99 / ops-sec delta table", text)
+
+    def test_json_carries_per_op_errors(self):
+        # The JSON report carries the same error counts as the
+        # Markdown table — one field per side on each per-op
+        # row — so a script reading the report sees what the
+        # table shows.
+        parsed = json.loads(render_json(
+            [_result_with_op_errors()], _workload(), "kvbench",
+            compare_results(
+                [_result_with_op_errors()],
+                _baseline_doc(ops_per_sec=8_000, p99_ms=0.12,
+                              per_op=_baseline_per_op_with_errors()),
+                _workload_dict(_workload()), "prev.json")))
+        per_op = parsed["comparison"]["entries"][0]["per_op"]
+        self.assertEqual(per_op[0]["errors"], 2)
+        self.assertEqual(per_op[0]["baseline_errors"], 1)
+        self.assertEqual(per_op[1]["errors"], 1)
+        self.assertEqual(per_op[1]["baseline_errors"], 0)
 
     def test_markdown_sweep_comparison_table(self):
         result = _result_with_ops()
@@ -2168,10 +2307,14 @@ class TestComparisonInReports(unittest.TestCase):
                                "kvbench", comparison)
         # The table still lists this run's per-op numbers, with
         # n/a where the baseline has none, and a note says why.
+        # This run had no per-op errors, so its Errors column
+        # reads 0; the baseline carries no per-op stats at all,
+        # so its side reads n/a.
         self.assertIn(
             "#### cinder (127.0.0.1:6379) — per-op p99 / ops-sec "
             "deltas", text)
-        self.assertIn("| SET | 5,000 | n/a | n/a | 0.100 | n/a | n/a |",
+        self.assertIn("| SET | 5,000 | n/a | n/a | 0.100 | n/a | n/a | "
+                      "0 | n/a |",
                       text)
         self.assertIn("the baseline report carries no per-operation "
                       "stats", text)

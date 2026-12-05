@@ -1029,6 +1029,10 @@ def _repeat_per_op_deltas(fastest, slowest):
     if fastest_per_op is None:
         return None
 
+    # Per-run summaries record no per-op errors, so the rows
+    # carry no error counts (both sides None) and the table
+    # shows no Errors columns — unlike the compare view, whose
+    # rows come from the live per-op summaries that do.
     def _normalized(per_op):
         return {
             op: {
@@ -1959,8 +1963,19 @@ def _per_op_delta_table_lines(heading, per_op,
     and Markdown views cannot disagree. A row whose baseline
     never ran the op shows n/a deltas. A row whose p99 rank
     lands in the overflow bucket carries no p99 to report, so
-    its p99 reads n/a and its p99 delta is n/a too. When every row's
-    baseline ops/sec is None and ``baseline_missing_note``
+    its p99 reads n/a and its p99 delta is n/a too. When the
+    rows carry per-op error counts — the whole-run rows do
+    (``errors`` for the current side, ``baseline_errors`` for
+    the baseline side, each None when that side carries none,
+    e.g. a baseline written before 0.92.0) — the table also
+    shows an Errors column per side, after the p99 Δ, so a
+    comparison shows whether the op that got slower also
+    started failing; a side with no count reads n/a. Sweep-step
+    rows carry no error counts (a step's numbers come from
+    histogram buckets), and the repeat view's per-run summaries
+    record none either, so those tables show no Errors
+    columns. When every row's baseline ops/sec is None and
+    ``baseline_missing_note``
     names why, the note renders under the table instead of
     leaving a bare n/a column. ``current_label`` /
     ``baseline_label`` name the two sides in the column headers
@@ -1974,13 +1989,24 @@ def _per_op_delta_table_lines(heading, per_op,
     """
     if not per_op:
         return []
+    show_errors = any(
+        row.get("errors") is not None
+        or row.get("baseline_errors") is not None
+        for row in per_op)
+    header = (
+        f"| Op | Ops/sec {current_label} | Ops/sec {baseline_label} | "
+        f"Ops/sec Δ | p99 {current_label} (ms) | "
+        f"p99 {baseline_label} (ms) | p99 Δ |")
+    separator = "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"
+    if show_errors:
+        header += (f" Errors {current_label} | "
+                   f"Errors {baseline_label} |")
+        separator += " ---: | ---: |"
     lines = [
         f"{'#' * heading_level} {heading}",
         "",
-        f"| Op | Ops/sec {current_label} | Ops/sec {baseline_label} | "
-        f"Ops/sec Δ | p99 {current_label} (ms) | "
-        f"p99 {baseline_label} (ms) | p99 Δ |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        header,
+        separator,
     ]
     for row in per_op:
         ops_delta = row["ops_sec_delta_pct"]
@@ -1997,12 +2023,22 @@ def _per_op_delta_table_lines(heading, per_op,
                         else "n/a")
         p99 = (f"{row['p99_ms']:.3f}"
                if row["p99_ms"] is not None else "n/a")
-        lines.append(
+        line = (
             f"| {row['op']} | {row['ops_per_sec']:,.0f} | "
             f"{baseline_ops} | {ops_delta_text} | "
             f"{p99} | {baseline_p99} | "
             f"{p99_delta_text} |"
         )
+        if show_errors:
+            errors = row.get("errors")
+            baseline_errors = row.get("baseline_errors")
+            errors_text = (f"{errors:,}"
+                           if errors is not None else "n/a")
+            baseline_errors_text = (
+                f"{baseline_errors:,}"
+                if baseline_errors is not None else "n/a")
+            line += f" {errors_text} | {baseline_errors_text} |"
+        lines.append(line)
     lines.append("")
     if (baseline_missing_note is not None
             and all(row["baseline_ops_per_sec"] is None

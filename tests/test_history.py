@@ -1654,6 +1654,8 @@ class TestSweepStepTrendPerOpDeltas(unittest.TestCase):
         # "Ops/sec first" — not the compare view's "now"/"prev",
         # which the shared helper defaults to; the heading says
         # "(first → last)" and the headers have to agree with it.
+        # A sweep step carries no per-op error counts, so the
+        # table shows no Errors columns.
         text = format_trend(self._moved_entries())
         self.assertIn(
             "| Op | Ops/sec last | Ops/sec first | Ops/sec Δ | "
@@ -1828,13 +1830,34 @@ class TestTrendPerOpDeltas(unittest.TestCase):
             "#### Per-op p99 / ops-sec deltas (first → last)", text)
         self.assertIn(
             "| SET | 30,000 | 20,000 | +50.0% | 0.020 | 0.250 | "
-            "-92.0% |", text)
+            "-92.0% | 0 | 0 |", text)
         self.assertIn(
             "| GET | 24,000 | 16,000 | +50.0% | 0.020 | 0.020 | "
-            "+0.0% |", text)
+            "+0.0% | 0 | 0 |", text)
         self.assertIn(
             "| INCR | 6,000 | 4,000 | +50.0% | 0.020 | 0.020 | "
-            "+0.0% |", text)
+            "+0.0% | 0 | 0 |", text)
+
+    def test_overall_trend_per_op_delta_table_shows_errors(self):
+        # Records since 0.92.0 carry per-op error counts: the
+        # last run's SET failed 3 times, the first run's once —
+        # the table's Errors columns show each side's count, so
+        # a trend that got slower also says whether it started
+        # failing.
+        entries = self._moved_entries()
+        entries[0]["per_op"]["SET"]["errors"] = 1
+        entries[1]["per_op"]["SET"]["errors"] = 3
+        text = format_trend(entries)
+        self.assertIn(
+            "| Op | Ops/sec last | Ops/sec first | Ops/sec Δ | "
+            "p99 last (ms) | p99 first (ms) | p99 Δ | Errors last | "
+            "Errors first |", text)
+        self.assertIn(
+            "| SET | 30,000 | 20,000 | +50.0% | 0.020 | 0.250 | "
+            "-92.0% | 3 | 1 |", text)
+        self.assertIn(
+            "| GET | 24,000 | 16,000 | +50.0% | 0.020 | 0.020 | "
+            "+0.0% | 0 | 0 |", text)
 
     def test_overall_trend_per_op_delta_table_headers_name_first_and_last(
             self):
@@ -1843,10 +1866,13 @@ class TestTrendPerOpDeltas(unittest.TestCase):
         # "Ops/sec first" — not the compare view's "now"/"prev",
         # which the shared helper defaults to; the heading says
         # "(first → last)" and the headers have to agree with it.
+        # The records carry per-op error counts, so the Errors
+        # columns name the same sides.
         text = format_trend(self._moved_entries())
         self.assertIn(
             "| Op | Ops/sec last | Ops/sec first | Ops/sec Δ | "
-            "p99 last (ms) | p99 first (ms) | p99 Δ |", text)
+            "p99 last (ms) | p99 first (ms) | p99 Δ | Errors last | "
+            "Errors first |", text)
         self.assertNotIn("Ops/sec now", text)
         self.assertNotIn("Ops/sec prev", text)
 
@@ -1870,6 +1896,8 @@ class TestTrendPerOpDeltas(unittest.TestCase):
         self.assertEqual(rows["SET"]["p99_ms"], 0.02)
         self.assertEqual(rows["SET"]["baseline_p99_ms"], 0.25)
         self.assertEqual(rows["SET"]["p99_delta_pct"], -92.0)
+        self.assertEqual(rows["SET"]["errors"], 0)
+        self.assertEqual(rows["SET"]["baseline_errors"], 0)
         self.assertEqual(rows["GET"]["ops_per_sec"], 24000.0)
         self.assertEqual(rows["GET"]["baseline_ops_per_sec"],
                          16000.0)
@@ -5580,6 +5608,8 @@ class TestBestWorstSweepStepPerOpDeltas(unittest.TestCase):
         # "Ops/sec worst" — not the compare view's "now"/"prev",
         # which the shared helper defaults to; the heading says
         # "(best vs worst)" and the headers have to agree with it.
+        # A sweep step carries no per-op error counts, so the
+        # table shows no Errors columns.
         text = format_best_worst(self._moved_entries())
         self.assertIn(
             "| Op | Ops/sec best | Ops/sec worst | Ops/sec Δ | "
@@ -5740,13 +5770,32 @@ class TestBestWorstPerOpDeltas(unittest.TestCase):
             text)
         self.assertIn(
             "| SET | 30,000 | 20,000 | +50.0% | 0.020 | 0.250 | "
-            "-92.0% |", text)
+            "-92.0% | 0 | 0 |", text)
         self.assertIn(
             "| GET | 24,000 | 16,000 | +50.0% | 0.020 | 0.020 | "
-            "+0.0% |", text)
+            "+0.0% | 0 | 0 |", text)
         self.assertIn(
             "| INCR | 6,000 | 4,000 | +50.0% | 0.020 | 0.020 | "
-            "+0.0% |", text)
+            "+0.0% | 0 | 0 |", text)
+
+    def test_overall_best_worst_per_op_delta_table_shows_errors(self):
+        # Records since 0.92.0 carry per-op error counts: the
+        # best run's SET failed 3 times, the worst run's once —
+        # the table's Errors columns show each side's count.
+        entries = self._moved_entries()
+        entries[0]["per_op"]["SET"]["errors"] = 1
+        entries[1]["per_op"]["SET"]["errors"] = 3
+        text = format_best_worst(entries)
+        self.assertIn(
+            "| Op | Ops/sec best | Ops/sec worst | Ops/sec Δ | "
+            "p99 best (ms) | p99 worst (ms) | p99 Δ | Errors best | "
+            "Errors worst |", text)
+        self.assertIn(
+            "| SET | 30,000 | 20,000 | +50.0% | 0.020 | 0.250 | "
+            "-92.0% | 3 | 1 |", text)
+        self.assertIn(
+            "| GET | 24,000 | 16,000 | +50.0% | 0.020 | 0.020 | "
+            "+0.0% | 0 | 0 |", text)
 
     def test_overall_best_worst_per_op_delta_table_headers_name_best_and_worst(
             self):
@@ -5755,10 +5804,13 @@ class TestBestWorstPerOpDeltas(unittest.TestCase):
         # "Ops/sec worst" — not the compare view's "now"/"prev",
         # which the shared helper defaults to; the heading says
         # "(best vs worst)" and the headers have to agree with it.
+        # The records carry per-op error counts, so the Errors
+        # columns name the same sides.
         text = format_best_worst(self._moved_entries())
         self.assertIn(
             "| Op | Ops/sec best | Ops/sec worst | Ops/sec Δ | "
-            "p99 best (ms) | p99 worst (ms) | p99 Δ |", text)
+            "p99 best (ms) | p99 worst (ms) | p99 Δ | Errors best | "
+            "Errors worst |", text)
         self.assertNotIn("Ops/sec now", text)
         self.assertNotIn("Ops/sec prev", text)
 
@@ -5783,6 +5835,8 @@ class TestBestWorstPerOpDeltas(unittest.TestCase):
         self.assertEqual(rows["SET"]["p99_ms"], 0.02)
         self.assertEqual(rows["SET"]["baseline_p99_ms"], 0.25)
         self.assertEqual(rows["SET"]["p99_delta_pct"], -92.0)
+        self.assertEqual(rows["SET"]["errors"], 0)
+        self.assertEqual(rows["SET"]["baseline_errors"], 0)
         self.assertEqual(rows["GET"]["ops_per_sec"], 24000.0)
         self.assertEqual(rows["GET"]["baseline_ops_per_sec"],
                          16000.0)

@@ -323,7 +323,18 @@ def _per_op_deltas(current_per_op, baseline_per_op):
     comparison table; an op the baseline never ran — or a
     baseline with no per-op stats at all — keeps its current
     numbers with the baseline fields and deltas None, so the
-    table still shows what this run measured.
+    table still shows what this run measured. Each row also
+    carries each side's per-op error count — ``errors`` for the
+    current run (from the op's ``per_op_summary`` entry, which
+    carries it since 0.92.0) and ``baseline_errors`` for the
+    baseline run (from its per-op entry, which carries it in
+    reports and history records since 0.92.0) — so a comparison
+    shows whether the op that got slower also started failing.
+    A side that carries no error count — a baseline written
+    before 0.92.0, or a per-op entry built by a normalizer that
+    drops it (the repeat view's per-run summaries record no
+    per-op errors) — reads as None, not 0: the count is
+    unknown, not zero, and the table shows n/a for it.
     """
     deltas = []
     for op, entry in current_per_op.items():
@@ -340,6 +351,8 @@ def _per_op_deltas(current_per_op, baseline_per_op):
                 "p99_ms": entry["p99_ms"],
                 "baseline_p99_ms": None,
                 "p99_delta_pct": None,
+                "errors": entry.get("errors"),
+                "baseline_errors": None,
             })
             continue
         deltas.append({
@@ -356,6 +369,8 @@ def _per_op_deltas(current_per_op, baseline_per_op):
             "baseline_p99_ms": baseline["p99_ms"],
             "p99_delta_pct": _delta_pct(
                 entry["p99_ms"], baseline["p99_ms"]),
+            "errors": entry.get("errors"),
+            "baseline_errors": baseline.get("errors"),
         })
     return deltas
 
@@ -488,14 +503,16 @@ def _sweep_step_per_op_deltas(current_step, baseline_step):
     the same step value in the two runs; ``baseline_step`` may
     be None for a step the baseline never ran. One row per op
     that ran in the step — the same row shape
-    :func:`_per_op_deltas` returns for the main comparison, so
-    the Markdown view renders the step's table with the same
-    helper — with the current and baseline ops/sec and p99 and
-    the percentage change of each, plus each side's p50, so a
-    step that slowed down shows which op's throughput moved,
-    not just its tail. Each op's ops/sec is its histogram
-    sample count over the step's elapsed time and its p50/p99
-    are read off its buckets (see
+    :func:`_per_op_deltas` returns for the main comparison,
+    except the error counts: a step carries no per-op error
+    counts (its numbers come from histogram buckets), so the
+    rows carry no ``errors`` fields and the table shows no
+    Errors columns — with the current and baseline ops/sec and
+    p99 and the percentage change of each, plus each side's
+    p50, so a step that slowed down shows which op's
+    throughput moved, not just its tail. Each op's ops/sec is
+    its histogram sample count over the step's elapsed time
+    and its p50/p99 are read off its buckets (see
     :func:`kvbench.history._sweep_step_op_numbers`), so the
     numbers are the same ones the step's best/worst picks and
     per-op histogram comparison are built from, and the views
@@ -1087,7 +1104,10 @@ def compare_results(results, baseline_doc, current_workload,
     more than it. Each entry also carries the per-operation
     p99 and ops/sec deltas under ``per_op`` — one row per op
     that ran, with the current and baseline ops/sec and p99 and
-    the percentage change of each, so a p99 move names the op
+    the percentage change of each, plus each side's per-op
+    error count (``errors`` for this run, ``baseline_errors``
+    for the baseline — None when a side carries none, e.g. a
+    baseline written before 0.92.0), so a p99 move names the op
     that moved, not just that the p99 moved — and a best/worst
     op section under ``best_worst`` — the op whose ops/sec rose
     most and the op whose p99 fell most, and the other end of
@@ -1140,7 +1160,12 @@ def compare_results(results, baseline_doc, current_workload,
     file — it only changes how the report describes the baseline.
 
     Returns a JSON-serializable dict (the ``comparison`` section of
-    the JSON report).
+    the JSON report). Each entry's ``per_op`` rows also carry
+    each side's per-op error count (``errors`` for this run,
+    ``baseline_errors`` for the baseline — None when a side
+    carries none, e.g. a baseline written before 0.92.0), so the
+    Markdown delta table's Errors columns and the JSON rows
+    cannot disagree.
     """
     baseline_results = {
         entry.get("name"): entry

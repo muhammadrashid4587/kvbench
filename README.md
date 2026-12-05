@@ -666,8 +666,11 @@ backend whose tail crept up reads at a glance even when its
 throughput moved the other way — plus a per-op ops/sec and p99
 delta table, first run to last, one row per op that ran, with
 the first and last runs' ops/sec and p99 and the percentage
-change of each, so an overall move also shows which op moved,
-not just its tail. Runs recorded before 0.22.0 carry no per-op
+change of each, plus an Errors column per side with each side's
+per-op error count (n/a for a side recorded before 0.92.0, when
+records carried no per-op error counts), so an overall move also
+shows which op moved, not just its tail, and whether it also
+started failing. Runs recorded before 0.22.0 carry no per-op
 data and show no table, and a backend with a single run in the
 window has no first-to-last to compare and shows none either.
 A backend with a single
@@ -797,8 +800,10 @@ and p99), the sparkline, the first-to-last change in ops/sec and
 in p99, the per-op ops/sec and p99 deltas, first run to last,
 under `per_op_deltas` — one row per op that ran, with the first
 and last runs' ops/sec and p99 and the percentage change of
-each, or None when the backend was recorded in only one run in
-the window or a side carries no usable per-op numbers — the
+each, plus each side's per-op error count under `errors` and
+`baseline_errors` (null for a side recorded before 0.92.0), or
+None when the backend was recorded in only one run in the
+window or a side carries no usable per-op numbers — the
 same table per operation type that ran under
 `per_op` — each op's section also carrying its own
 first-to-last per-op histogram comparison under
@@ -1032,9 +1037,13 @@ backend — `faster`, `slower`, `about the same` (within 1%), or
 `regression` when a threshold was given and passed. Each compared
 backend also carries a per-operation p99 / ops-sec delta table —
 one row per op that ran, with the current and baseline ops/sec and
-p99 and the percentage change of each — under
+p99 and the percentage change of each, plus an Errors column per
+side with each side's per-op error count — n/a when a side
+carries none (a baseline written before 0.92.0, or an op the
+baseline never ran) — under
 `comparison.entries[].per_op` in JSON, so a p99 move names the op
-that moved, not just that the p99 moved. Each compared backend
+that moved, not just that the p99 moved, and a comparison shows
+whether the op that got slower also started failing. Each compared backend
 also carries a best/worst op section — the op whose ops/sec rose
 most and the op whose p99 fell most, and the other end of each —
 under `comparison.entries[].best_worst` in JSON and as a table
@@ -1080,7 +1089,8 @@ in JSON and as a table under the step's sweep table in Markdown,
 built from the step's own per-op numbers (each op's ops/sec from
 its histogram sample count over the step's elapsed time, its
 p50/p99 read off its buckets), so a step that slowed down also
-shows which op's throughput moved; each step's row also
+shows which op's throughput moved; the step's table has no
+Errors columns, since a step carries no per-op error counts.; each step's row also
 carries a per-op histogram comparison for that step — each op's
 p50 and p99 in the previous and current runs' steps, the p99
 change, and the bucket drift, read off the steps' per-op
@@ -1444,7 +1454,9 @@ two runs' overall p50 and p99 and the p99 change between them,
 plus a per-op ops/sec and p99 delta table — one row per op,
 with the fastest and slowest runs' ops/sec and p99 and the
 percentage change of each — so a noisy repeat run shows which
-op's throughput moved as well as its tail — plus a per-op table
+op's throughput moved as well as its tail — the table has no
+Errors columns, since the per-run summaries record no per-op
+error counts — plus a per-op table
 with each op's p50 and p99 in both runs,
 the p99 change and the bucket drift, built from the same shared
 rows the trend and best/worst views use, so a noisy repeat run
@@ -1981,6 +1993,24 @@ make test
   Next: the same per-op error counts in the `--compare` per-op
   delta tables — one Errors column per side, so a comparison
   shows whether the op that got slower also started failing.
+  Done in 0.93.0: the shared per-op delta rows now carry each
+  side's per-op error count (`errors` for the current run,
+  `baseline_errors` for the baseline — null when a side
+  carries none, e.g. a baseline written before 0.92.0, or an
+  op the baseline never ran), and the shared Markdown table
+  renders an Errors column per side whenever the rows carry a
+  count, so the `--compare`, `--trend` and `--best-worst`
+  whole-run tables show them in both views from the same rows;
+  sweep-step tables carry no error counts (a step's numbers
+  come from histogram buckets) and the repeat tables carry
+  none either (per-run summaries record no per-op errors), so
+  those tables render unchanged.
+  Next: an op whose attempts all failed still has no
+  successful samples and is left out of the per-op tables
+  entirely, so its errors are invisible per-op — carry
+  error-only ops into `per_op_summary` with their error count
+  and n/a latencies, so a run that fails every SET still says
+  so per-op instead of only in the run's total.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
