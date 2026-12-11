@@ -387,6 +387,59 @@ class TestRepeatedSweepRendering(unittest.TestCase):
         self.assertIn("Errors slowest", text)
 
 
+    def test_step_repeat_table_shows_errors_per_run(self):
+        # A step run that got faster while failing more must
+        # not read as a pure win: the per-step repeat table
+        # carries each run's total error count, like the main
+        # run's repeat table, and the JSON report carries the
+        # same count under the step's repeat.runs.
+        result, workload = self._result_with_repeated_sweeps()
+        runs = result.sweep[0]["repeat"]["runs"]
+        for run, rate, p99, errors in zip(
+                runs, (10000.0, 20000.0, 30000.0),
+                (0.100, 0.200, 0.300), (0, 1234, 7)):
+            run["ops_per_sec"] = rate
+            run["p99_ms"] = p99
+            run["errors"] = errors
+        text = render_markdown([result], workload, "kvbench")
+        self.assertIn("| Run | Ops/sec | p99 (ms) | Errors |", text)
+        self.assertIn("| 1 | 10,000 | 0.100 | 0 |", text)
+        self.assertIn("| 2 | 20,000 | 0.200 | 1,234 |", text)
+        self.assertIn("| 3 | 30,000 | 0.300 | 7 |", text)
+        parsed = json.loads(render_json([result], workload, "kvbench"))
+        step = parsed["results"][0]["keyspace_sweep"][0]
+        self.assertEqual(
+            [run["errors"] for run in step["repeat"]["runs"]],
+            [0, 1234, 7])
+
+    def test_step_repeat_errors_unknown_without_count(self):
+        # A repeat run summary with no numeric total — missing,
+        # or not a number — reads n/a in Markdown and null in
+        # JSON, not a fabricated 0, and rendering leaves the
+        # result's own summaries untouched.
+        result, workload = self._result_with_repeated_sweeps()
+        runs = result.sweep[0]["repeat"]["runs"]
+        for run, rate, p99 in zip(
+                runs, (10000.0, 20000.0, 30000.0),
+                (0.100, 0.200, 0.300)):
+            run["ops_per_sec"] = rate
+            run["p99_ms"] = p99
+        del runs[0]["errors"]
+        runs[1]["errors"] = "many"
+        runs[2]["errors"] = 3
+        text = render_markdown([result], workload, "kvbench")
+        self.assertIn("| 1 | 10,000 | 0.100 | n/a |", text)
+        self.assertIn("| 2 | 20,000 | 0.200 | n/a |", text)
+        self.assertIn("| 3 | 30,000 | 0.300 | 3 |", text)
+        parsed = json.loads(render_json([result], workload, "kvbench"))
+        step = parsed["results"][0]["keyspace_sweep"][0]
+        self.assertEqual(
+            [run["errors"] for run in step["repeat"]["runs"]],
+            [None, None, 3])
+        self.assertNotIn("errors", runs[0])
+        self.assertEqual(runs[1]["errors"], "many")
+
+
 class TestSweepStepFastestSlowestComparison(unittest.TestCase):
     def _steps_with_distinct_speeds(self):
         # A repeated keyspace sweep with forced, distinct ops/sec

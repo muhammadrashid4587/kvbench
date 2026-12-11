@@ -1483,8 +1483,10 @@ ratios under `sweep_mix`.
 
 With `--repeat N` and any sweep, each sweep step runs N times and
 its table row shows the median ops/sec and p99 over the runs, with
-a per-step repeat block below the table listing each run's ops/sec
-and p99 and the spread of each as a percentage of its median, plus
+a per-step repeat block below the table listing each run's ops/sec,
+p99 and total error count (an Errors column, like the main run's
+repeat table, n/a for a run summary with no numeric count) and the
+spread of each as a percentage of its median, plus
 the step's fastest-vs-slowest repeat-run histogram comparison —
 the step's fastest and slowest runs by ops/sec, their overall
 p50/p99 and the p99 change between them, and a per-op table with
@@ -1494,7 +1496,9 @@ comparison uses, so a noisy step shows which op's latency shape
 moved; a step whose runs are not comparable renders a note naming
 the reason instead of a table. The JSON report carries the same
 per-run values and spread under each step's `repeat` key (`runs`
-and `spread`, the same shapes as the main run's `repeat`), plus
+and `spread`, the same shapes as the main run's `repeat`, each run
+carrying its error count under `errors`, null when the count is
+unknown), plus
 the comparison under each step's `repeat.histogram_comparison`.
 Each step's repeat block also carries a per-op fastest-vs-slowest
 comparison for each op that ran — the op's own fastest and
@@ -2272,6 +2276,25 @@ make test
   table shows only ops/sec and p99, so a step run that got
   faster while failing more reads as a pure win there; a
   repeat run with no numeric count reads n/a on that side.
+  Done in 0.104.0: each per-step repeat runs table carries
+  an Errors column with that run's total, and each JSON
+  step's `repeat.runs` entry carries the same count under
+  `errors`, so a step run that got faster while failing
+  more no longer reads as a pure win there either; a run
+  summary with no numeric count reads n/a (null in JSON),
+  not a fabricated 0, and rendering leaves the result's
+  own summaries untouched.
+  Next: the same total error count in the sweep summary
+  tables themselves — each step carries its per-op counts
+  under `errors_by_op` (since 0.95.0), which sum to a
+  total, but the keyspace, client, value-size, pipeline
+  and mix tables show only ops/sec and p99, so a step that
+  got faster while failing more still reads as a pure win
+  at the top level; a step recorded before 0.95.0, or one
+  whose counts are not all numbers, reads n/a on that
+  side, and with `--repeat` the count is the representative
+  run's, like `errors_by_op` itself, while the per-step
+  repeat table shows every run's.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

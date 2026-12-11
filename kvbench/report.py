@@ -100,6 +100,20 @@ def _workload_dict(workload):
     return doc
 
 
+def _repeat_run_error_count(run):
+    """One repeat run's total error count, or None when unknown.
+
+    A repeat run summary carries its total under ``errors``; a
+    summary with no numeric count — hand-made, or recorded
+    before the total was kept — reads None (n/a in Markdown,
+    null in JSON), not a fabricated 0.
+    """
+    if not isinstance(run, dict):
+        return None
+    errors = run.get("errors")
+    return errors if isinstance(errors, (int, float)) else None
+
+
 def _sweep_entries_with_repeat_comparison(entries):
     """Sweep entries with each repeated step's comparison added.
 
@@ -124,7 +138,11 @@ def _sweep_entries_with_repeat_comparison(entries):
     ``histogram_comparison.per_op`` — one entry per op that ran,
     each the same dict the Markdown per-op sections render, so
     a step where one op's runs swing while the overall winner
-    stays steady still names the op. Entries are
+    stays steady still names the op. Each run under
+    ``repeat.runs`` also carries its total error count under
+    ``errors`` — the same count the Markdown per-step repeat
+    table's Errors column shows, null for a run with no
+    numeric count. Entries are
     copied, so the result's own sweep lists are untouched; a
     step without ``repeat`` runs passes through unchanged.
     """
@@ -136,6 +154,11 @@ def _sweep_entries_with_repeat_comparison(entries):
             continue
         copied = dict(entry)
         copied["repeat"] = dict(repeated)
+        copied["repeat"]["runs"] = [
+            {**run, "errors": _repeat_run_error_count(run)}
+            if isinstance(run, dict) else run
+            for run in repeated["runs"]
+        ]
         comparison = _fastest_slowest_histogram_comparison(
             repeated["runs"])
         comparison["per_op"] = {
@@ -868,7 +891,10 @@ def _sweep_repeat_lines(label, entries):
     shapes as a repeated result's ``repeat_runs`` and
     ``repeat_spread``) — the step's table row already shows the
     medians, so this block shows the runs behind them: one row per
-    run with ops/sec and p99, plus the spread of each as a
+    run with ops/sec, p99 and that run's total error count (an
+    Errors column, n/a for a run with no numeric count, the
+    same count the JSON report carries under the step's
+    ``repeat.runs``), plus the spread of each as a
     percentage of its median, plus the step's fastest-vs-slowest
     repeat-run histogram comparison — the step's own fastest and
     slowest runs by ops/sec, their overall p50/p99 and p99 change,
@@ -922,13 +948,15 @@ def _sweep_repeat_lines(label, entries):
             f"({entry['ops_per_sec']:,.0f} ops/sec, "
             f"p99 {entry['p99_ms']:.3f} ms).",
             "",
-            "| Run | Ops/sec | p99 (ms) |",
-            "| ---: | ---: | ---: |",
+            "| Run | Ops/sec | p99 (ms) | Errors |",
+            "| ---: | ---: | ---: | ---: |",
         ]
         for run in runs:
+            errors = _repeat_run_error_count(run)
+            errors_text = f"{errors:,}" if errors is not None else "n/a"
             lines.append(
                 f"| {run['run']} | {run['ops_per_sec']:,.0f} | "
-                f"{run['p99_ms']:.3f} |"
+                f"{run['p99_ms']:.3f} | {errors_text} |"
             )
         spread = repeated.get("spread")
         if spread:
