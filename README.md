@@ -324,7 +324,8 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 
 # also write a per-second throughput CSV for plotting, with one
 # column per op that ran (set_ops, get_ops, incr_ops, del_ops)
-# carrying that op's ops in each second
+# carrying that op's ops in each second, plus an errors column
+# with that second's failed ops
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -485,7 +486,8 @@ first),
 one row per backend per second with ops, ops/sec, mean and max
 latency, plus one column per operation type that ran
 (`set_ops`, `get_ops`, `incr_ops`, `del_ops`) carrying that op's
-ops in the same second — see below),
+ops in the same second and an `errors` column with that second's
+failed ops — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
 default `~/.kvbench/history.jsonl`), `--show-history` (print the
@@ -1637,12 +1639,19 @@ ops_per_sec,mean_ms,max_ms`, plus one column per operation type
 that ran in any result (`set_ops,get_ops,incr_ops,del_ops`)
 carrying that op's ops in the same second, so per-op throughput
 over time plots directly too; a backend that never ran an op
-counts 0 there. Each row covers exactly one second, so
-`ops_per_sec` is the ops completed in that second; a row with 0 ops
-is a stall second. The file plots directly — ops/sec over time in a
-spreadsheet or with matplotlib — without parsing the Markdown
-report. The CSV is opt-in only; without `--csv` no CSV file is
-written.
+counts 0 there. The last column, `errors`, carries how many ops
+failed in that second — the runner records each failed op's
+completion time alongside the successful ops' — so a stall second
+that was also a failure second does not read as pure slowness in a
+plot; a recorded run with no failures reads 0 in every second,
+while a result built before error times were kept reads `n/a`,
+not a fabricated 0, and errors landing after the last successful
+op (or in a run where nothing succeeded) still get their rows.
+Each row covers exactly one second, so `ops_per_sec` is the ops
+completed in that second; a row with 0 ops is a stall second. The
+file plots directly — ops/sec over time in a spreadsheet or with
+matplotlib — without parsing the Markdown report. The CSV is
+opt-in only; without `--csv` no CSV file is written.
 
 With `--distribution zipfian` the workload section shows the skew
 and the expected hot-set share, and the notes list the measured
@@ -2445,6 +2454,28 @@ make test
   completion times like the per-op completion times and
   carry the per-second count, 0 for a second (or a run
   recorded before error times were kept) with none.
+  Done in 0.111.0: the runner records each failed op's
+  completion time (a whole-batch failure stamps every op
+  in the batch, warmup failures are discarded with the
+  rest of warmup), and the CSV's last column, `errors`,
+  carries that second's failed-op count after the per-op
+  columns so existing column positions do not move; a
+  recorded run with no failures reads a real 0, a result
+  built before error times were kept (or with unusable
+  hand-made times) reads n/a in every row rather than a
+  fabricated 0, and errors after the last successful op
+  — or in a run where nothing succeeded — extend the
+  rows instead of being dropped, so the column sums to
+  the run's error total.
+  Next: the same per-second error counts in the reports'
+  latency-over-time views — the Markdown table and the
+  JSON `time_series` buckets still carry only ops and
+  mean/max latency per second, so a failure second reads
+  as pure slowness there even though the CSV now names
+  it; carry `errors` on each bucket and an Errors column
+  in the table from the same recorded error times, n/a
+  (null in JSON) for a result built before they were
+  kept.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -2956,6 +2987,11 @@ make test
   a row add up to the row's overall ops; a backend that never ran
   an op counts 0 there, and a run whose results carry no per-op
   times keeps the old header exactly. Done in 0.74.0.
+  An `errors` column in the same export: that second's
+  failed-op count, from error completion times the runner
+  records, 0 for a recorded run with no failures and n/a
+  for a result built before error times were kept. Done in
+  0.111.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

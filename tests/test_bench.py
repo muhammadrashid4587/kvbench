@@ -329,6 +329,61 @@ class TestDictBaseline(unittest.TestCase):
         self.assertEqual(set(result.errors_by_op),
                          {"SET", "GET", "INCR"})
 
+    def test_error_times_recorded_per_failure(self):
+        # Every failed op records a completion time, so the
+        # per-second CSV counts sum to the error total; a clean
+        # run records an empty list (a real 0), not None (n/a).
+        class FailingSetClient:
+            def __init__(self):
+                self._inner = DictClient()
+
+            def command(self, *args):
+                if args[0] == "SET":
+                    raise RuntimeError("SET rejected")
+                return self._inner.command(*args)
+
+            def pipeline(self, commands):
+                replies = []
+                for cmd in commands:
+                    try:
+                        replies.append(self.command(*cmd))
+                    except Exception as exc:  # noqa: BLE001
+                        replies.append(exc)
+                return replies
+
+            def close(self):
+                pass
+
+        workload = Workload(ops=200, clients=2, keys=20, value_size=8,
+                            set_weight=50, get_weight=40, incr_weight=10)
+        result = run_workload(FailingSetClient, workload, "flaky")
+        self.assertGreater(result.errors, 0)
+        self.assertEqual(len(result.error_times_s), result.errors)
+        self.assertTrue(all(t >= 0 for t in result.error_times_s))
+        self.assertEqual(sum(result.error_time_series),
+                         result.errors)
+        clean = run_workload(DictClient, workload, "baseline (dict)")
+        self.assertEqual(clean.errors, 0)
+        self.assertEqual(clean.error_times_s, [])
+
+    def test_whole_batch_failure_records_error_times(self):
+        class DeadClient:
+            def command(self, *args):
+                raise ConnectionError("gone")
+
+            def pipeline(self, commands):
+                raise ConnectionError("gone")
+
+            def close(self):
+                pass
+
+        workload = Workload(ops=40, clients=2, keys=20, value_size=8,
+                            pipeline=4)
+        result = run_workload(DeadClient, workload, "dead")
+        self.assertEqual(result.errors, 40)
+        self.assertEqual(len(result.error_times_s), 40)
+        self.assertEqual(sum(result.error_time_series), 40)
+
     def test_client_factory_failure_surfaces(self):
         # A client that cannot connect used to die silently inside the
         # worker thread and produce a 0-op result; the caller must see

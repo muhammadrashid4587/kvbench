@@ -420,25 +420,47 @@ def render_csv(results):
     covers exactly one second, so ``ops_per_sec`` is the ops
     completed in that second; a row with 0 ops is a stall second.
     Results with no time series (built without completion times)
-    contribute no rows. One column per operation type that ran in
-    any result (``set_ops``, ``get_ops``, ``incr_ops``,
-    ``del_ops``) carries that op's ops in the same second, so
-    per-op throughput over time plots directly too; a result that
-    never ran an op counts 0 there, and when no result carries
-    per-op completion times the columns are absent and the header
-    is exactly the old one. The output is plain CSV with a header,
-    so it plots directly (e.g. in a spreadsheet or with
-    matplotlib) without parsing the Markdown report.
+    contribute no rows — unless they carry error completion times,
+    in which case their failure seconds still get rows (0 ops,
+    0.000 mean/max) so an all-failure run is not invisible. One
+    column per operation type that ran in any result
+    (``set_ops``, ``get_ops``, ``incr_ops``, ``del_ops``) carries
+    that op's ops in the same second, so per-op throughput over
+    time plots directly too; a result that never ran an op counts
+    0 there, and when no result carries per-op completion times
+    the columns are absent. The last column, ``errors``, carries
+    how many ops failed in that second, from the error completion
+    times the runner records — appended after the per-op columns
+    so existing column positions do not move. A recorded run with
+    no errors reads 0 in every second; a result built before
+    error times were kept reads ``n/a`` in every row, not a
+    fabricated 0, and a second after the last successful op that
+    holds only errors still gets its row. The output is plain CSV
+    with a header, so it plots directly (e.g. in a spreadsheet or
+    with matplotlib) without parsing the Markdown report.
     """
     ops = [op for op in _CSV_OP_ORDER
            if any(op in result.times_by_op for result in results)]
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(list(_CSV_HEADER) +
-                    [f"{op.lower()}_ops" for op in ops])
+                    [f"{op.lower()}_ops" for op in ops] + ["errors"])
     for result in results:
         per_op = result.per_op_time_series
-        for i, bucket in enumerate(result.time_series):
+        error_counts = result.error_time_series
+        series = result.time_series
+        n_rows = len(series)
+        if error_counts is not None:
+            n_rows = max(n_rows, len(error_counts))
+        for i in range(n_rows):
+            if i < len(series):
+                bucket = series[i]
+            else:
+                # Past the last successful op: only errors land
+                # here, so the second reads as a stall (0 ops)
+                # carrying its failure count.
+                bucket = {"second": i, "ops": 0,
+                          "mean_ms": 0.0, "max_ms": 0.0}
             row = [
                 result.name,
                 bucket["second"],
@@ -450,6 +472,8 @@ def render_csv(results):
             by_op = (per_op[i]["ops_by_op"]
                      if i < len(per_op) else {})
             row += [by_op.get(op, 0) for op in ops]
+            row.append(error_counts[i]
+                       if error_counts is not None else "n/a")
             writer.writerow(row)
     return buf.getvalue()
 

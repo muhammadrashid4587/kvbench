@@ -383,6 +383,43 @@ def per_op_time_series(times_by_op, n_seconds):
     return buckets
 
 
+def error_time_series(error_times_s, n_seconds):
+    """Per-second error counts from error completion times.
+
+    ``error_times_s`` holds one completion time (seconds since the
+    run started) per failed op, like the successful-op times
+    :func:`time_series` buckets. Returns a list of counts, one per
+    second from 0 through at least ``n_seconds - 1`` — extended
+    past it when the last error lands after the last successful
+    op, so a failure second after the successes end is kept
+    instead of dropped. An empty list is a recorded run with no
+    errors and reads 0 in every second. ``None`` — a result built
+    before error times were kept — returns ``None``: the
+    per-second counts are unknown (n/a), not a fabricated 0. A
+    hand-made value that is not a list/tuple of finite numbers
+    likewise returns ``None`` rather than a partial count.
+    """
+    if error_times_s is None:
+        return None
+    if not isinstance(error_times_s, (list, tuple)):
+        return None
+    import math
+
+    seconds = []
+    for t in error_times_s:
+        if isinstance(t, bool) or not isinstance(t, (int, float)) \
+                or not math.isfinite(t):
+            return None
+        seconds.append(max(0, int(t)))
+    n = max(0, n_seconds)
+    if seconds:
+        n = max(n, max(seconds) + 1)
+    counts = [0] * n
+    for second in seconds:
+        counts[second] += 1
+    return counts
+
+
 # Log-spaced bucket upper edges in ms. Latencies above the last edge
 # land in the overflow bucket, whose upper_ms is None.
 HISTOGRAM_EDGES_MS = (

@@ -551,7 +551,8 @@ def build_parser():
     parser.add_argument("--csv", default=None, metavar="PATH",
                         help="also write a per-second throughput CSV "
                         "(backend, second, ops, ops/sec, mean/max "
-                        "latency) for plotting, e.g. timeseries.csv")
+                        "latency, per-op ops, errors) for plotting, "
+                        "e.g. timeseries.csv")
     parser.add_argument("--history", action="store_true",
                         help="record this run in the history file "
                         "(default ~/.kvbench/history.jsonl) so later "

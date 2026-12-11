@@ -17,8 +17,9 @@ import time
 from dataclasses import dataclass, field, replace
 
 from .distribution import ZipfianSampler
-from .stats import attribute_tail, histogram, median, \
-    per_op_time_series, spread_summary, summarize, time_series
+from .stats import attribute_tail, error_time_series, histogram, \
+    median, per_op_time_series, spread_summary, summarize, \
+    time_series
 
 
 def format_duration(seconds):
@@ -281,6 +282,15 @@ class BenchmarkResult:
     # count (successes plus errors), so the SLO gate can cap the
     # error rate per operation type, not just overall.
     errors_by_op: dict = field(default_factory=dict)
+    # Completion time of each failed op, in seconds since the
+    # measured phase started — one entry per error, so the
+    # per-second CSV can carry how many ops failed in each second
+    # next to how many succeeded. ``None`` (the default) means the
+    # result was built before error times were kept: the
+    # per-second counts are unknown and read n/a, not 0. A run
+    # recorded since then carries a list — empty when nothing
+    # failed, which reads a real 0 in every second.
+    error_times_s: list = None
     # Per-key latencies (ns), keyed by the full key string
     # ("kvbench:0", "kvbench:counter:3", ...). Each list holds the
     # same amortized per-op latencies as latencies_ns, split by key,
@@ -551,6 +561,22 @@ class BenchmarkResult:
                                   len(self.time_series))
 
     @property
+    def error_time_series(self):
+        """Per-second error counts, aligned with :attr:`time_series`.
+
+        One count per second of the overall series, extended past
+        its end when errors land after the last successful op (and
+        present even when no op succeeded, so an all-failure run
+        still shows its failure seconds). ``None`` when this
+        result carries no error completion times — built before
+        they were kept, or hand-made unusable — so readers show
+        n/a instead of a fabricated 0; a recorded run with no
+        errors reads 0 in every second.
+        """
+        return error_time_series(self.error_times_s,
+                                 len(self.time_series))
+
+    @property
     def tail_report(self):
         """Tail-latency attribution for this result.
 
@@ -674,6 +700,7 @@ def run_workload(client_factory, workload, name):
     warmup_ops = 0
     errors = 0
     errors_by_op = {}
+    error_times = []
     error_sample = ""
     thread_errors = []
     lock = threading.Lock()
@@ -702,7 +729,7 @@ def run_workload(client_factory, workload, name):
             """Run batches until ``count`` is exhausted or the
             deadline is reached; return (latencies, times,
             times_by_op, by_op, by_key, hot, hot_lat, cold_lat,
-            errors, errors_by_op, sample, ops_run).
+            errors, errors_by_op, error_times, sample, ops_run).
 
             With ``collect`` False this is a warmup phase: batches
             still run against the backend, but no latencies, times,
@@ -721,6 +748,7 @@ def run_workload(client_factory, workload, name):
             local_cold_lat = []
             local_errors = 0
             local_errors_by_op = {}
+            local_error_times = []
             local_sample = ""
             done = 0
             # ``remaining`` is None in duration mode and in warmup:
@@ -783,6 +811,12 @@ def run_workload(client_factory, workload, name):
                     done += batch_size
                     if collect:
                         local_errors += batch_size
+                        # The whole batch failed at once: every op
+                        # in it shares this completion time, like
+                        # a successful batch shares its end time.
+                        local_error_times.extend(
+                            [time.perf_counter() - time_base]
+                            * batch_size)
                         for cmd in batch:
                             local_errors_by_op[cmd[0]] = \
                                 local_errors_by_op.get(cmd[0], 0) + 1
@@ -806,6 +840,7 @@ def run_workload(client_factory, workload, name):
                     if isinstance(reply, Exception):
                         if collect:
                             local_errors += 1
+                            local_error_times.append(end_s)
                             local_errors_by_op[cmd[0]] = \
                                 local_errors_by_op.get(cmd[0], 0) + 1
                             if not local_sample:
@@ -831,13 +866,13 @@ def run_workload(client_factory, workload, name):
             return (local_lat, local_times, local_times_by_op,
                     local_by_op, local_by_key,
                     local_hot, local_hot_lat, local_cold_lat,
-                    local_errors, local_errors_by_op, local_sample,
-                    done)
+                    local_errors, local_errors_by_op,
+                    local_error_times, local_sample, done)
 
         try:
             local_warmup = 0
             if warmup_deadline is not None:
-                (_, _, _, _, _, _, _, _, _, _, _, local_warmup) = \
+                (_, _, _, _, _, _, _, _, _, _, _, _, local_warmup) = \
                     run_phase(
                     None, warmup_deadline, collect=False, time_base=start)
                 # Re-seed so the measured phase draws the same keys
@@ -845,7 +880,8 @@ def run_workload(client_factory, workload, name):
                 rng = random.Random(workload.seed + thread_index)
             (local_lat, local_times, local_times_by_op, local_by_op,
              local_by_key, local_hot, local_hot_lat, local_cold_lat,
-             local_errors, local_errors_by_op, local_sample, _) = \
+             local_errors, local_errors_by_op, local_error_times,
+             local_sample, _) = \
                 run_phase(
                 op_count, deadline, collect=True,
                 time_base=measure_start)
@@ -869,6 +905,7 @@ def run_workload(client_factory, workload, name):
             hot_ops += local_hot
             warmup_ops += local_warmup
             errors += local_errors
+            error_times.extend(local_error_times)
             for op, count in local_errors_by_op.items():
                 errors_by_op[op] = errors_by_op.get(op, 0) + count
             if local_sample and not error_sample:
@@ -909,6 +946,7 @@ def run_workload(client_factory, workload, name):
         times_by_op=times_by_op,
         latencies_by_op=latencies_by_op,
         errors_by_op=errors_by_op,
+        error_times_s=error_times,
         latencies_by_key=latencies_by_key,
         latencies_by_client=latencies_by_client,
         hot_latencies_ns=hot_latencies,

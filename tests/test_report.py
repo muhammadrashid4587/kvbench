@@ -296,9 +296,12 @@ class TestReport(unittest.TestCase):
         )
         text = render_csv([first, second])
         self.assertTrue(text.startswith(
-            "backend,second,ops,ops_per_sec,mean_ms,max_ms\r\n"))
+            "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
+            "errors\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(len(rows), 2)
+        # Built without error times (old data): n/a, not 0.
+        self.assertEqual([r["errors"] for r in rows], ["n/a", "n/a"])
         self.assertEqual(rows[0]["backend"], "cinder")
         self.assertEqual(rows[1]["backend"], "baseline (dict)")
         self.assertEqual(rows[1]["mean_ms"], "0.500")
@@ -349,11 +352,86 @@ class TestReport(unittest.TestCase):
         text = render_csv([with_times, without_times])
         self.assertTrue(text.startswith(
             "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
-            "set_ops,get_ops\r\n"))
+            "set_ops,get_ops,errors\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[1]["set_ops"], "0")
         self.assertEqual(rows[1]["get_ops"], "0")
+
+    def test_csv_errors_per_second(self):
+        # Errors bucket by their completion second next to the
+        # successful ops, including a stall second that was also
+        # a failure second; the counts sum to the run total.
+        result = BenchmarkResult(
+            name="cinder", ops=6, elapsed_s=2.5, errors=3,
+            latencies_ns=[1_000_000, 2_000_000, 4_000_000],
+            times_s=[0.2, 0.9, 2.3],
+            error_times_s=[0.5, 1.1, 1.8],
+        )
+        rows = list(csv.DictReader(io.StringIO(render_csv([result]))))
+        self.assertEqual([r["errors"] for r in rows], ["1", "2", "0"])
+        self.assertEqual(rows[1]["ops"], "0")  # stall + failures
+        self.assertEqual(sum(int(r["errors"]) for r in rows), 3)
+
+    def test_csv_errors_zero_when_recorded_none(self):
+        # A recorded run with no failures reads a real 0, told
+        # apart from old data's n/a.
+        result = BenchmarkResult(
+            name="cinder", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            error_times_s=[],
+        )
+        rows = list(csv.DictReader(io.StringIO(render_csv([result]))))
+        self.assertEqual(rows[0]["errors"], "0")
+
+    def test_csv_errors_na_for_old_data_mixed_backends(self):
+        # One backend recorded error times, the other predates
+        # them: counts for the first, n/a for the second.
+        recorded = BenchmarkResult(
+            name="cinder", ops=2, elapsed_s=0.5, errors=1,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            error_times_s=[0.2],
+        )
+        old = BenchmarkResult(
+            name="baseline (dict)", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[500_000], times_s=[0.1],
+        )
+        rows = list(csv.DictReader(
+            io.StringIO(render_csv([recorded, old]))))
+        self.assertEqual(rows[0]["errors"], "1")
+        self.assertEqual(rows[1]["errors"], "n/a")
+
+    def test_csv_errors_after_last_success_and_all_failure(self):
+        # Errors past the last successful op extend the rows
+        # instead of being dropped; a run where nothing succeeded
+        # still shows its failure seconds.
+        late = BenchmarkResult(
+            name="cinder", ops=3, elapsed_s=3.5, errors=2,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            error_times_s=[2.2, 2.9],
+        )
+        rows = list(csv.DictReader(io.StringIO(render_csv([late]))))
+        self.assertEqual(
+            [(r["second"], r["ops"], r["errors"]) for r in rows],
+            [("0", "1", "0"), ("1", "0", "0"), ("2", "0", "2")])
+        dead = BenchmarkResult(
+            name="dead", ops=2, elapsed_s=1.5, errors=2,
+            error_times_s=[0.3, 1.4],
+        )
+        rows = list(csv.DictReader(io.StringIO(render_csv([dead]))))
+        self.assertEqual(
+            [(r["second"], r["ops"], r["mean_ms"], r["errors"])
+             for r in rows],
+            [("0", "0", "0.000", "1"), ("1", "0", "0.000", "1")])
+
+    def test_csv_errors_na_for_unusable_times(self):
+        result = BenchmarkResult(
+            name="cinder", ops=1, elapsed_s=0.5, errors=1,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            error_times_s=["soon"],
+        )
+        rows = list(csv.DictReader(io.StringIO(render_csv([result]))))
+        self.assertEqual(rows[0]["errors"], "n/a")
 
     def test_write_csv_round_trip(self):
         import os

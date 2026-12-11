@@ -2,8 +2,8 @@
 
 import unittest
 
-from kvbench.stats import histogram, percentile, per_op_time_series, \
-    summarize, time_series
+from kvbench.stats import error_time_series, histogram, percentile, \
+    per_op_time_series, summarize, time_series
 
 
 class TestPercentile(unittest.TestCase):
@@ -123,6 +123,32 @@ class TestPerOpTimeSeries(unittest.TestCase):
                           {"second": 1, "ops_by_op": {}}])
         self.assertEqual(per_op_time_series({"SET": []}, 1),
                          [{"second": 0, "ops_by_op": {}}])
+
+
+class TestErrorTimeSeries(unittest.TestCase):
+    def test_known_times(self):
+        # Two errors in second 0, one in second 2: second 1 reads
+        # a real 0, and the counts line up with a 3-second series.
+        self.assertEqual(error_time_series([0.2, 0.9, 2.3], 3),
+                         [2, 0, 1])
+
+    def test_recorded_no_errors_reads_zero(self):
+        self.assertEqual(error_time_series([], 3), [0, 0, 0])
+        self.assertEqual(error_time_series([], 0), [])
+
+    def test_unknown_reads_none_not_zero(self):
+        # None = built before error times were kept: unknown.
+        self.assertIsNone(error_time_series(None, 3))
+
+    def test_extends_past_successful_seconds(self):
+        # An error after the last successful op keeps its second.
+        self.assertEqual(error_time_series([4.1], 2), [0, 0, 0, 0, 1])
+        self.assertEqual(error_time_series([0.1], 0), [1])
+
+    def test_unusable_reads_none(self):
+        for bad in ("soon", 3, [0.1, "x"], [float("nan")],
+                    [float("inf")], [True], [None]):
+            self.assertIsNone(error_time_series(bad, 2), bad)
 
 
 if __name__ == "__main__":

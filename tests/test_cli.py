@@ -954,6 +954,10 @@ class TestCsvRun(unittest.TestCase):
                                  rows[0]["ops"])
                 self.assertEqual(sum(int(r["ops"]) for r in rows), 200)
                 self.assertGreater(float(rows[0]["mean_ms"]), 0)
+                # A live run records error times: a clean run
+                # reads a real 0, not n/a.
+                self.assertEqual(
+                    sum(int(r["errors"]) for r in rows), 0)
         finally:
             server.shutdown()
             server.server_close()
