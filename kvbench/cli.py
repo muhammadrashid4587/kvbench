@@ -132,8 +132,8 @@ from .history import DEFAULT_HISTORY_FILE, export_history, \
     format_trend, import_history, load_history, \
     prune_history, record_run, write_best_worst, \
     write_best_worst_json, write_trend, write_trend_json
-from .report import _workload_dict, render_csv, write_csv, write_json, \
-    write_report
+from .report import _fmt_error_count, _sweep_step_total_error_count, \
+    _workload_dict, render_csv, write_csv, write_json, write_report
 from .resp import RespClient, RespError
 from .slo import evaluate_slo, format_slo_verdict, load_slo_preset
 
@@ -162,6 +162,32 @@ def _redact_command_line(argv):
         else:
             out.append(arg)
     return " ".join(out)
+
+
+def _sweep_step_line(label, entry, repeat=1):
+    """One sweep step's stdout line: ops/sec, p99 and total errors.
+
+    E.g. ``  sweep 1,000 keys: 12,345 ops/sec, p99 0.123 ms,
+    errors 0``. The error total is the step's per-op counts
+    summed by the same helper the Markdown sweep summary table
+    and the JSON step's ``errors`` use, formatted by the same
+    helper, so the terminal line cannot disagree with the
+    reports and a step that got faster while failing more does
+    not read as a pure win on stdout either. A step with no
+    usable counts (no ``errors_by_op``, or counts that are not
+    all numbers) reads n/a, not a fabricated 0; an empty count
+    mapping is a step that failed nothing, so 0. With
+    ``--repeat`` above 1 the ops/sec and p99 are medians over
+    the runs and say so before the error total, which is the
+    representative run's — like ``errors_by_op`` itself and
+    the reports' total — not a median.
+    """
+    median_note = (f" (median of {repeat} runs)"
+                   if repeat > 1 else "")
+    errors = _fmt_error_count(_sweep_step_total_error_count(entry))
+    return (f"  {label}: {entry['ops_per_sec']:,.0f} ops/sec, "
+            f"p99 {entry['p99_ms']:.3f} ms{median_note}, "
+            f"errors {errors}")
 
 
 def json_path_for(output_path, json_arg):
@@ -1066,11 +1092,8 @@ def main(argv=None):
         result.sweep = run_keyspace_sweep(factory, workload, sweep_sizes,
                                           args.repeat)
         for entry in result.sweep:
-            print(f"  sweep {entry['keys']:,} keys: "
-                  f"{entry['ops_per_sec']:,.0f} ops/sec, "
-                  f"p99 {entry['p99_ms']:.3f} ms"
-                  + (f" (median of {args.repeat} runs)"
-                     if args.repeat > 1 else ""))
+            print(_sweep_step_line(
+                f"sweep {entry['keys']:,} keys", entry, args.repeat))
         if len(result.sweep) < len(sweep_sizes):
             print(f"kvbench: keyspace sweep on {result.name} stopped "
                   f"after {len(result.sweep)} of {len(sweep_sizes)} "
@@ -1093,11 +1116,9 @@ def main(argv=None):
         result.client_sweep = run_client_sweep(
             factory, workload, client_counts, args.repeat)
         for entry in result.client_sweep:
-            print(f"  client sweep {entry['clients']} clients: "
-                  f"{entry['ops_per_sec']:,.0f} ops/sec, "
-                  f"p99 {entry['p99_ms']:.3f} ms"
-                  + (f" (median of {args.repeat} runs)"
-                     if args.repeat > 1 else ""))
+            print(_sweep_step_line(
+                f"client sweep {entry['clients']} clients", entry,
+                args.repeat))
         if len(result.client_sweep) < len(client_counts):
             print(f"kvbench: client sweep on {result.name} stopped "
                   f"after {len(result.client_sweep)} of "
@@ -1121,11 +1142,9 @@ def main(argv=None):
         result.value_sweep = run_value_size_sweep(
             factory, workload, value_sizes, args.repeat)
         for entry in result.value_sweep:
-            print(f"  value-size sweep {entry['value_size']:,} bytes: "
-                  f"{entry['ops_per_sec']:,.0f} ops/sec, "
-                  f"p99 {entry['p99_ms']:.3f} ms"
-                  + (f" (median of {args.repeat} runs)"
-                     if args.repeat > 1 else ""))
+            print(_sweep_step_line(
+                f"value-size sweep {entry['value_size']:,} bytes",
+                entry, args.repeat))
         if len(result.value_sweep) < len(value_sizes):
             print(f"kvbench: value-size sweep on {result.name} stopped "
                   f"after {len(result.value_sweep)} of "
@@ -1149,11 +1168,9 @@ def main(argv=None):
         result.pipeline_sweep = run_pipeline_sweep(
             factory, workload, pipeline_depths, args.repeat)
         for entry in result.pipeline_sweep:
-            print(f"  pipeline sweep {entry['pipeline']} commands: "
-                  f"{entry['ops_per_sec']:,.0f} ops/sec, "
-                  f"p99 {entry['p99_ms']:.3f} ms"
-                  + (f" (median of {args.repeat} runs)"
-                     if args.repeat > 1 else ""))
+            print(_sweep_step_line(
+                f"pipeline sweep {entry['pipeline']} commands", entry,
+                args.repeat))
         if len(result.pipeline_sweep) < len(pipeline_depths):
             print(f"kvbench: pipeline sweep on {result.name} stopped "
                   f"after {len(result.pipeline_sweep)} of "
@@ -1177,11 +1194,9 @@ def main(argv=None):
         result.mix_sweep = run_mix_sweep(
             factory, workload, mix_ratios, args.repeat)
         for entry in result.mix_sweep:
-            print(f"  mix sweep {entry['mix']} read:write: "
-                  f"{entry['ops_per_sec']:,.0f} ops/sec, "
-                  f"p99 {entry['p99_ms']:.3f} ms"
-                  + (f" (median of {args.repeat} runs)"
-                     if args.repeat > 1 else ""))
+            print(_sweep_step_line(
+                f"mix sweep {entry['mix']} read:write", entry,
+                args.repeat))
         if len(result.mix_sweep) < len(mix_ratios):
             print(f"kvbench: mix sweep on {result.name} stopped "
                   f"after {len(result.mix_sweep)} of "

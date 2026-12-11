@@ -5,7 +5,9 @@ server, so ``main()`` runs the same workload against two targets and
 both rows land in the report.
 """
 
+import contextlib
 import csv
+import io
 import json
 import os
 import socketserver
@@ -16,7 +18,7 @@ import unittest
 from kvbench.cli import MIX_PRESETS, _parse_client_sweep, _parse_duration, \
     _parse_host_port, _parse_keyspace_sweep, _parse_mix, \
     _parse_mix_sweep, _parse_pipeline_sweep, _parse_value_size_sweep, \
-    _redact_command_line, build_parser, main
+    _redact_command_line, _sweep_step_line, build_parser, main
 
 
 class _FakeRespHandler(socketserver.StreamRequestHandler):
@@ -328,6 +330,98 @@ class TestSweepFlag(unittest.TestCase):
         args = build_parser().parse_args(
             ["--sweep-keyspace", "100,1000"])
         self.assertEqual(args.sweep_keyspace, "100,1000")
+
+
+class TestSweepStepLine(unittest.TestCase):
+    def test_line_carries_total_errors(self):
+        # The per-step stdout line carries the step's total
+        # error count — its per-op counts summed, the same
+        # total the Markdown sweep summary table and the JSON
+        # step's errors carry — grouped like the table's, so a
+        # terminal-only step that got faster while failing
+        # more does not read as a pure win there. An empty
+        # count mapping is a step that failed nothing, so 0.
+        entry = {"ops_per_sec": 12_345.6, "p99_ms": 0.1234,
+                 "errors_by_op": {"GET": 1_200, "SET": 34}}
+        self.assertEqual(
+            _sweep_step_line("sweep 1,000 keys", entry),
+            "  sweep 1,000 keys: 12,346 ops/sec, p99 0.123 ms, "
+            "errors 1,234")
+        entry["errors_by_op"] = {}
+        self.assertTrue(
+            _sweep_step_line("sweep 1,000 keys", entry)
+            .endswith(", errors 0"))
+
+    def test_line_missing_errors_is_na(self):
+        # A step with no usable counts — none recorded, a
+        # count mapping that is not a mapping, or a count
+        # that is not a number (a bool included) — reads n/a,
+        # not a fabricated 0, and formatting leaves the entry
+        # untouched.
+        for errors_by_op in (None, "many", {"GET": "many"},
+                             {"GET": True}):
+            entry = {"ops_per_sec": 100.0, "p99_ms": 0.5}
+            if errors_by_op is not None:
+                entry["errors_by_op"] = errors_by_op
+            self.assertEqual(
+                _sweep_step_line("client sweep 4 clients", entry),
+                "  client sweep 4 clients: 100 ops/sec, "
+                "p99 0.500 ms, errors n/a")
+            self.assertEqual(entry.get("errors_by_op"), errors_by_op)
+
+    def test_line_repeat_median_note_before_errors(self):
+        # With --repeat the ops/sec and p99 are medians and
+        # say so; the error total after the note is the
+        # representative run's, not a median.
+        entry = {"ops_per_sec": 100.0, "p99_ms": 0.5,
+                 "errors_by_op": {"GET": 3}}
+        self.assertEqual(
+            _sweep_step_line("mix sweep 50:50 read:write", entry, 3),
+            "  mix sweep 50:50 read:write: 100 ops/sec, "
+            "p99 0.500 ms (median of 3 runs), errors 3")
+
+    def test_all_sweep_lines_carry_errors(self):
+        # One run sweeping every kind prints an errors total
+        # on each per-step line, matching the JSON steps'
+        # totals (0 against the fake server).
+        server = _start_server()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                output = os.path.join(tmp, "report.md")
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    code = main([
+                        "--host", "127.0.0.1",
+                        "--port", str(server.server_address[1]),
+                        "--ops", "50", "--clients", "1",
+                        "--sweep-keyspace", "10",
+                        "--sweep-clients", "1",
+                        "--sweep-value-size", "8",
+                        "--sweep-pipeline", "1",
+                        "--sweep-mix", "50:50",
+                        "--output", output,
+                    ])
+                self.assertEqual(code, 0)
+                text = stdout.getvalue()
+                for label in (r"sweep 10 keys",
+                              r"client sweep 1 clients",
+                              r"value-size sweep 8 bytes",
+                              r"pipeline sweep 1 commands",
+                              r"mix sweep 50:50 read:write"):
+                    self.assertRegex(
+                        text,
+                        rf"(?m)^  {label}: [\d,]+ ops/sec, "
+                        rf"p99 [\d.]+ ms, errors 0$")
+                with open(os.path.join(tmp, "report.json"),
+                          encoding="utf-8") as f:
+                    result = json.load(f)["results"][0]
+                for key in ("keyspace_sweep", "client_sweep",
+                            "value_size_sweep", "pipeline_sweep",
+                            "mix_sweep"):
+                    self.assertEqual(result[key][0]["errors"], 0, key)
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 class TestSweepRun(unittest.TestCase):

@@ -97,10 +97,13 @@ C. Pure Python 3 standard library, no dependencies.
   Each sweep summary table also carries the step's total error
   count (an Errors column, its per-op counts summed; the same
   total under `errors` on the step in JSON, n/a/null for a step
-  with no usable counts), so a step that got faster while
-  failing more does not read as a pure win; with `--repeat`
-  the count is the representative run's, while the per-step
-  repeat table shows every run's.
+  with no usable counts), and each per-step line printed to
+  stdout during a sweep carries it too (`errors N`, n/a for a
+  step with no usable counts), so a step that got faster while
+  failing more does not read as a pure win in the reports or
+  on the terminal; with `--repeat` the count is the
+  representative run's, while the per-step repeat table shows
+  every run's.
   When the tail is high the reports attribute it: slow ops (at or
   above the overall p99) are broken down by operation type, by
   client, by hot vs cold keys, and by second, and the finding
@@ -2395,6 +2398,28 @@ make test
   p99, so a terminal-only sweep step that got faster
   while failing more still reads as a pure win there;
   a step with no usable counts reads n/a on that line.
+  Done in 0.109.0: every per-step sweep line printed to
+  stdout (keyspace, client, value-size, pipeline and
+  mix) carries `errors N` after the ops/sec and p99,
+  summed from the step's per-op counts by the same
+  helper the Markdown sweep summary table and the JSON
+  step's `errors` use and formatted by the same helper,
+  so the terminal line cannot disagree with the
+  reports; a step with no usable counts reads n/a, not
+  a fabricated 0, an empty count mapping reads 0, and
+  with `--repeat` the median note stays on the ops/sec
+  and p99, before the total, which is the
+  representative run's like the reports', not a median.
+  Next: the raw total error count in the SLO views —
+  each SLO entry and its Markdown table and CLI verdict
+  line show the error rate against its limit but not
+  how many errors that rate was, so 1 error in 10 ops
+  and 1,000 in 10,000 read the same there; carry each
+  backend's (and breaching op's) total under `errors`
+  in JSON, an Errors column in the Markdown table and
+  `errors N` on the verdict line, n/a for an entry
+  built before the total was kept, without changing
+  the gate, which still judges the rate alone.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
