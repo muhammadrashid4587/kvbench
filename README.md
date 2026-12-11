@@ -757,7 +757,10 @@ latency histograms from the latest run that recorded it, drawn
 with the same shared helper as the latest run's block, and the
 step's first-to-last per-op histogram comparison — each op's
 p50/p99 in the first and last runs that recorded the step, the
-p99 change, and the bucket drift, built from the same shared
+p99 change, and the bucket drift, plus an Errors column per
+side when the steps carry per-op error counts (steps recorded
+since 0.95.0 do — a step recorded before that reads n/a on its
+side), built from the same shared
 sweep-step rows the best/worst view already uses, and the first
 run's per-op histogram block next to the comparison table,
 drawn with the same shared helper as the latest run's block, so
@@ -835,8 +838,8 @@ histograms from the latest run that recorded it (or a note under
 `notes` naming why there are none), and the step's first-to-last
 per-op histogram comparison under `histogram_comparison` (each
 op's p50/p99 in the first and last runs that recorded the step,
-the p99 change, and the bucket drift, or a note naming why there
-is none), and the first run's per-op histograms under
+the p99 change, and the bucket drift, plus each side's per-op
+error count, or a note naming why there is none), and the first run's per-op histograms under
 `first_histograms_by_op` — the same shapes the Markdown chart
 draws next to the comparison table, present exactly when the
 chart shows a first-run block — and the same pick per operation
@@ -917,7 +920,10 @@ overall pick, so a step that slowed down in the run that won
 overall still shows its own shape. Each step's section ends
 with a per-op histogram comparison between its best and worst
 runs — each op's p50 and p99 in the two steps, the p99 change,
-and the bucket drift — built from the same shared rows as the
+and the bucket drift, plus an Errors column per side when the
+steps carry per-op error counts (steps recorded since 0.95.0
+do — a step recorded before that reads n/a on its side) —
+built from the same shared rows as the
 overall comparison, so a p99 move in a step shows how each
 op's latency shape moved — followed by the same table per
 operation type that ran in the step: each op's own best and
@@ -1107,7 +1113,10 @@ every attempt in the step still gets a row, with 0 ops/sec,
 n/a p99 and its error count); each step's row also
 carries a per-op histogram comparison for that step — each op's
 p50 and p99 in the previous and current runs' steps, the p99
-change, and the bucket drift, read off the steps' per-op
+change, and the bucket drift, with an Errors column per side
+when the steps carry per-op error counts (steps recorded since
+0.95.0 do — a step recorded before that reads n/a on its side),
+read off the steps' per-op
 histograms (the p50/p99 are bucket upper edges, since a step
 carries no per-op percentile fields) — under
 `per_op_histogram_comparison` on the row in JSON and as a table
@@ -2109,7 +2118,26 @@ make test
   Next: the same per-op error counts in the sweep-step
   every-op histogram comparison tables, which are built
   from the steps' histogram buckets rather than the
-  per-op delta rows and still show no error counts.
+  per-op delta rows and still show no error counts. Done
+  in 0.98.0: the sweep-step every-op histogram comparison
+  rows carry `errors_from` and `errors_to` from the steps'
+  own per-op numbers — the same counts the step's per-op
+  delta table shows, so the two tables cannot disagree —
+  in the `--compare`, `--trend` and `--best-worst` views,
+  in both Markdown and JSON, so a shape move that came
+  with failures reads as one; a step recorded before
+  0.95.0 carries no counts and reads n/a on that side, and
+  an op that failed every attempt on both sides has no
+  histogram and still has no row there, like the
+  whole-run tables. The per-op best/worst comparison for
+  one op in a step carries them too, from the same shared
+  helper. The whole-run trend, best/worst and repeat
+  histogram comparison rows still carry none.
+  Next: the same per-op error counts in the repeat
+  fastest-vs-slowest histogram comparison rows — the
+  per-op delta tables there carry them since 0.96.0, but
+  the histogram comparison rows built from the runs'
+  histogram buckets still show no error counts.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

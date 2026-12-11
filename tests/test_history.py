@@ -1362,7 +1362,8 @@ class TestSweepStepTrendComparison(unittest.TestCase):
                      get_count=400, keys=100, clients=None,
                      value_size=None, pipeline=None, mix=None,
                      histograms="real", p99_ms=0.020,
-                     set_buckets=None, get_buckets=None):
+                     set_buckets=None, get_buckets=None,
+                     errors_by_op=None):
         # One recorded run whose sweep step(s) carry per-op
         # histograms: SET set_count samples and GET get_count
         # samples, all in the <= 0.1 ms bucket. ``histograms``
@@ -1377,6 +1378,8 @@ class TestSweepStepTrendComparison(unittest.TestCase):
         step = {"keys": keys, "ops": 1000,
                 "ops_per_sec": ops_per_sec,
                 "mean_ms": 0.020, "p99_ms": p99_ms}
+        if errors_by_op is not None:
+            step["errors_by_op"] = errors_by_op
         if histograms == "real":
             step["histograms_by_op"] = {
                 "SET": set_buckets or [
@@ -1468,6 +1471,30 @@ class TestSweepStepTrendComparison(unittest.TestCase):
                          "<= 0.1 ms")
         self.assertEqual(rows["GET"]["p99_change_pct"], 0.0)
         self.assertEqual(rows["GET"]["bucket_drift_pp"], 0.0)
+
+    def test_step_trend_comparison_carries_error_counts(self):
+        # The step's first-to-last histogram comparison rows
+        # carry each side's per-op error count — SET failed 2
+        # in the last run and 1 in the first, GET none on
+        # either side — in both the trend JSON and the Markdown
+        # table, from the same rows.
+        entries = [
+            self._step_record(40000.0, errors_by_op={"SET": 1}),
+            self._step_record(60000.0, errors_by_op={"SET": 2}),
+        ]
+        step = trend_comparison(entries)["backends"][0][
+            "sweep_trends"][0]
+        rows = {row["op"]: row for row in
+                step["histogram_comparison"]["rows"]}
+        self.assertEqual(rows["SET"]["errors_from"], 1)
+        self.assertEqual(rows["SET"]["errors_to"], 2)
+        self.assertEqual(rows["GET"]["errors_from"], 0)
+        self.assertEqual(rows["GET"]["errors_to"], 0)
+        text = format_trend(entries)
+        self.assertIn("| Errors first | Errors last |", text)
+        self.assertIn(
+            "| SET | 0.100 | 0.100 | 0.100 | 0.100 | +0.0% | "
+            "+0.0 pp (<= 0.1 ms) | 1 | 2 |", text)
 
     def test_step_trend_comparison_all_five_kinds(self):
         # Every sweep kind's trend section carries its own
@@ -4890,7 +4917,8 @@ class TestBestWorstSweepSteps(unittest.TestCase):
                      get_count=400, keys=100, clients=None,
                      value_size=None, pipeline=None, mix=None,
                      histograms="real", p99_ms=0.020,
-                     set_buckets=None, get_buckets=None):
+                     set_buckets=None, get_buckets=None,
+                     errors_by_op=None):
         # One recorded run whose sweep step(s) carry per-op
         # histograms: SET set_count samples and GET get_count
         # samples, all in the <= 0.1 ms bucket. ``histograms``
@@ -4905,6 +4933,8 @@ class TestBestWorstSweepSteps(unittest.TestCase):
         step = {"keys": keys, "ops": 1000,
                 "ops_per_sec": ops_per_sec,
                 "mean_ms": 0.020, "p99_ms": p99_ms}
+        if errors_by_op is not None:
+            step["errors_by_op"] = errors_by_op
         if histograms == "real":
             step["histograms_by_op"] = {
                 "SET": set_buckets or [
@@ -4991,6 +5021,37 @@ class TestBestWorstSweepSteps(unittest.TestCase):
         self.assertIn(
             "| GET | 0.100 | 0.100 | 0.100 | 0.100 | +0.0% | "
             "+0.0 pp (<= 0.1 ms) |", text)
+
+    def test_step_histogram_comparison_carries_error_counts(self):
+        # The step's best-vs-worst histogram comparison rows
+        # carry each side's per-op error count — SET failed 2
+        # in the best run and 1 in the worst, GET none on
+        # either side — in both the best/worst JSON and the
+        # Markdown table, from the same rows — and the per-op
+        # section's own comparison for SET carries them too,
+        # since it is built from the same shared helper.
+        entries = [
+            self._step_record(40000.0, errors_by_op={"SET": 1}),
+            self._step_record(60000.0, errors_by_op={"SET": 2}),
+        ]
+        step = best_worst_comparison(entries)["backends"][0][
+            "sweeps"][0]
+        rows = {row["op"]: row for row in
+                step["histogram_comparison"]["rows"]}
+        self.assertEqual(rows["SET"]["errors_from"], 1)
+        self.assertEqual(rows["SET"]["errors_to"], 2)
+        self.assertEqual(rows["GET"]["errors_from"], 0)
+        self.assertEqual(rows["GET"]["errors_to"], 0)
+        per_op_rows = {row["op"]: row for row in
+                       step["per_op"]["SET"]["histogram_comparison"]
+                       ["rows"]}
+        self.assertEqual(per_op_rows["SET"]["errors_from"], 1)
+        self.assertEqual(per_op_rows["SET"]["errors_to"], 2)
+        text = format_best_worst(entries)
+        self.assertIn("| Errors worst | Errors best |", text)
+        self.assertIn(
+            "| SET | 0.100 | 0.100 | 0.100 | 0.100 | +0.0% | "
+            "+0.0 pp (<= 0.1 ms) | 1 | 2 |", text)
 
     def test_step_histogram_comparison_single_run_has_note(self):
         # One run of a step is both its best and its worst, so

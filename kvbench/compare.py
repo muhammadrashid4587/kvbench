@@ -48,10 +48,10 @@ import os
 from datetime import datetime, timezone
 
 from .history import (_WORKLOAD_KEYS, _sweep_step_histograms,
+                      _sweep_step_histogram_comparison_rows,
                       _sweep_step_op_numbers, _sweep_step_per_op,
                       load_history)
-from .report import (_bucket_drift, _histogram_comparison_rows_from,
-                     _histograms_or_none)
+from .report import (_bucket_drift, _histograms_or_none)
 
 
 def _parse_history_selector(selector):
@@ -459,10 +459,12 @@ def _sweep_step_histogram_comparison(current_step, baseline_step,
     the same step value in the two runs; ``step_value`` names
     the step in the notes. Returns a JSON-serializable dict
     with ``"from": "prev"`` and ``"to": "now"``: ``rows`` is
-    the shared :func:`_histogram_comparison_rows_from` table —
-    each op's p50/p99 in the previous and current runs' steps,
-    the p99 change, and the bucket drift — with ``notes`` empty
-    and ``percentiles_from_histograms`` True, or ``rows`` None
+    the shared :func:`_sweep_step_histogram_comparison_rows`
+    table — each op's p50/p99 in the previous and current runs'
+    steps, the p99 change, and the bucket drift — plus each
+    side's per-op error count, so a shape move that came with
+    failures reads as one — with ``notes`` empty and
+    ``percentiles_from_histograms`` True, or ``rows`` None
     and ``notes`` naming why there is no comparison: one of
     the steps carries no per-op histograms, recorded no per-op
     latencies, or carries malformed histograms. The p50/p99 in
@@ -506,10 +508,9 @@ def _sweep_step_histogram_comparison(current_step, baseline_step,
     return {
         "from": "prev",
         "to": "now",
-        "rows": _histogram_comparison_rows_from(
+        "rows": _sweep_step_histogram_comparison_rows(
             cleaned["prev"], cleaned["now"],
-            _sweep_step_per_op(cleaned["prev"]),
-            _sweep_step_per_op(cleaned["now"])),
+            baseline_step, current_step),
         "notes": [],
         "percentiles_from_histograms": True,
         "prev_histograms_by_op": cleaned["prev"],

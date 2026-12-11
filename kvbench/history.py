@@ -2358,6 +2358,42 @@ def _sweep_step_op_numbers(step, timestamp):
     return numbers or None
 
 
+def _sweep_step_histogram_comparison_rows(from_clean, to_clean,
+                                          from_step, to_step):
+    """Per-op histogram comparison rows for two sweep steps, with error counts.
+
+    The shared :func:`_histogram_comparison_rows_from` table — each
+    op's p50/p99 on both sides, the p99 change, and the bucket drift —
+    plus each side's per-op error count (``errors_from`` for the
+    ``from`` side, ``errors_to`` for the ``to`` side) from the steps'
+    own per-op numbers (see :func:`_sweep_step_op_numbers`), so a
+    shape move that came with failures reads as one — the same
+    counts the step's per-op delta table shows, so the two tables
+    cannot disagree. A side recorded before 0.95.0 carries no
+    ``errors_by_op`` and reads None, not 0: the count is unknown,
+    not zero, and the shared Markdown table shows n/a for it. An
+    op that failed every attempt on both sides has a histogram on
+    neither, so it has no row here — it is named only in the
+    step's per-op delta table, like the whole-run tables since
+    0.94.0; an op that failed every attempt on one side still
+    gets a row from the other side's histogram, carrying its
+    error count. The compare, trend and best/worst sweep-step
+    comparisons all build from this one helper, so the three
+    views cannot disagree.
+    """
+    rows = _histogram_comparison_rows_from(
+        from_clean, to_clean,
+        _sweep_step_per_op(from_clean), _sweep_step_per_op(to_clean))
+    from_numbers = _sweep_step_op_numbers(from_step, "")
+    to_numbers = _sweep_step_op_numbers(to_step, "")
+    for row in rows:
+        row["errors_from"] = (
+            (from_numbers or {}).get(row["op"]) or {}).get("errors")
+        row["errors_to"] = (
+            (to_numbers or {}).get(row["op"]) or {}).get("errors")
+    return rows
+
+
 def _trend_sweep_step_per_op_picks(window, kind, step_key, step_value):
     """Per-op best/worst picks for one sweep step in the trend window.
 
@@ -2488,9 +2524,11 @@ def _best_worst_sweep_histogram_comparison(label, step_label,
     :func:`_best_worst_sweep_pairs`); ``label``/``step_label``
     name the step in the notes. Returns a JSON-serializable
     dict with ``"from": "worst"`` and ``"to": "best"``: ``rows``
-    is the shared :func:`_histogram_comparison_rows_from` table
-    — each op's p50/p99 in the worst and best runs' steps, the
-    p99 change, and the bucket drift — with ``notes`` empty and
+    is the shared :func:`_sweep_step_histogram_comparison_rows`
+    table — each op's p50/p99 in the worst and best runs'
+    steps, the p99 change, and the bucket drift — plus each
+    side's per-op error count, so a shape move that came with
+    failures reads as one — with ``notes`` empty and
     ``percentiles_from_histograms`` True, or ``rows`` is None
     and ``notes`` names why there is no comparison: the step's
     best and worst runs are the same run (a step recorded in
@@ -2538,10 +2576,9 @@ def _best_worst_sweep_histogram_comparison(label, step_label,
     return {
         "from": "worst",
         "to": "best",
-        "rows": _histogram_comparison_rows_from(
+        "rows": _sweep_step_histogram_comparison_rows(
             cleaned["worst"], cleaned["best"],
-            _sweep_step_per_op(cleaned["worst"]),
-            _sweep_step_per_op(cleaned["best"])),
+            worst_step, best_step),
         "notes": [],
         "percentiles_from_histograms": True,
     }
@@ -2557,10 +2594,11 @@ def _best_worst_sweep_per_op_histogram_comparison(
     :func:`_best_worst_sweep_pairs`); ``label``/``step_label``
     name the step in the notes. Returns a JSON-serializable
     dict with ``"from": "worst"`` and ``"to": "best"``: ``rows``
-    is the shared :func:`_histogram_comparison_rows_from`
+    is the shared :func:`_sweep_step_histogram_comparison_rows`
     table filtered to ``op`` — that op's p50/p99 in its worst
     and best runs' steps, the p99 change, and the bucket drift —
-    with ``notes`` empty and
+    plus each side's per-op error count, so a shape move that
+    came with failures reads as one — with ``notes`` empty and
     ``percentiles_from_histograms`` True, or ``rows`` is None
     and ``notes`` names why there is no comparison: the op's
     best and worst runs are the same run (a step recorded in
@@ -2608,10 +2646,8 @@ def _best_worst_sweep_per_op_histogram_comparison(
             "rows": None,
             "notes": notes,
         }
-    rows = [row for row in _histogram_comparison_rows_from(
-        cleaned["worst"], cleaned["best"],
-        _sweep_step_per_op(cleaned["worst"]),
-        _sweep_step_per_op(cleaned["best"]))
+    rows = [row for row in _sweep_step_histogram_comparison_rows(
+        cleaned["worst"], cleaned["best"], worst_step, best_step)
         if row["op"] == op]
     if not rows:
         return {
@@ -2643,9 +2679,11 @@ def _trend_sweep_step_histogram_comparison(label, step_label,
     :func:`_sweep_trend_lines`); ``label``/``step_label`` name
     the step in the notes. Returns a JSON-serializable dict
     with ``"from": "first"`` and ``"to": "last"``: ``rows`` is
-    the shared :func:`_histogram_comparison_rows_from` table
-    — each op's p50/p99 in the first and last runs' steps, the
-    p99 change, and the bucket drift — with ``notes`` empty and
+    the shared :func:`_sweep_step_histogram_comparison_rows`
+    table — each op's p50/p99 in the first and last runs'
+    steps, the p99 change, and the bucket drift — plus each
+    side's per-op error count, so a shape move that came with
+    failures reads as one — with ``notes`` empty and
     ``percentiles_from_histograms`` True, or ``rows`` is None
     and ``notes`` names why there is no comparison: the step's
     first and last runs are the same run (a step recorded in
@@ -2694,10 +2732,9 @@ def _trend_sweep_step_histogram_comparison(label, step_label,
     return {
         "from": "first",
         "to": "last",
-        "rows": _histogram_comparison_rows_from(
+        "rows": _sweep_step_histogram_comparison_rows(
             cleaned["first"], cleaned["last"],
-            _sweep_step_per_op(cleaned["first"]),
-            _sweep_step_per_op(cleaned["last"])),
+            first_step, last_step),
         "notes": [],
         "percentiles_from_histograms": True,
     }
