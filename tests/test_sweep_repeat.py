@@ -27,6 +27,7 @@ from kvbench.report import (_fastest_slowest_histogram_comparison,
                             _histogram_comparison_rows_from,
                             _histograms_or_none, _per_op_histogram_block,
                             _per_op_fastest_slowest_histogram_comparison,
+                            _repeat_per_op_deltas,
                             render_json, render_markdown)
 
 try:
@@ -316,6 +317,74 @@ class TestRepeatedSweepRendering(unittest.TestCase):
         parsed = json.loads(render_json([result], workload, "kvbench"))
         for entry in parsed["results"][0]["keyspace_sweep"]:
             self.assertNotIn("repeat", entry)
+
+    def test_repeated_step_runs_carry_per_op_errors(self):
+        # A step that ran --repeat with a flaky client: each
+        # step run's per-op entries carry that run's own error
+        # counts, and the step's repeat per-op delta table
+        # shows an Errors column per side — the same machinery
+        # as the main run's repeat section, since steps run
+        # through run_repeated_workload too.
+        import threading
+
+        class FlakySetClient:
+            def __init__(self):
+                self._inner = DictClient()
+                self._lock = threading.Lock()
+                self._sets = 0
+
+            def command(self, *args):
+                if args[0] == "SET":
+                    with self._lock:
+                        self._sets += 1
+                        fail = self._sets % 2 == 0
+                    if fail:
+                        raise RuntimeError("SET rejected")
+                return self._inner.command(*args)
+
+            def pipeline(self, commands):
+                replies = []
+                for cmd in commands:
+                    try:
+                        replies.append(self.command(*cmd))
+                    except Exception as exc:  # noqa: BLE001
+                        replies.append(exc)
+                return replies
+
+            def close(self):
+                pass
+
+        workload = Workload(ops=200, clients=2, keys=10,
+                            value_size=8, set_weight=50,
+                            get_weight=40, incr_weight=10, repeat=2)
+        sweep = run_keyspace_sweep(FlakySetClient, workload, [5, 20],
+                                   repeat=2)
+        for entry in sweep:
+            runs = entry["repeat"]["runs"]
+            self.assertEqual(len(runs), 2)
+            for run in runs:
+                self.assertGreater(run["per_op"]["SET"]["errors"], 0)
+                self.assertEqual(run["per_op"]["GET"]["errors"], 0)
+                self.assertEqual(
+                    sum(e["errors"]
+                        for e in run["per_op"].values()),
+                    run["errors"])
+            # The step's repeat per-op delta table carries both
+            # sides' counts even when the two runs' ops/sec
+            # happen to be identical (then the comparison has
+            # no histogram rows, but the delta table still
+            # renders from the per-op stats alone).
+            fastest = max(runs, key=lambda e: e["ops_per_sec"])
+            slowest = min(runs, key=lambda e: e["ops_per_sec"])
+            deltas = _repeat_per_op_deltas(fastest, slowest)
+            self.assertGreater(
+                {row["op"]: row for row in deltas}["SET"]["errors"],
+                0)
+        result = run_workload(DictClient, workload, "baseline (dict)")
+        result.sweep = sweep
+        text = render_markdown([result], workload, "kvbench")
+        self.assertIn("Errors fastest", text)
+        self.assertIn("Errors slowest", text)
 
 
 class TestSweepStepFastestSlowestComparison(unittest.TestCase):

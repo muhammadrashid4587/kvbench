@@ -338,10 +338,10 @@ def _per_op_deltas(current_per_op, baseline_per_op):
     reports and history records since 0.92.0) — so a comparison
     shows whether the op that got slower also started failing.
     A side that carries no error count — a baseline written
-    before 0.92.0, or a per-op entry built by a normalizer that
-    drops it (the repeat view's per-run summaries record no
-    per-op errors) — reads as None, not 0: the count is
-    unknown, not zero, and the table shows n/a for it. A side
+    before 0.92.0, a repeat-run summary built before 0.96.0,
+    or a per-op entry built by a normalizer that drops it —
+    reads as None, not 0: the count is unknown, not zero, and
+    the table shows n/a for it. A side
     whose op failed every attempt carries a null p99 (records
     since 0.94.0), so its p99 delta is null too — there is no
     latency to compare — while its ops/sec delta still compares

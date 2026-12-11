@@ -1048,10 +1048,14 @@ def _repeat_per_op_deltas(fastest, slowest):
     if fastest_per_op is None:
         return None
 
-    # Per-run summaries record no per-op errors, so the rows
-    # carry no error counts (both sides None) and the table
-    # shows no Errors columns — unlike the compare view, whose
-    # rows come from the live per-op summaries that do.
+    # Per-run summaries carry each op's error count since 0.96.0
+    # (a summary built before that carries none, so its side reads
+    # n/a — the count is unknown, not zero), so the rows carry an
+    # Errors column per side and the table shows whether the op
+    # that moved also started failing. The slowest side passes
+    # through :func:`_per_op_or_none` unchanged, so its entries
+    # carry the count as recorded; the fastest side is rebuilt by
+    # the normalizer below, so the count is passed through there.
     def _normalized(per_op):
         return {
             op: {
@@ -1059,6 +1063,7 @@ def _repeat_per_op_deltas(fastest, slowest):
                 "ops_per_sec": entry["ops_per_sec"],
                 "p50_ms": entry.get("p50_ms"),
                 "p99_ms": entry["p99_ms"],
+                "errors": entry.get("errors"),
             }
             for op, entry in per_op.items()
         }
@@ -1992,8 +1997,9 @@ def _per_op_delta_table_lines(heading, per_op,
     shows an Errors column per side, after the p99 Δ, so a
     comparison shows whether the op that got slower also
     started failing; a side with no count reads n/a. The
-    repeat view's per-run summaries record no per-op errors,
-    so those tables show no Errors columns. When every row's baseline ops/sec is None and
+    repeat view's per-run summaries carry per-op errors since
+    0.96.0, so those tables show Errors columns too (a summary
+    built before that reads n/a on its side). When every row's baseline ops/sec is None and
     ``baseline_missing_note``
     names why, the note renders under the table instead of
     leaving a bare n/a column. ``current_label`` /

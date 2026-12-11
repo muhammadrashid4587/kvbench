@@ -934,11 +934,11 @@ def run_repeated_workload(client_factory, workload, name, repeat):
     medians over all ``repeat`` runs, per operation as well as
     overall, and ``repeat_runs`` carries one summary dict per run
     (run index, ops, elapsed, ops/sec, errors, mean/p50/p95/p99,
-    per-op ops/sec and p99, and the per-operation latency
-    histograms of that run under ``histograms_by_op`` — the same
-    log-spaced buckets per op as the main run's, so a run where
-    one op type slows down names the op), so a report can show
-    the spread. With more than one run ``repeat_spread`` carries
+    per-op ops/sec and p99 and each op's error count, and the
+    per-operation latency histograms of that run under
+    ``histograms_by_op`` — the same log-spaced buckets per op as
+    the main run's, so a run where one op type slows down names
+    the op), so a report can show the spread. With more than one run ``repeat_spread`` carries
     the run-to-run spread summary (min, median, max, spread and
     spread as a percentage of the median) for ops/sec and p99,
     overall and per operation — a single run has no spread, so
@@ -973,6 +973,15 @@ def run_repeated_workload(client_factory, workload, name, repeat):
                     # comparison reads both off this entry.
                     "p50_ms": entry["p50_ms"],
                     "p99_ms": entry["p99_ms"],
+                    # Each op's failed attempts in this run, since
+                    # 0.96.0: the repeat per-op delta tables read
+                    # them off this entry, so a noisy repeat run
+                    # shows whether the op that moved also started
+                    # failing. An op that never failed carries 0,
+                    # and an op that failed every attempt carries
+                    # its count with null latencies, like the
+                    # run's own per-op summary.
+                    "errors": entry["errors"],
                 }
                 for op, entry in run.per_op_summary.items()
             },

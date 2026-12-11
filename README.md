@@ -330,18 +330,21 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # p99 over the 3 runs, so one noisy run does not set the numbers —
 # the per-run values land in the JSON report under
 # results[].repeat.runs, each run with its own per-operation
-# latency histograms, and the Markdown report shows a per-run
-# per-op histogram block under the Repeat runs table — plus a
-# spread summary (min, max, spread and spread as a percentage of
-# the median, overall and per operation) under
-# results[].repeat.spread in JSON and in a table in Markdown —
-# plus a fastest-vs-slowest comparison of the repeat runs
-# (overall p50/p99 and p99 change, and a per-op table with p50,
-# p99, p99 change and bucket drift) under
+# latency histograms and its own per-op error counts, and the
+# Markdown report shows a per-run per-op histogram block under
+# the Repeat runs table — plus a spread summary (min, max, spread
+# and spread as a percentage of the median, overall and per
+# operation) under results[].repeat.spread in JSON and in a table
+# in Markdown — plus a fastest-vs-slowest comparison of the
+# repeat runs (overall p50/p99 and p99 change, and a per-op table
+# with p50, p99, p99 change and bucket drift) under
 # results[].repeat.histogram_comparison in JSON and in a section
 # in Markdown, so a noisy repeat run shows which op's latency
-# shape moved — the comparison also carries the fastest and
-# slowest runs' per-op histograms under
+# shape moved — the comparison's per-op ops/sec and p99 delta
+# table also shows an Errors column per side, from the runs'
+# per-op error counts, so it shows whether the op that moved
+# also started failing — the comparison also carries the fastest
+# and slowest runs' per-op histograms under
 # fastest_histograms_by_op and slowest_histograms_by_op, the
 # same runs the Repeat runs section already draws a per-op
 # block for — plus a per-op fastest-vs-slowest comparison for
@@ -2012,8 +2015,9 @@ make test
   whole-run tables show them in both views from the same rows;
   sweep-step tables carry error counts since 0.95.0 (a step
   recorded before that carries none, so its side reads n/a)
-  and the repeat tables carry none either (per-run summaries
-  record no per-op errors), so those tables render unchanged.
+  and the repeat tables carry them since 0.96.0 (a per-run
+  summary built before that carries none, so its side reads
+  n/a), so those tables render unchanged for older records.
   Next: an op whose attempts all failed still has no
   successful samples and is left out of the per-op tables
   entirely, so its errors are invisible per-op — carry
@@ -2062,7 +2066,21 @@ make test
   errors, so the repeat tables show no Errors columns;
   record each run's per-op error counts in its repeat
   summary, so a noisy repeat run shows whether the op that
-  moved also started failing.
+  moved also started failing. Done in 0.96.0: each per-run
+  summary carries its per-op error counts under
+  `per_op[OP].errors` (the run's own counts, 0 for an op
+  that never failed, and the count with null latencies for
+  an op that failed every attempt), recorded in the JSON
+  report under `results[].repeat.runs` and in each sweep
+  step's `repeat.runs`, and the shared per-op delta rows
+  carry each side's count, so the main repeat section's and
+  each sweep-step repeat block's fastest-vs-slowest per-op
+  delta tables show an Errors column per side, in both
+  Markdown and JSON, from the same rows; a per-run summary
+  built before 0.96.0 carries no count and reads n/a on
+  that side, and the table needs only the runs' per-op
+  stats, so it still renders when the histogram comparison
+  is unavailable.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

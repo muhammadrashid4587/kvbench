@@ -21,8 +21,10 @@ from kvbench.cli import build_parser, main
 from kvbench.history import build_record
 from kvbench.report import (_histogram_comparison_rows_from,
                             _histograms_or_none,
+                            _per_op_delta_table_lines,
                             _per_op_fastest_slowest_histogram_comparison,
                             _repeat_fastest_slowest_histogram_comparison,
+                            _repeat_per_op_deltas,
                             render_json, render_markdown, to_json_dict)
 from kvbench.stats import HISTOGRAM_EDGES_MS, histogram, median, \
     spread_summary
@@ -955,6 +957,151 @@ class TestRepeatSpread(unittest.TestCase):
         text = render_markdown([result], workload, "kvbench")
         self.assertIn("Repeat-run spread", text)
         self.assertIn("n/a", text)
+
+
+class TestRepeatPerOpErrors(unittest.TestCase):
+    def _flaky_workload(self):
+        return Workload(ops=200, clients=2, keys=20, value_size=8,
+                        set_weight=50, get_weight=40, incr_weight=10)
+
+    def _flaky_client(self, fail_every):
+        # A client that fails every SET (fail_every=True) or every
+        # other SET (fail_every=False), but serves the rest — so a
+        # repeat run has real per-op errors to record.
+        import threading
+
+        class FlakySetClient:
+            def __init__(self):
+                self._inner = DictClient()
+                self._lock = threading.Lock()
+                self._sets = 0
+
+            def command(self, *args):
+                if args[0] == "SET":
+                    with self._lock:
+                        self._sets += 1
+                        fail = (fail_every
+                                or self._sets % 2 == 0)
+                    if fail:
+                        raise RuntimeError("SET rejected")
+                return self._inner.command(*args)
+
+            def pipeline(self, commands):
+                replies = []
+                for cmd in commands:
+                    try:
+                        replies.append(self.command(*cmd))
+                    except Exception as exc:  # noqa: BLE001
+                        replies.append(exc)
+                return replies
+
+            def close(self):
+                pass
+
+        return FlakySetClient
+
+    def test_per_run_summaries_carry_per_op_errors(self):
+        # Each repeat run's per-op entries carry that run's own
+        # error counts: SET failed in every run, GET/INCR never
+        # did, and the per-op counts add back up to the run's
+        # total errors.
+        result = run_repeated_workload(
+            self._flaky_client(fail_every=False),
+            self._flaky_workload(), "flaky", 3)
+        self.assertEqual(len(result.repeat_runs), 3)
+        for run in result.repeat_runs:
+            self.assertGreater(run["errors"], 0)
+            self.assertGreater(run["per_op"]["SET"]["errors"], 0)
+            self.assertEqual(run["per_op"]["GET"]["errors"], 0)
+            self.assertEqual(run["per_op"]["INCR"]["errors"], 0)
+            self.assertEqual(
+                sum(entry["errors"]
+                    for entry in run["per_op"].values()),
+                run["errors"])
+
+    def test_per_run_summary_carries_error_only_op_errors(self):
+        # A client that fails every SET: each run's SET entry
+        # carries null latencies and its error count, like the
+        # run's own per-op summary.
+        result = run_repeated_workload(
+            self._flaky_client(fail_every=True),
+            self._flaky_workload(), "flaky", 2)
+        self.assertEqual(len(result.repeat_runs), 2)
+        for run in result.repeat_runs:
+            self.assertGreater(run["errors"], 0)
+            set_entry = run["per_op"]["SET"]
+            self.assertEqual(set_entry["ops"], 0)
+            self.assertIsNone(set_entry["p99_ms"])
+            self.assertIsNone(set_entry["p50_ms"])
+            self.assertEqual(set_entry["errors"], run["errors"])
+
+    def test_per_op_deltas_carry_errors_and_render_error_columns(self):
+        # The fastest-vs-slowest per-op delta rows carry each
+        # side's error counts, and the Markdown table shows an
+        # Errors column per side — so a noisy repeat run shows
+        # whether the op that moved also started failing.
+        result = run_repeated_workload(
+            self._flaky_client(fail_every=False),
+            self._flaky_workload(), "flaky", 3)
+        comparison = _repeat_fastest_slowest_histogram_comparison(result)
+        runs = {entry["run"]: entry for entry in result.repeat_runs}
+        fastest = runs[comparison["fastest_run"]]
+        slowest = runs[comparison["slowest_run"]]
+        deltas = {row["op"]: row
+                  for row in comparison["per_op_deltas"]}
+        for op, row in deltas.items():
+            self.assertEqual(row["errors"],
+                             fastest["per_op"][op]["errors"])
+            self.assertEqual(row["baseline_errors"],
+                             slowest["per_op"][op]["errors"])
+        self.assertGreater(deltas["SET"]["errors"], 0)
+        workload = Workload(ops=200, clients=2, repeat=3)
+        text = render_markdown([result], workload, "kvbench")
+        self.assertIn("Errors fastest", text)
+        self.assertIn("Errors slowest", text)
+        parsed = json.loads(render_json([result], workload, "kvbench"))
+        self.assertEqual(
+            parsed["results"][0]["repeat"]["histogram_comparison"]
+            ["per_op_deltas"],
+            comparison["per_op_deltas"])
+        # The JSON report's per-run summaries carry the counts
+        # too, under each run's per-op entry.
+        for run in parsed["results"][0]["repeat"]["runs"]:
+            self.assertGreater(run["per_op"]["SET"]["errors"], 0)
+            self.assertEqual(run["per_op"]["GET"]["errors"], 0)
+
+    def test_per_op_deltas_without_error_counts_render_no_columns(self):
+        # A per-run summary built before 0.96.0 carries no
+        # "errors" key: its side reads n/a — the count is
+        # unknown, not zero — and the table shows no Errors
+        # columns at all.
+        fastest = {
+            "run": 2, "ops_per_sec": 20000.0, "p99_ms": 0.5,
+            "per_op": {
+                "SET": {"ops": 90, "ops_per_sec": 9000.0,
+                        "p50_ms": 0.1, "p99_ms": 0.5},
+                "GET": {"ops": 80, "ops_per_sec": 8000.0,
+                        "p50_ms": 0.1, "p99_ms": 0.4},
+            },
+        }
+        slowest = {
+            "run": 1, "ops_per_sec": 10000.0, "p99_ms": 1.0,
+            "per_op": {
+                "SET": {"ops": 90, "ops_per_sec": 4500.0,
+                        "p50_ms": 0.2, "p99_ms": 1.0},
+                "GET": {"ops": 80, "ops_per_sec": 4000.0,
+                        "p50_ms": 0.2, "p99_ms": 0.8},
+            },
+        }
+        deltas = _repeat_per_op_deltas(fastest, slowest)
+        self.assertEqual(len(deltas), 2)
+        for row in deltas:
+            self.assertIsNone(row["errors"])
+            self.assertIsNone(row["baseline_errors"])
+        lines = _per_op_delta_table_lines(
+            "per-op deltas", deltas,
+            current_label="fastest", baseline_label="slowest")
+        self.assertNotIn("Errors", "\n".join(lines))
 
 
 if __name__ == "__main__":
