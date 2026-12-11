@@ -430,11 +430,11 @@ class TestFormatTrend(unittest.TestCase):
         backend = trend_comparison(entries)["backends"][0]
         self.assertEqual([row["errors"] for row in backend["runs"]],
                          [0, 7])
-        # The per-op trend tables carry no run total, so their
-        # JSON rows leave the key out.
+        # The per-op trend tables carry that op's own count,
+        # not the run total: no op failed here, so 0.
         for section in backend["per_op"].values():
-            for row in section["runs"]:
-                self.assertNotIn("errors", row)
+            self.assertEqual(
+                [row["errors"] for row in section["runs"]], [0, 0])
 
     def test_table_errors_unknown_for_record_without_count(self):
         # A record with no numeric total — hand-made, or a
@@ -449,6 +449,62 @@ class TestFormatTrend(unittest.TestCase):
         backend = trend_comparison(entries)["backends"][0]
         self.assertEqual([row["errors"] for row in backend["runs"]],
                          [None, None])
+
+    def test_per_op_table_shows_op_errors_per_run(self):
+        # An op that got faster while failing more must not
+        # read as a pure win: each per-op trend table carries
+        # that op's error count per run, the trend JSON the
+        # same count on each per-op run row, and the section's
+        # best/worst picks carry it too. SET failed 1 then 5
+        # times while speeding up; GET 2 then 4.
+        workload = _make_workload()
+        entries = []
+        for rate, by_op in ((40000.0, {"SET": 1, "GET": 2}),
+                            (60000.0, {"SET": 5, "GET": 4})):
+            result = _make_mixed_result(ops_per_sec=rate)
+            result.errors = sum(by_op.values())
+            result.errors_by_op = by_op
+            entries.append(build_record(result, workload, "kvbench"))
+        text = format_trend(entries)
+        # SET: 20,000 -> 30,000 ops/sec (+50.0%), errors 1 -> 5.
+        self.assertIn("| 30,000 | +50.0% | 0.020 | 5 |", text)
+        self.assertIn("| 20,000 | - | 0.020 | 1 |", text)
+        # GET: 16,000 -> 24,000 ops/sec, errors 2 -> 4.
+        self.assertIn("| 24,000 | +50.0% | 0.020 | 4 |", text)
+        self.assertIn("| Errors | 5 | 1 | |", text)
+        per_op = trend_comparison(entries)["backends"][0]["per_op"]
+        self.assertEqual(
+            [row["errors"] for row in per_op["SET"]["runs"]], [1, 5])
+        self.assertEqual(
+            [row["errors"] for row in per_op["GET"]["runs"]], [2, 4])
+        set_pick = per_op["SET"]["best_worst"]
+        self.assertEqual(set_pick["best"]["errors"], 5)
+        self.assertEqual(set_pick["worst"]["errors"], 1)
+
+    def test_per_op_errors_unknown_without_count(self):
+        # A run recorded before 0.92.0 carries no per-op count:
+        # it reads n/a in Markdown and null in JSON, not 0 —
+        # in the per-op trend table and its best/worst picks
+        # alike.
+        workload = _make_workload()
+        entries = [
+            build_record(_make_mixed_result(ops_per_sec=rate),
+                         workload, "kvbench")
+            for rate in (40000.0, 60000.0)
+        ]
+        del entries[0]["per_op"]["SET"]["errors"]
+        del entries[1]["per_op"]["SET"]["errors"]
+        text = format_trend(entries)
+        self.assertIn("| 30,000 | +50.0% | 0.020 | n/a |", text)
+        self.assertIn("| 20,000 | - | 0.020 | n/a |", text)
+        self.assertIn("| Errors | n/a | n/a | |", text)
+        per_op = trend_comparison(entries)["backends"][0]["per_op"]
+        self.assertEqual(
+            [row["errors"] for row in per_op["SET"]["runs"]],
+            [None, None])
+        set_pick = per_op["SET"]["best_worst"]
+        self.assertIsNone(set_pick["best"]["errors"])
+        self.assertIsNone(set_pick["worst"]["errors"])
 
     def test_sparkline_runs_oldest_to_newest(self):
         text = format_trend(self._entries())
@@ -4457,6 +4513,48 @@ class TestBestWorstComparison(unittest.TestCase):
         # GET: 16,000/s in run A, 40,000/s in run B.
         self.assertEqual(per_op["GET"]["best"]["ops_per_sec"], 40000.0)
         self.assertEqual(per_op["GET"]["worst"]["ops_per_sec"], 16000.0)
+
+    def test_per_op_table_shows_op_errors(self):
+        # The standalone best/worst view's per-op tables carry
+        # that op's error count on each pick, in Markdown and
+        # JSON: the faster SET run failed 5 times, the slower
+        # once, so it does not read as a pure win.
+        workload = _make_workload()
+        entries = []
+        for rate, by_op in ((40000.0, {"SET": 1, "GET": 2}),
+                            (60000.0, {"SET": 5, "GET": 4})):
+            result = _make_mixed_result(ops_per_sec=rate)
+            result.errors = sum(by_op.values())
+            result.errors_by_op = by_op
+            entries.append(build_record(result, workload, "kvbench"))
+        per_op = best_worst_comparison(entries)["backends"][0][
+            "per_op"]
+        self.assertEqual(per_op["SET"]["best"]["errors"], 5)
+        self.assertEqual(per_op["SET"]["worst"]["errors"], 1)
+        self.assertEqual(per_op["GET"]["best"]["errors"], 4)
+        self.assertEqual(per_op["GET"]["worst"]["errors"], 2)
+        text = format_best_worst(entries)
+        self.assertIn("| Errors | 5 | 1 | |", text)
+        self.assertIn("| Errors | 4 | 2 | |", text)
+
+    def test_per_op_errors_unknown_without_count(self):
+        # A per-op pick from a run recorded before 0.92.0
+        # reads n/a in Markdown and null in JSON, not a
+        # fabricated 0.
+        workload = _make_workload()
+        entries = [
+            build_record(_make_mixed_result(ops_per_sec=rate),
+                         workload, "kvbench")
+            for rate in (40000.0, 60000.0)
+        ]
+        del entries[0]["per_op"]["SET"]["errors"]
+        del entries[1]["per_op"]["SET"]["errors"]
+        per_op = best_worst_comparison(entries)["backends"][0][
+            "per_op"]
+        self.assertIsNone(per_op["SET"]["best"]["errors"])
+        self.assertIsNone(per_op["SET"]["worst"]["errors"])
+        self.assertIn("| Errors | n/a | n/a | |",
+                      format_best_worst(entries))
 
     def test_workload_filter_keeps_only_matching_runs(self):
         workload = _make_workload()

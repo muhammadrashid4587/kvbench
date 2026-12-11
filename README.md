@@ -687,7 +687,10 @@ same "No runs recorded yet"
 message as `--show-history`. Below the overall chart each backend
 also gets a per-operation trend section — one table per op (SET,
 GET, INCR, DEL) that ran, with that op's ops/sec, its change versus
-the previous run that ran the same op, and its p99, plus its own
+the previous run that ran the same op, its p99 and that op's
+error count alongside (an Errors column, n/a for a run recorded
+before 0.92.0, when records carried no per-op error counts),
+plus its own
 sparkline and first-to-last change in ops/sec and in p99 — so a
 SET regression reads
 at a glance even when GETs dominate the mix, and a SET tail that
@@ -710,7 +713,9 @@ latencies, or carries malformed histograms, renders a note
 naming the reason instead of a table, and no first-run block.
 Each per-op section also ends with that op's own best and
 worst runs by that op's ops/sec, with the percentage changes
-between them, plus its best and worst runs' histogram blocks
+between them and each pick's error count for that op in an
+Errors row (n/a for a run recorded before 0.92.0), plus its
+best and worst runs' histogram blocks
 next to its first-to-last comparison, drawn with the same
 shared helper as the best/worst view's blocks, so an op whose
 throughput swung mid-window still names the runs that swung
@@ -825,7 +830,9 @@ each, plus each side's per-op error count under `errors` and
 None when the backend was recorded in only one run in the
 window or a side carries no usable per-op numbers — the
 same table per operation type that ran under
-`per_op` — each op's section also carrying its own
+`per_op` (each run row carrying that op's error count under
+`errors`, null for a run recorded before 0.92.0) — each op's
+section also carrying its own
 first-to-last per-op histogram comparison under
 `histogram_comparison` (that op's p50/p99 in the first and
 last runs that ran it, the p99 change, the bucket drift, and
@@ -836,7 +843,9 @@ histograms for that op under `first_histograms_by_op`,
 present exactly when the Markdown chart shows a first-run
 block for the op, and the same best/worst picks for that op
 under `best_worst` — the op's own best and worst runs by its
-ops/sec, with the percentage changes between them and the
+ops/sec, with the percentage changes between them, that op's
+error count under `errors` on each pick (null for a run
+recorded before 0.92.0) and the
 op's histogram bucket list on each pick, plus that op's own
 best-vs-worst histogram comparison under
 `histogram_comparison` on the pick — the latest run's
@@ -899,7 +908,10 @@ runs vary a lot, a narrow one says the backend is steady. Each
 backend also gets the same table per operation type (SET, GET,
 INCR, DEL) that ran, picked independently by that op's ops/sec, so a
 slow-write run that still won overall still shows up as the
-worst SET run. Each picked run also carries its per-operation
+worst SET run, each pick carrying that op's error count in an
+Errors row (n/a for a run recorded before 0.92.0), so an op
+that got faster while failing more does not read as a pure
+win there either. Each picked run also carries its per-operation
 latency histograms — the best and worst runs' full per-op
 histogram blocks under the overall table, and each per-op
 pick's own histogram under that op's table — the same
@@ -988,8 +1000,10 @@ the header names the workload that was matched.
 file (the exact text printed to stdout), and
 `--best-worst-json PATH` writes it as JSON (best and worst run
 per backend and per op, with ops/sec, p99, the overall picks'
-total error count under `errors` (null for a record with no
-numeric count), the deltas, and the
+total error count and each per-op pick's error count for that
+op under `errors` (null for a record with no
+numeric count, or a per-op pick recorded before 0.92.0), the
+deltas, and the
 per-op histograms — `histograms_by_op` on the best and worst
 runs, `histogram` on each per-op pick — plus each per-op
 section's own histogram comparison under
@@ -2240,7 +2254,24 @@ make test
   faster while failing more still reads as a pure win there
   (each sweep step's per-op tables already show it); a run
   recorded before 0.92.0 carries no count and reads n/a on
-  that side.
+  that side. Done in 0.103.0: each overall per-op trend runs
+  table carries an Errors column and each trend-JSON
+  `per_op` run row the same count under `errors`, and each
+  per-op best/worst table — the trend sections' embedded
+  picks and the standalone best/worst view alike — carries
+  an Errors row with the count under `errors` on the JSON
+  picks, from the run's own `per_op` entry, so an op that
+  got faster while failing more no longer reads as a pure
+  win there either; a run recorded before 0.92.0 reads n/a
+  (null in JSON), not a fabricated 0.
+  Next: the same error count in the sweep-step repeat runs
+  table — each repeat run summary carries its total under
+  `errors` and the JSON report shows it under the step's
+  `repeat.runs`, and the main run's repeat table already
+  carries an Errors column, but the per-step repeat block's
+  table shows only ops/sec and p99, so a step run that got
+  faster while failing more reads as a pure win there; a
+  repeat run with no numeric count reads n/a on that side.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
