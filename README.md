@@ -114,7 +114,8 @@ C. Pure Python 3 standard library, no dependencies.
 - Latency stats (`kvbench/stats.py`): ops/sec, mean, p50, p95, p99,
   plus a log-spaced latency histogram, overall and per operation,
   and a per-second time series
-  (ops, mean and max latency per second) to spot stalls.
+  (ops, mean and max latency and failed ops per second) to
+  spot stalls and failure seconds.
 - A Markdown report writer (`kvbench/report.py`).
 - An SLO gate (`kvbench/slo.py`): `--slo-p99-ms` and
   `--slo-error-rate` cap the measured p99 latency and error rate,
@@ -1628,10 +1629,20 @@ report carries the same entries per result under `hot_keys`, and
 the workload section carries the count under `hot_keys`.
 
 Below the histograms, each backend gets a latency-over-time table:
-one row per second of the run with the ops completed in that second
-and their mean and max latency. A second with 0 ops marks a stall —
-the workload made no progress in that second. The JSON report
-carries the same series per result under `time_series`.
+one row per second of the run with the ops completed in that second,
+their mean and max latency, and an Errors column carrying how many
+ops failed in that second — the same per-second counts the CSV
+export carries, from the error completion times the runner records,
+so a stall second that was also a failure second does not read as
+pure slowness here either. A second with 0 ops marks a stall — the
+workload made no progress in that second. Errors landing after the
+last successful op (or in a run where nothing succeeded) still get
+their rows, so the column sums to the run's error total; a recorded
+run with no failures reads 0 in every second, while a result built
+before error times were kept reads `n/a`, not a fabricated 0. The
+JSON report carries the same series per result under `time_series`,
+each bucket carrying its count under `errors` (null where the table
+reads `n/a`).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -2476,6 +2487,24 @@ make test
   in the table from the same recorded error times, n/a
   (null in JSON) for a result built before they were
   kept.
+  Done in 0.112.0: one shared helper builds the buckets
+  for the JSON `time_series`, the Markdown table's new
+  last Errors column and the CSV export, so the three
+  views cannot disagree; errors after the last
+  successful op — or in a run where nothing succeeded —
+  extend the buckets/rows instead of being dropped, a
+  recorded run with no failures reads a real 0, and a
+  result built before error times were kept (or with
+  unusable hand-made times) reads null in JSON and n/a
+  in Markdown, not a fabricated 0.
+  Next: per-operation per-second error counts — the
+  per-second views now name how many ops failed in a
+  second but not which op, so a second where every SET
+  failed while GETs sailed on reads the same as uniform
+  failures; record error completion times by op like
+  the successful per-op times and carry per-op counts
+  next to the per-op op counts, n/a/null for a result
+  built before they were kept.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -2991,7 +3020,12 @@ make test
   failed-op count, from error completion times the runner
   records, 0 for a recorded run with no failures and n/a
   for a result built before error times were kept. Done in
-  0.111.0.
+  0.111.0. The same per-second counts in the reports'
+  latency-over-time views: `errors` on each JSON
+  `time_series` bucket and an Errors column in the
+  Markdown table, from one shared helper so they agree
+  with the CSV; null/n/a for a result built before error
+  times were kept. Done in 0.112.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

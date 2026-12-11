@@ -245,12 +245,98 @@ class TestReport(unittest.TestCase):
         self.assertAlmostEqual(series[0]["mean_ms"], 1.5)
         self.assertEqual(series[1]["ops"], 0)  # empty second kept
         self.assertEqual(series[2]["ops"], 1)
+        # Built without error times (old data): null in JSON and
+        # n/a in Markdown, not a fabricated 0.
+        self.assertEqual([b["errors"] for b in series],
+                         [None, None, None])
         text = render_markdown([result], workload, "kvbench")
         self.assertIn("## Latency over time", text)
         self.assertIn("Latency over time — cinder", text)
-        self.assertIn("| 0 | 2 | 1.500 | 2.000 |", text)
-        self.assertIn("| 1 | 0 | 0.000 | 0.000 |", text)
+        self.assertIn("| Second | Ops | Mean (ms) | Max (ms) | "
+                      "Errors |", text)
+        self.assertIn("| 0 | 2 | 1.500 | 2.000 | n/a |", text)
+        self.assertIn("| 1 | 0 | 0.000 | 0.000 | n/a |", text)
         self.assertIn("a second with 0 ops marks a stall", text)
+
+    def test_time_series_errors_in_reports(self):
+        # Per-second errors bucket by completion second next to
+        # the successful ops, in JSON and Markdown alike —
+        # including a stall second that was also a failure
+        # second — and sum to the run total, as in the CSV.
+        result = BenchmarkResult(
+            name="cinder", ops=6, elapsed_s=2.5, errors=3,
+            latencies_ns=[1_000_000, 2_000_000, 4_000_000],
+            times_s=[0.2, 0.9, 2.3],
+            error_times_s=[0.5, 1.1, 1.8],
+        )
+        parsed = json.loads(render_json([result], _workload(),
+                                        "kvbench"))
+        series = parsed["results"][0]["time_series"]
+        self.assertEqual([b["errors"] for b in series], [1, 2, 0])
+        self.assertEqual(sum(b["errors"] for b in series), 3)
+        text = render_markdown([result], _workload(), "kvbench")
+        self.assertIn("| 0 | 2 | 1.500 | 2.000 | 1 |", text)
+        self.assertIn("| 1 | 0 | 0.000 | 0.000 | 2 |", text)
+        self.assertIn("| 2 | 1 | 4.000 | 4.000 | 0 |", text)
+
+    def test_time_series_errors_zero_when_recorded_none(self):
+        # A recorded run with no failures reads a real 0, told
+        # apart from old data's null/n/a.
+        result = BenchmarkResult(
+            name="cinder", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            error_times_s=[],
+        )
+        parsed = json.loads(render_json([result], _workload(),
+                                        "kvbench"))
+        self.assertEqual(
+            parsed["results"][0]["time_series"][0]["errors"], 0)
+        text = render_markdown([result], _workload(), "kvbench")
+        self.assertIn("| 0 | 1 | 1.000 | 1.000 | 0 |", text)
+
+    def test_time_series_errors_after_last_success_and_all_failure(self):
+        # Errors past the last successful op extend the buckets
+        # instead of being dropped; a run where nothing succeeded
+        # still shows its failure seconds in both reports.
+        late = BenchmarkResult(
+            name="cinder", ops=3, elapsed_s=3.5, errors=2,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            error_times_s=[2.2, 2.9],
+        )
+        parsed = json.loads(render_json([late], _workload(),
+                                        "kvbench"))
+        series = parsed["results"][0]["time_series"]
+        self.assertEqual(
+            [(b["second"], b["ops"], b["errors"]) for b in series],
+            [(0, 1, 0), (1, 0, 0), (2, 0, 2)])
+        text = render_markdown([late], _workload(), "kvbench")
+        self.assertIn("| 2 | 0 | 0.000 | 0.000 | 2 |", text)
+        dead = BenchmarkResult(
+            name="dead", ops=2, elapsed_s=1.5, errors=2,
+            error_times_s=[0.3, 1.4],
+        )
+        parsed = json.loads(render_json([dead], _workload(),
+                                        "kvbench"))
+        series = parsed["results"][0]["time_series"]
+        self.assertEqual(
+            [(b["second"], b["ops"], b["errors"]) for b in series],
+            [(0, 0, 1), (1, 0, 1)])
+        text = render_markdown([dead], _workload(), "kvbench")
+        self.assertIn("Latency over time — dead", text)
+        self.assertIn("| 1 | 0 | 0.000 | 0.000 | 1 |", text)
+
+    def test_time_series_errors_null_for_unusable_times(self):
+        result = BenchmarkResult(
+            name="cinder", ops=1, elapsed_s=0.5, errors=1,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            error_times_s=["soon"],
+        )
+        parsed = json.loads(render_json([result], _workload(),
+                                        "kvbench"))
+        self.assertIsNone(
+            parsed["results"][0]["time_series"][0]["errors"])
+        text = render_markdown([result], _workload(), "kvbench")
+        self.assertIn("| 0 | 1 | 1.000 | 1.000 | n/a |", text)
 
     def test_time_series_empty_without_times(self):
         # Results built without times (e.g. older callers) render no
