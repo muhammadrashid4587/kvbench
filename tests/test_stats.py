@@ -3,7 +3,8 @@
 import unittest
 
 from kvbench.stats import error_time_series, histogram, percentile, \
-    per_op_time_series, summarize, time_series
+    per_op_error_time_series, per_op_time_series, summarize, \
+    time_series
 
 
 class TestPercentile(unittest.TestCase):
@@ -149,6 +150,53 @@ class TestErrorTimeSeries(unittest.TestCase):
         for bad in ("soon", 3, [0.1, "x"], [float("nan")],
                     [float("inf")], [True], [None]):
             self.assertIsNone(error_time_series(bad, 2), bad)
+
+
+class TestPerOpErrorTimeSeries(unittest.TestCase):
+    def test_known_times(self):
+        # SETs fail in seconds 0 and 1, a GET in second 1: every
+        # op carries a count in every bucket (a real 0 where it
+        # failed nothing), and the per-op counts sum to the total
+        # per-second errors.
+        series = per_op_error_time_series(
+            {"SET": [0.2, 1.1], "GET": [1.8]}, 3)
+        self.assertEqual(
+            [b["errors_by_op"] for b in series],
+            [{"SET": 1, "GET": 0}, {"SET": 1, "GET": 1},
+             {"SET": 0, "GET": 0}])
+        self.assertEqual(
+            [sum(b["errors_by_op"].values()) for b in series],
+            error_time_series([0.2, 1.1, 1.8], 3))
+
+    def test_recorded_no_errors_reads_empty_map(self):
+        self.assertEqual(
+            per_op_error_time_series({}, 2),
+            [{"second": 0, "errors_by_op": {}},
+             {"second": 1, "errors_by_op": {}}])
+        self.assertEqual(per_op_error_time_series({}, 0), [])
+        # An op recorded with no failures reads a real 0.
+        self.assertEqual(
+            per_op_error_time_series({"SET": []}, 1),
+            [{"second": 0, "errors_by_op": {"SET": 0}}])
+
+    def test_unknown_reads_none_not_zero(self):
+        # None = built before error times were kept by op.
+        self.assertIsNone(per_op_error_time_series(None, 3))
+
+    def test_extends_past_successful_seconds(self):
+        series = per_op_error_time_series({"DEL": [4.1]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[4]["errors_by_op"], {"DEL": 1})
+        self.assertEqual(
+            per_op_error_time_series({"DEL": [0.1]}, 0),
+            [{"second": 0, "errors_by_op": {"DEL": 1}}])
+
+    def test_unusable_reads_none(self):
+        for bad in ("soon", 3, [0.1], {"SET": "soon"},
+                    {"SET": [0.1, "x"]}, {"SET": [float("nan")]},
+                    {"SET": [True]}, {"BOGUS": [0.1]},
+                    {1: [0.1]}):
+            self.assertIsNone(per_op_error_time_series(bad, 2), bad)
 
 
 if __name__ == "__main__":

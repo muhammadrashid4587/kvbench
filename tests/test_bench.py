@@ -362,9 +362,20 @@ class TestDictBaseline(unittest.TestCase):
         self.assertTrue(all(t >= 0 for t in result.error_times_s))
         self.assertEqual(sum(result.error_time_series),
                          result.errors)
+        # The same times split by op: only SETs failed, and the
+        # per-op per-second counts sum to the total series.
+        self.assertEqual(set(result.error_times_by_op), {"SET"})
+        self.assertEqual(len(result.error_times_by_op["SET"]),
+                         result.errors)
+        self.assertEqual(
+            [sum(b["errors_by_op"].values())
+             for b in result.per_op_error_time_series],
+            result.error_time_series)
         clean = run_workload(DictClient, workload, "baseline (dict)")
         self.assertEqual(clean.errors, 0)
         self.assertEqual(clean.error_times_s, [])
+        # A clean run records an empty map (a real 0), not None.
+        self.assertEqual(clean.error_times_by_op, {})
 
     def test_whole_batch_failure_records_error_times(self):
         class DeadClient:
@@ -383,6 +394,12 @@ class TestDictBaseline(unittest.TestCase):
         self.assertEqual(result.errors, 40)
         self.assertEqual(len(result.error_times_s), 40)
         self.assertEqual(sum(result.error_time_series), 40)
+        # A whole-batch failure stamps every op in the batch, by
+        # op too: the per-op times match the per-op counts.
+        self.assertEqual(
+            {op: len(times)
+             for op, times in result.error_times_by_op.items()},
+            result.errors_by_op)
 
     def test_client_factory_failure_surfaces(self):
         # A client that cannot connect used to die silently inside the

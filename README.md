@@ -325,8 +325,10 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 
 # also write a per-second throughput CSV for plotting, with one
 # column per op that ran (set_ops, get_ops, incr_ops, del_ops)
-# carrying that op's ops in each second, plus an errors column
-# with that second's failed ops
+# carrying that op's ops in each second, an errors column with
+# that second's failed ops, and one column per op
+# (set_errors, get_errors, incr_errors, del_errors) splitting
+# those failures by operation
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -487,8 +489,10 @@ first),
 one row per backend per second with ops, ops/sec, mean and max
 latency, plus one column per operation type that ran
 (`set_ops`, `get_ops`, `incr_ops`, `del_ops`) carrying that op's
-ops in the same second and an `errors` column with that second's
-failed ops — see below),
+ops in the same second, an `errors` column with that second's
+failed ops, and one column per op (`set_errors`, `get_errors`,
+`incr_errors`, `del_errors`) splitting those failures by
+operation — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
 default `~/.kvbench/history.jsonl`), `--show-history` (print the
@@ -1634,15 +1638,22 @@ their mean and max latency, and an Errors column carrying how many
 ops failed in that second — the same per-second counts the CSV
 export carries, from the error completion times the runner records,
 so a stall second that was also a failure second does not read as
-pure slowness here either. A second with 0 ops marks a stall — the
-workload made no progress in that second. Errors landing after the
-last successful op (or in a run where nothing succeeded) still get
-their rows, so the column sums to the run's error total; a recorded
-run with no failures reads 0 in every second, while a result built
-before error times were kept reads `n/a`, not a fabricated 0. The
-JSON report carries the same series per result under `time_series`,
-each bucket carrying its count under `errors` (null where the table
-reads `n/a`).
+pure slowness here either. One column per op that ran or failed
+(`SET errors`, `GET errors`, `INCR errors`, `DEL errors`) follows
+it, splitting that second's failures by operation from the error
+times the runner records by op, so a second where every SET failed
+while GETs sailed on does not read as uniform failures; the per-op
+counts sum to the Errors column. A second with 0 ops marks a stall
+— the workload made no progress in that second. Errors landing
+after the last successful op (or in a run where nothing succeeded)
+still get their rows, so the columns sum to the run's error total;
+a recorded run with no failures reads 0 in every second, while a
+result built before error times were kept reads `n/a`, not a
+fabricated 0 — and one that kept total error times but not per-op
+ones keeps its totals with `n/a` in the per-op columns. The JSON
+report carries the same series per result under `time_series`,
+each bucket carrying its count under `errors` and its per-op split
+under `errors_by_op` (null where the table reads `n/a`).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -1650,7 +1661,7 @@ ops_per_sec,mean_ms,max_ms`, plus one column per operation type
 that ran in any result (`set_ops,get_ops,incr_ops,del_ops`)
 carrying that op's ops in the same second, so per-op throughput
 over time plots directly too; a backend that never ran an op
-counts 0 there. The last column, `errors`, carries how many ops
+counts 0 there. The `errors` column carries how many ops
 failed in that second — the runner records each failed op's
 completion time alongside the successful ops' — so a stall second
 that was also a failure second does not read as pure slowness in a
@@ -1658,6 +1669,12 @@ plot; a recorded run with no failures reads 0 in every second,
 while a result built before error times were kept reads `n/a`,
 not a fabricated 0, and errors landing after the last successful
 op (or in a run where nothing succeeded) still get their rows.
+After `errors`, one column per op that ran or failed in any result
+(`set_errors,get_errors,incr_errors,del_errors`) carries that op's
+failed ops in the same second, next to its `*_ops` count, so which
+op failed in a second plots too; the per-op counts sum to
+`errors`, a recorded op that failed nothing reads 0, and a result
+built before error times were kept by op reads `n/a` there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -2497,14 +2514,29 @@ make test
   result built before error times were kept (or with
   unusable hand-made times) reads null in JSON and n/a
   in Markdown, not a fabricated 0.
-  Next: per-operation per-second error counts — the
-  per-second views now name how many ops failed in a
-  second but not which op, so a second where every SET
-  failed while GETs sailed on reads the same as uniform
-  failures; record error completion times by op like
-  the successful per-op times and carry per-op counts
-  next to the per-op op counts, n/a/null for a result
-  built before they were kept.
+  Done in 0.113.0: the runner records error completion
+  times by op (a whole-batch failure stamps every op in
+  the batch by op, warmup failures are discarded with the
+  rest of warmup), and the shared bucket helper carries
+  the split as `errors_by_op` on each JSON `time_series`
+  bucket, one `SET errors`-style column per op that ran
+  or failed in the Markdown table, and `set_errors`-style
+  columns after `errors` in the CSV, next to the per-op
+  op counts; the split sums to each second's total, an op
+  that failed every attempt still gets its column, a
+  recorded clean run reads a real 0, and a result built
+  before error times were kept by op (or with unusable
+  hand-made times) reads null in JSON and n/a in Markdown
+  and CSV, not fabricated 0s, while its total counts
+  still show.
+  Next: per-client per-second error counts — the
+  per-second views now split failures by op but not by
+  client, so a second where one client lost its
+  connection while the rest sailed on reads as a
+  server-wide failure second; record error completion
+  times by client like the per-client latencies and
+  carry per-client counts next to the per-op ones,
+  n/a/null for a result built before they were kept.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -3025,7 +3057,13 @@ make test
   `time_series` bucket and an Errors column in the
   Markdown table, from one shared helper so they agree
   with the CSV; null/n/a for a result built before error
-  times were kept. Done in 0.112.0.
+  times were kept. Done in 0.112.0. Per-operation
+  per-second error counts: `errors_by_op` on each JSON
+  `time_series` bucket, per-op error columns in the
+  Markdown latency-over-time table, and `set_errors`-style
+  columns in the CSV, from error completion times recorded
+  by op; null/n/a for a result built before they were
+  kept by op. Done in 0.113.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

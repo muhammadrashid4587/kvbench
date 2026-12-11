@@ -11,6 +11,9 @@ from . import __version__
 from .bench import format_duration
 from .distribution import ZipfianSampler
 
+# Operation order everywhere the reports list ops.
+_OP_ORDER = ("SET", "GET", "INCR", "DEL")
+
 
 def _workload_dict(workload):
     doc = {
@@ -147,28 +150,61 @@ def _fmt_error_count(errors):
         and not isinstance(errors, bool) else "n/a"
 
 
+def _error_ops(results):
+    """Ops to carry per-op per-second error counts for, in order.
+
+    An op qualifies when it ran in any result (successful
+    completion times under ``times_by_op``) or failed in any
+    result (error completion times under ``error_times_by_op``)
+    — so an op that failed every attempt, with no successful
+    times at all, still gets its column, and an op that ran
+    clean still reads its real 0. A result built before error
+    times were kept by op contributes only the ops it ran;
+    its per-op counts read n/a in those columns.
+    """
+    ops = []
+    for op in _OP_ORDER:
+        for result in results:
+            by_op = result.error_times_by_op
+            if op in result.times_by_op or (
+                    isinstance(by_op, dict) and op in by_op):
+                ops.append(op)
+                break
+    return ops
+
+
 def _time_series_with_errors(result):
-    """Per-second buckets with that second's error count.
+    """Per-second buckets with that second's error counts.
 
     The overall series (second, ops, mean/max latency) plus an
-    ``errors`` count per bucket, from the same recorded error
-    completion times the CSV export's ``errors`` column uses, so
-    the JSON ``time_series``, the Markdown latency-over-time
-    table and the CSV cannot disagree. Errors landing after the
+    ``errors`` count and an ``errors_by_op`` map per bucket,
+    from the same recorded error completion times the CSV
+    export's ``errors`` column uses, so the JSON
+    ``time_series``, the Markdown latency-over-time table and
+    the CSV cannot disagree. The per-op counts name which op
+    failed in a second — a second where every SET failed while
+    GETs sailed on no longer reads as uniform failures — and
+    sum to the bucket's ``errors``. Errors landing after the
     last successful op extend the buckets (0 ops, 0.0 mean/max)
     instead of being dropped — including a run where nothing
     succeeded, whose failure seconds still show — so the counts
     sum to the run's error total. A recorded run with no
-    failures reads a real 0; a result built before error times
-    were kept (or with unusable hand-made times) reads None
-    (null in JSON, n/a in Markdown/CSV), not a fabricated 0.
-    Buckets are copies; the result's own series is untouched.
+    failures reads a real 0 and an empty map; a result built
+    before error times were kept (or with unusable hand-made
+    times) reads None (null in JSON, n/a in Markdown/CSV), not
+    a fabricated 0 — the total and the per-op split are judged
+    separately, so a result that kept total error times but
+    not per-op ones still shows its totals. Buckets are copies;
+    the result's own series is untouched.
     """
     series = result.time_series
     counts = result.error_time_series
+    per_op = result.per_op_error_time_series
     n = len(series)
     if counts is not None:
         n = max(n, len(counts))
+    if per_op is not None:
+        n = max(n, len(per_op))
     buckets = []
     for i in range(n):
         if i < len(series):
@@ -176,10 +212,13 @@ def _time_series_with_errors(result):
         else:
             bucket = {"second": i, "ops": 0,
                       "mean_ms": 0.0, "max_ms": 0.0}
-        bucket["errors"] = counts[i] if counts is not None else None
+        bucket["errors"] = (counts[i] if counts is not None
+                            and i < len(counts) else None)
+        bucket["errors_by_op"] = (
+            dict(per_op[i]["errors_by_op"])
+            if per_op is not None and i < len(per_op) else None)
         buckets.append(bucket)
     return buckets
-
 
 def _sweep_entries_with_repeat_comparison(entries):
     """Sweep entries with each repeated step's comparison added.
@@ -269,10 +308,12 @@ def _result_dict(result, top_n=5):
         "histograms_by_op": result.per_op_histograms,
         # Per-second buckets (second, ops, mean/max latency) each
         # carrying that second's failed-op count under ``errors``
-        # — the same counts the Markdown latency-over-time table
+        # and its per-operation split under ``errors_by_op`` —
+        # the same counts the Markdown latency-over-time table
         # and the CSV export show, extended past the last
         # successful op when errors land later; null for a result
-        # built before error times were kept.
+        # built before error times (or per-op error times) were
+        # kept.
         "time_series": _time_series_with_errors(result),
         # Share of successful ops that hit the hottest 1% of keys
         # (~0.01 under uniform; much higher under zipfian).
@@ -449,7 +490,7 @@ _CSV_HEADER = ("backend", "second", "ops", "ops_per_sec",
                "mean_ms", "max_ms")
 
 # Per-op CSV columns, in the same order the reports list ops.
-_CSV_OP_ORDER = ("SET", "GET", "INCR", "DEL")
+_CSV_OP_ORDER = _OP_ORDER
 
 
 def render_csv(results):
@@ -468,23 +509,32 @@ def render_csv(results):
     that op's ops in the same second, so per-op throughput over
     time plots directly too; a result that never ran an op counts
     0 there, and when no result carries per-op completion times
-    the columns are absent. The last column, ``errors``, carries
+    the columns are absent. The ``errors`` column carries
     how many ops failed in that second, from the error completion
     times the runner records — appended after the per-op columns
     so existing column positions do not move. A recorded run with
     no errors reads 0 in every second; a result built before
     error times were kept reads ``n/a`` in every row, not a
     fabricated 0, and a second after the last successful op that
-    holds only errors still gets its row. The output is plain CSV
-    with a header, so it plots directly (e.g. in a spreadsheet or
+    holds only errors still gets its row. After ``errors``, one
+    column per op that ran or failed in any result
+    (``set_errors``, ``get_errors``, ``incr_errors``,
+    ``del_errors``) carries that op's failed ops in the same
+    second, next to its ``*_ops`` count, so which op failed in
+    a second plots too; the per-op counts sum to ``errors``, a
+    recorded op that failed nothing reads 0, and a result built
+    before error times were kept by op reads ``n/a`` there. The
+    output is plain CSV with a header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
     """
     ops = [op for op in _CSV_OP_ORDER
            if any(op in result.times_by_op for result in results)]
+    error_ops = _error_ops(results)
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(list(_CSV_HEADER) +
-                    [f"{op.lower()}_ops" for op in ops] + ["errors"])
+                    [f"{op.lower()}_ops" for op in ops] + ["errors"] +
+                    [f"{op.lower()}_errors" for op in error_ops])
     for result in results:
         per_op = result.per_op_time_series
         # Buckets already extended past the last successful op
@@ -504,6 +554,10 @@ def render_csv(results):
             row += [by_op.get(op, 0) for op in ops]
             row.append(bucket["errors"]
                        if bucket["errors"] is not None else "n/a")
+            by_op_errors = bucket["errors_by_op"]
+            row += [by_op_errors.get(op, 0)
+                    if by_op_errors is not None else "n/a"
+                    for op in error_ops]
             writer.writerow(row)
     return buf.getvalue()
 
@@ -2079,31 +2133,44 @@ def _mix_sweep_lines(result):
 def _time_series_lines(result):
     """Per-second ops/latency/errors table for one result, or [].
 
-    The Errors column is last so existing column positions do
-    not move; it carries the same per-second counts as the JSON
-    ``time_series`` buckets and the CSV export (n/a for a result
-    built before error times were kept). Seconds past the last
-    successful op that hold only errors still get rows, so an
-    all-failure run shows its failure seconds here too.
+    The Errors column follows the latency columns so existing
+    column positions do not move; it carries the same
+    per-second counts as the JSON ``time_series`` buckets and
+    the CSV export (n/a for a result built before error times
+    were kept). One column per op that ran or failed follows
+    it (``SET errors`` and so on), carrying that op's share of
+    the second's failures from the same buckets — n/a for a
+    result built before error times were kept by op, a real 0
+    for an op that failed nothing that second. Seconds past
+    the last successful op that hold only errors still get
+    rows, so an all-failure run shows its failure seconds here
+    too.
     """
     series = _time_series_with_errors(result)
     if not series:
         return []
+    error_ops = _error_ops([result])
     lines = [
         f"### Latency over time — {result.name}",
         "",
-        "| Second | Ops | Mean (ms) | Max (ms) | Errors |",
-        "| ---: | ---: | ---: | ---: | ---: |",
+        "| Second | Ops | Mean (ms) | Max (ms) | Errors |" +
+        "".join(f" {op} errors |" for op in error_ops),
+        "| ---: | ---: | ---: | ---: | ---: |" +
+        " ---: |" * len(error_ops),
     ]
     for bucket in series:
+        by_op = bucket["errors_by_op"]
         lines.append(
             f"| {bucket['second']} | {bucket['ops']} | "
             f"{bucket['mean_ms']:.3f} | {bucket['max_ms']:.3f} | "
-            f"{_fmt_error_count(bucket['errors'])} |"
+            f"{_fmt_error_count(bucket['errors'])} |" +
+            "".join(
+                " {} |".format(_fmt_error_count(
+                    by_op.get(op, 0) if by_op is not None else None))
+                for op in error_ops)
         )
     lines.append("")
     return lines
-
 
 def _best_worst_op_lines(name, best_worst):
     """Best/worst op section for one compared backend, or [].
@@ -3095,7 +3162,11 @@ def render_markdown(results, workload, command_line, comparison=None,
         "completed; a second with 0 ops marks a stall. Its Errors "
         "column carries how many ops failed in that second (n/a for "
         "a result built before error times were kept), the same "
-        "counts the JSON `time_series` buckets carry under `errors`.",
+        "counts the JSON `time_series` buckets carry under `errors`; "
+        "the per-op error columns after it split that count by "
+        "operation (n/a for a result built before error times were "
+        "kept by op), the same split the buckets carry under "
+        "`errors_by_op`.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",

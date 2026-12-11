@@ -420,6 +420,61 @@ def error_time_series(error_times_s, n_seconds):
     return counts
 
 
+def per_op_error_time_series(error_times_by_op, n_seconds):
+    """Per-second error counts per operation type.
+
+    ``error_times_by_op`` maps an op name ("SET", "GET", "INCR",
+    "DEL") to its failed ops' completion times in seconds since
+    the run started — the error counterpart of the successful
+    per-op times :func:`per_op_time_series` buckets. Returns a
+    list of ``{"second": int, "errors_by_op": {op: count}}``
+    dicts, one per second from 0 through at least
+    ``n_seconds - 1``, extended past it when the last error
+    lands after the last successful op, so the counts line up
+    with :func:`error_time_series` by index and sum to it per
+    second. Every op in the mapping carries a count in every
+    bucket (0 in a second where it failed nothing), so a
+    recorded op that never failed reads a real 0; an empty
+    mapping is a recorded run with no errors and reads an empty
+    map per second. ``None`` — a result built before error
+    times were kept by op — returns ``None``: the per-op counts
+    are unknown (n/a), not fabricated 0s. A hand-made value
+    that is not a mapping of known ops to lists/tuples of
+    finite numbers likewise returns ``None`` rather than a
+    partial count.
+    """
+    if not isinstance(error_times_by_op, dict):
+        return None
+    import math
+
+    seconds_by_op = {}
+    for op, times in error_times_by_op.items():
+        if op not in ("SET", "GET", "INCR", "DEL") \
+                or not isinstance(times, (list, tuple)):
+            return None
+        seconds = []
+        for t in times:
+            if isinstance(t, bool) \
+                    or not isinstance(t, (int, float)) \
+                    or not math.isfinite(t):
+                return None
+            seconds.append(max(0, int(t)))
+        seconds_by_op[op] = seconds
+    n = max(0, n_seconds)
+    for seconds in seconds_by_op.values():
+        if seconds:
+            n = max(n, max(seconds) + 1)
+    buckets = [
+        {"second": s,
+         "errors_by_op": {op: 0 for op in seconds_by_op}}
+        for s in range(n)
+    ]
+    for op, seconds in seconds_by_op.items():
+        for second in seconds:
+            buckets[second]["errors_by_op"][op] += 1
+    return buckets
+
+
 # Log-spaced bucket upper edges in ms. Latencies above the last edge
 # land in the overflow bucket, whose upper_ms is None.
 HISTOGRAM_EDGES_MS = (
