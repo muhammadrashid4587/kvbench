@@ -1098,7 +1098,11 @@ With `--compare-file PATH` the run is compared against a previous
 run's JSON report (the `--json` output of an earlier run, usually
 the last one): each backend is matched by name, and both reports
 gain a Comparison with previous run section with ops/sec and p99
-side by side, the percentage change of each, and a verdict per
+side by side, the percentage change of each, an Errors column
+per side with that side's total error count (under `errors` /
+`baseline_errors` on the entry in JSON; n/a/null for a baseline
+with no numeric count, e.g. one recorded before error
+tracking), and a verdict per
 backend — `faster`, `slower`, `about the same` (within 1%), or
 `regression` when a threshold was given and passed. Each compared
 backend also carries a per-operation p99 / ops-sec delta table —
@@ -2348,7 +2352,23 @@ make test
   verdict, so a backend that got faster than the baseline
   while failing more still reads as a pure win at the top
   level; a baseline with no numeric count reads n/a on
-  that side.
+  that side. Done in 0.107.0: the main comparison table
+  carries Errors now/prev columns before the verdict, from
+  the same `errors` / `baseline_errors` totals the JSON
+  entry carries, so a backend that got faster than the
+  baseline while failing more no longer reads as a pure win
+  at the top level either; a baseline with no numeric count
+  (recorded before error tracking, or a hand-made count
+  that is not a number) reads n/a (null in JSON), not a
+  fabricated 0, and an entry built before 0.107.0 renders
+  n/a on both sides.
+  Next: the same totals on the CLI verdict line — the
+  comparison table and JSON now show each side's total
+  error count, but the one-line verdict printed to stdout
+  (`format_verdict`) shows only the ops/sec and p99
+  changes, so a terminal-only run that got faster while
+  failing more still reads as a pure win there; a side
+  with no numeric count reads n/a on that side.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

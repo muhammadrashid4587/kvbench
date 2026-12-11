@@ -161,13 +161,14 @@ def _baseline_per_op():
 
 def _baseline_doc(name="cinder (127.0.0.1:6379)", ops_per_sec=10_000,
                   p99_ms=0.1, workload=None, generated="2026-11-23T00:00:00+00:00",
-                  histograms_by_op=None, per_op=None, sweeps=None):
+                  histograms_by_op=None, per_op=None, sweeps=None,
+                  errors=0):
     result = {
         "name": name,
         "ops": 100,
         "elapsed_s": 0.01,
         "ops_per_sec": ops_per_sec,
-        "errors": 0,
+        "errors": errors,
         "error_sample": "",
         "summary": {
             "count": 100,
@@ -3035,12 +3036,73 @@ class TestComparisonInReports(unittest.TestCase):
         self.assertIn("Baseline generated: 2026-11-23", text)
         self.assertIn(
             "| Backend | Ops/sec now | Ops/sec prev | Ops/sec Δ | "
-            "p99 now (ms) | p99 prev (ms) | p99 Δ | Verdict |", text)
+            "p99 now (ms) | p99 prev (ms) | p99 Δ | "
+            "Errors now | Errors prev | Verdict |", text)
         self.assertIn(
             "| cinder (127.0.0.1:6379) | 10,000 | 8,000 | +25.0% | "
-            "0.100 | 0.120 | -16.7% | faster |", text)
+            "0.100 | 0.120 | -16.7% | 0 | 0 | faster |", text)
         self.assertIn("compares this run against an earlier JSON report",
                       text)
+
+    def test_main_comparison_carries_total_errors(self):
+        # The main comparison table carries Errors now/prev
+        # columns with each side's total error count, and the
+        # JSON entry the same totals under "errors" /
+        # "baseline_errors", so a backend that got faster than
+        # the baseline while failing more does not read as a
+        # pure win at the top level.
+        result = _result()
+        result.errors = 1_234
+        comparison = compare_results(
+            [result],
+            _baseline_doc(ops_per_sec=8_000, p99_ms=0.12, errors=5),
+            _workload_dict(_workload()), "prev.json")
+        entry = comparison["entries"][0]
+        self.assertEqual(
+            (entry["errors"], entry["baseline_errors"]), (1_234, 5))
+        text = render_markdown([result], _workload(), "kvbench",
+                               comparison)
+        self.assertIn(
+            "| cinder (127.0.0.1:6379) | 10,000 | 8,000 | +25.0% | "
+            "0.100 | 0.120 | -16.7% | 1,234 | 5 | faster |", text)
+        parsed = json.loads(render_json(
+            [result], _workload(), "kvbench", comparison))
+        json_entry = parsed["comparison"]["entries"][0]
+        self.assertEqual(
+            (json_entry["errors"], json_entry["baseline_errors"]),
+            (1_234, 5))
+
+    def test_main_comparison_missing_baseline_errors_is_na(self):
+        # A baseline with no numeric total — recorded before
+        # error tracking, or a hand-made count that is not a
+        # number (a bool included) — reads n/a in Markdown and
+        # null in JSON, not a fabricated 0, while this run's
+        # total still shows. An entry built before 0.107.0,
+        # carrying neither field, renders n/a on both sides.
+        for baseline_errors in (None, "many", True):
+            result = _result()
+            result.errors = 7
+            comparison = compare_results(
+                [result],
+                _baseline_doc(ops_per_sec=8_000, p99_ms=0.12,
+                              errors=baseline_errors),
+                _workload_dict(_workload()), "prev.json")
+            self.assertIsNone(
+                comparison["entries"][0]["baseline_errors"])
+            text = render_markdown([result], _workload(),
+                                   "kvbench", comparison)
+            self.assertIn("| -16.7% | 7 | n/a | faster |", text)
+            parsed = json.loads(render_json(
+                [result], _workload(), "kvbench", comparison))
+            self.assertIsNone(
+                parsed["comparison"]["entries"][0]
+                ["baseline_errors"])
+        comparison = self._comparison(ops_per_sec=8_000, p99_ms=0.12)
+        del comparison["entries"][0]["errors"]
+        del comparison["entries"][0]["baseline_errors"]
+        text = render_markdown([_result()], _workload(), "kvbench",
+                               comparison)
+        self.assertIn("| -16.7% | n/a | n/a | faster |", text)
 
     def test_markdown_workload_warning(self):
         comparison = compare_results(

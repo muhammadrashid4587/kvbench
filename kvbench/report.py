@@ -2468,7 +2468,14 @@ def _comparison_lines(comparison):
 
     One row per backend matched by name, with the current and
     baseline ops/sec and p99 and the percentage change of each,
-    plus a verdict line per backend. The table is followed by a
+    plus an Errors column per side with that side's total error
+    count (the entry's ``errors`` / ``baseline_errors`` — n/a
+    when a side carries no numeric count, e.g. a baseline
+    recorded before error tracking, and for an entry built
+    before 0.107.0, which may carry neither field), so a
+    backend that got faster than the baseline while failing
+    more does not read as a pure win, and a verdict per
+    backend. The table is followed by a
     per-operation p99 / ops-sec delta table per compared backend
     — one row per op that ran — and a per-op histogram
     comparison table for every op that ran — each op's p50/p99
@@ -2518,8 +2525,10 @@ def _comparison_lines(comparison):
     if comparison["entries"]:
         lines += [
             "| Backend | Ops/sec now | Ops/sec prev | Ops/sec Δ | "
-            "p99 now (ms) | p99 prev (ms) | p99 Δ | Verdict |",
-            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+            "p99 now (ms) | p99 prev (ms) | p99 Δ | "
+            "Errors now | Errors prev | Verdict |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | "
+            "---: | ---: | --- |",
         ]
         for entry in comparison["entries"]:
             ops_delta = entry["ops_sec_delta_pct"]
@@ -2535,7 +2544,10 @@ def _comparison_lines(comparison):
                 f"{ops_delta_text} | "
                 f"{entry['p99_ms']:.3f} | "
                 f"{entry['baseline_p99_ms']:.3f} | "
-                f"{p99_delta_text} | {entry['verdict']} |"
+                f"{p99_delta_text} | "
+                f"{_fmt_error_count(entry.get('errors'))} | "
+                f"{_fmt_error_count(entry.get('baseline_errors'))} | "
+                f"{entry['verdict']} |"
             )
         lines.append("")
         # Per-operation p99 / ops-sec deltas per compared backend:

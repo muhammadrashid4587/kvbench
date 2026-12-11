@@ -50,7 +50,7 @@ from datetime import datetime, timezone
 from .history import (_WORKLOAD_KEYS, _sweep_step_histograms,
                       _sweep_step_histogram_comparison_rows,
                       _sweep_step_op_numbers, _sweep_step_per_op,
-                      load_history)
+                      _total_error_count, load_history)
 from .report import (_bucket_drift, _histograms_or_none,
                      _sweep_step_total_error_count)
 
@@ -1172,7 +1172,13 @@ def compare_results(results, baseline_doc, current_workload,
 
     Backends are matched by name. Each matched backend gets an
     entry with the current and baseline ops/sec and p99, the
-    percentage change of each, the error counts, a verdict, and a
+    percentage change of each, each side's total error count
+    (``errors`` for this run, ``baseline_errors`` for the
+    baseline — None when the baseline carries no numeric
+    count, e.g. a baseline recorded before error tracking or
+    a hand-made count that is not a number, so the JSON null
+    and the Markdown main table's n/a cannot disagree), a
+    verdict, and a
     ``regression`` flag: True when a threshold was given and the
     ops/sec fell by more than the threshold, or the p99 rose by
     more than it. Each entry also carries the per-operation
@@ -1289,7 +1295,7 @@ def compare_results(results, baseline_doc, current_workload,
             "baseline_p99_ms": baseline_p99,
             "p99_delta_pct": p99_delta,
             "errors": result.errors,
-            "baseline_errors": baseline.get("errors"),
+            "baseline_errors": _total_error_count(baseline),
             "verdict": _verdict(ops_delta, p99_delta, regression),
             "regression": regression,
             "per_op": per_op,
