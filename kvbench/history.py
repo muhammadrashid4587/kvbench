@@ -158,7 +158,13 @@ comparison rows also carry each side's per-op error count
 delta tables show, so the two tables cannot disagree — in
 both the Markdown and JSON views, overall and per op; a run
 recorded before 0.92.0 carries no counts and reads n/a on
-that side.
+that side. Since 0.101.0 the trend runs table and the
+best/worst overall table also carry each run's total error
+count (``errors`` in the JSON views) from the record's own
+``errors`` field — the same count ``--show-history`` shows —
+so a run that got faster while failing more no longer reads
+as a pure win there; a record with no numeric count reads
+n/a (null in JSON), not a fabricated 0.
 """
 
 import json
@@ -423,6 +429,27 @@ def _ops_sec_delta(entry, previous):
         return "-"
     change = (current - prev) / prev * 100
     return f"{change:+.1f}%"
+
+
+def _total_error_count(entry):
+    """A run record's total error count, or None when unknown.
+
+    History records carry the count under ``errors`` (the same
+    field ``--show-history`` shows). A record with no numeric
+    count — a hand-made record, or one whose count is not a
+    number — reads None, not 0: the count is unknown, not zero,
+    like the per-op counts since 0.92.0.
+    """
+    errors = entry.get("errors") if isinstance(entry, dict) else None
+    if isinstance(errors, bool) or not isinstance(errors, (int, float)):
+        return None
+    return errors
+
+
+def _fmt_error_count(errors):
+    """A total error count for a Markdown table, or n/a."""
+    return f"{errors:,}" if isinstance(errors, (int, float)) \
+        and not isinstance(errors, bool) else "n/a"
 
 
 def _sparkline(values):
@@ -1424,7 +1451,8 @@ def format_trend(entries, limit=20):
     ``entries`` are in file order (oldest first). Each backend gets
     its own section: a table of its most recent ``limit`` runs with
     ops/sec, the change versus the previous run of that backend,
-    and p99 alongside, plus a sparkline of ops/sec over those runs
+    p99 and the run's total error count alongside (n/a for a
+    record with no numeric count), plus a sparkline of ops/sec over those runs
     (oldest to newest) and the first-to-last change in ops/sec and
     in p99, followed by the per-op ops/sec and p99 delta table —
     one row per op that ran, first run in the window to the last,
@@ -1496,8 +1524,8 @@ def format_trend(entries, limit=20):
         sections.append(f"### {backend}")
         sections.append("")
         sections.append("| Time (UTC) | Ops/sec | Ops/sec vs prev | "
-                        "p99 (ms) |")
-        sections.append("| --- | ---: | ---: | ---: |")
+                        "p99 (ms) | Errors |")
+        sections.append("| --- | ---: | ---: | ---: | ---: |")
         for entry in reversed(window):
             timestamp = entry.get("timestamp", "")[:19].replace("T", " ")
             ops_sec = entry.get("ops_per_sec")
@@ -1508,7 +1536,8 @@ def format_trend(entries, limit=20):
                         if isinstance(p99, (int, float)) else "-")
             sections.append(
                 f"| {timestamp} | {ops_cell} | "
-                f"{previous_by_id[id(entry)]} | {p99_cell} |"
+                f"{previous_by_id[id(entry)]} | {p99_cell} | "
+                f"{_fmt_error_count(_total_error_count(entry))} |"
             )
         sections.append("")
         sections.append(f"Trend (oldest → newest): {_sparkline(values)}")
@@ -1596,7 +1625,7 @@ def _trend_first_to_last(values):
     }
 
 
-def _trend_table_rows(runs, window, pick):
+def _trend_table_rows(runs, window, pick, include_errors=False):
     """One trend table as JSON data, in window order (oldest first).
 
     ``pick(entry)`` returns the numbers source for a run — the
@@ -1608,7 +1637,12 @@ def _trend_table_rows(runs, window, pick):
     counts — the same rule the Markdown tables use), and p99.
     A run whose ops/sec or p99 is not a number still gets a
     row, with None in its place — the Markdown table shows "-"
-    for it.
+    for it. With ``include_errors`` (the overall table) each
+    row also carries the run's total error count under
+    ``errors`` — None for a record with no numeric count, the
+    same count the Markdown table's Errors column shows; the
+    per-op and sweep-step tables carry no such total and leave
+    the key out.
     """
     previous_by_id = {}
     previous = None
@@ -1634,7 +1668,7 @@ def _trend_table_rows(runs, window, pick):
             delta = ((ops_sec - prev["ops_per_sec"])
                      / prev["ops_per_sec"] * 100)
         p99 = source.get("p99_ms")
-        rows.append({
+        row = {
             "timestamp": entry.get("timestamp", "")[:19].replace(
                 "T", " "),
             "ops_per_sec": (ops_sec
@@ -1642,11 +1676,14 @@ def _trend_table_rows(runs, window, pick):
                             else None),
             "ops_sec_delta_pct": delta,
             "p99_ms": p99 if isinstance(p99, (int, float)) else None,
-        })
+        }
+        if include_errors:
+            row["errors"] = _total_error_count(source)
+        rows.append(row)
     return rows
 
 
-def _trend_section_data(runs, window, pick):
+def _trend_section_data(runs, window, pick, include_errors=False):
     """One trend section as JSON data: its table plus first-to-last.
 
     ``pick`` is the same selector :func:`_trend_table_rows`
@@ -1655,7 +1692,8 @@ def _trend_section_data(runs, window, pick):
     — None for a side with fewer than two values, so a single
     run carries no change to report, like the Markdown view.
     """
-    rows = _trend_table_rows(runs, window, pick)
+    rows = _trend_table_rows(runs, window, pick,
+                             include_errors=include_errors)
     return {
         "runs": rows,
         "first_to_last": {
@@ -1889,7 +1927,9 @@ def trend_comparison(entries, limit=20):
     ``entries`` are in file order (oldest first). Each backend
     gets the same trend the Markdown view renders, as data: its
     most recent ``limit`` runs with ops/sec, the change versus
-    the previous run, and p99, plus the sparkline and the
+    the previous run, p99 and each run's total error count
+    under ``errors`` (None for a record with no numeric
+    count), plus the sparkline and the
     first-to-last change in ops/sec and in p99, plus the per-op
     ops/sec and p99 deltas, first run in the window to the last,
     under ``per_op_deltas`` — one row per op that ran, or None
@@ -1969,7 +2009,8 @@ def trend_comparison(entries, limit=20):
     backends = []
     for backend, runs in by_backend.items():
         window = runs[-limit:]
-        overall = _trend_section_data(runs, window, lambda e: e)
+        overall = _trend_section_data(runs, window, lambda e: e,
+                                      include_errors=True)
         values = [row["ops_per_sec"] for row in overall["runs"]
                   if row["ops_per_sec"] is not None]
         per_op = {}
@@ -2136,7 +2177,7 @@ def write_trend_json(path, entries, limit=20):
 
 
 
-def _run_numbers(entry, histograms=None):
+def _run_numbers(entry, histograms=None, include_errors=False):
     """A run's headline numbers as a small dict, or None.
 
     The timestamp is kept for the table; a run with no numeric
@@ -2145,6 +2186,11 @@ def _run_numbers(entry, histograms=None):
     per-operation latency histograms (op name to bucket list),
     carried only when the run has them — the best/worst tables
     show the picked runs' latency shapes alongside their p99.
+    With ``include_errors`` (the overall best/worst pick) the
+    numbers also carry the run's total error count under
+    ``errors`` — None for a record with no numeric count; the
+    per-op and sweep-step picks carry no such total and leave
+    the key out, so their tables render unchanged.
     """
     ops_sec = entry.get("ops_per_sec")
     if not isinstance(ops_sec, (int, float)):
@@ -2157,6 +2203,8 @@ def _run_numbers(entry, histograms=None):
     }
     if histograms is not None:
         numbers["histograms_by_op"] = histograms
+    if include_errors:
+        numbers["errors"] = _total_error_count(entry)
     return numbers
 
 
@@ -3327,8 +3375,9 @@ def best_worst_comparison(entries, workload=None):
 
     ``entries`` are in file order (oldest first). Each backend
     gets its best run (highest ops/sec) and its worst run
-    (lowest), with ops/sec and p99 for each and the percentage
-    change between them — best vs worst, so a wide spread says
+    (lowest), with ops/sec, p99 and the total error count
+    (``errors``, None for a record with no numeric count) for
+    each and the percentage change between them — best vs worst, so a wide spread says
     the backend's performance varies a lot run to run, while a
     narrow one says it is steady. The same pick is made per
     operation type (SET, GET, INCR, DEL) from the per-op data, so a
@@ -3406,7 +3455,8 @@ def best_worst_comparison(entries, workload=None):
     backends = []
     for backend, runs in by_backend.items():
         usable = [(e, _run_numbers(
-            e, _histograms_or_none(e.get("histograms_by_op"))))
+            e, _histograms_or_none(e.get("histograms_by_op")),
+            include_errors=True))
             for e in runs]
         usable = [(e, n) for e, n in usable if n is not None]
         pair = _best_worst_pair(usable)
@@ -3492,8 +3542,16 @@ def _fmt_delta(value):
 
 
 def _best_worst_lines(title, best, worst, ops_delta, p99_delta):
-    """One best-vs-worst table: ops/sec and p99 side by side."""
-    return [
+    """One best-vs-worst table: ops/sec and p99 side by side.
+
+    When either pick carries a total error count (the overall
+    pick, since 0.101.0) an Errors row follows the p99 row —
+    n/a for a side whose record carries no numeric count, and
+    no percentage change, since a count that rose from 0 has
+    none. The per-op and sweep-step picks carry no such total,
+    so their tables render unchanged.
+    """
+    lines = [
         f"#### {title}",
         "",
         "| | Best run | Worst run | Best vs worst |",
@@ -3506,8 +3564,13 @@ def _best_worst_lines(title, best, worst, ops_delta, p99_delta):
         f"| p99 (ms) | {_fmt_p99(best['p99_ms'])} | "
         f"{_fmt_p99(worst['p99_ms'])} | "
         f"{_fmt_delta(p99_delta)} |",
-        "",
     ]
+    if "errors" in best or "errors" in worst:
+        lines.append(
+            f"| Errors | {_fmt_error_count(best.get('errors'))} | "
+            f"{_fmt_error_count(worst.get('errors'))} | |")
+    lines.append("")
+    return lines
 
 
 def _describe_workload(workload):
@@ -3534,8 +3597,8 @@ def format_best_worst(entries, workload=None):
     """Render the best-vs-worst comparison as Markdown.
 
     One section per backend: a table with the best and worst
-    runs' ops/sec and p99 and the percentage change between
-    them, then a per-op ops/sec and p99 delta table between the
+    runs' ops/sec, p99 and total error counts and the
+    percentage change between them, then a per-op ops/sec and p99 delta table between the
     best and worst runs — one row per op that ran, built from
     the same shared helper the JSON carries, so a backend whose
     throughput swung also shows which op moved — then the

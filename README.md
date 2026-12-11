@@ -662,8 +662,9 @@ rather than failing the trend view.
 With `--trend` the same history renders as an ops/sec-over-time
 chart, one section per backend: a table of the most recent runs
 (20 by default, `--history-limit N` to change it) with ops/sec,
-the change versus the previous run of that backend, and p99
-alongside, plus a sparkline of ops/sec over those runs (oldest to
+the change versus the previous run of that backend, p99 and
+the run's total error count alongside (an Errors column, n/a
+for a record with no numeric count), plus a sparkline of ops/sec over those runs (oldest to
 newest) and the first-to-last change in ops/sec and in p99 — a
 backend whose tail crept up reads at a glance even when its
 throughput moved the other way — plus a per-op ops/sec and p99
@@ -811,7 +812,8 @@ write without it.
 With `--trend-json PATH` the same trend is also written as JSON
 — one entry per backend under `backends`, with the runs in the
 window (timestamp, ops/sec, the change versus the previous run,
-and p99), the sparkline, the first-to-last change in ops/sec and
+p99 and the run's total error count under `errors`, null for
+a record with no numeric count), the sparkline, the first-to-last change in ops/sec and
 in p99, the per-op ops/sec and p99 deltas, first run to last,
 under `per_op_deltas` — one row per op that ran, with the first
 and last runs' ops/sec and p99 and the percentage change of
@@ -882,8 +884,9 @@ sees what the best/worst views show for the same step. Like
 
 With `--best-worst` the same history renders as a best-run vs
 worst-run comparison, one section per backend: a table with the
-best and worst runs' ops/sec and p99 side by side and the
-percentage change between them, so a backend whose throughput
+best and worst runs' ops/sec and p99 side by side, each run's
+total error count (an Errors row, n/a for a record with no
+numeric count), and the percentage change between them, so a backend whose throughput
 swings run to run reads at a glance — a wide spread says the
 runs vary a lot, a narrow one says the backend is steady. Each
 backend also gets the same table per operation type (SET, GET,
@@ -975,7 +978,9 @@ the header names the workload that was matched.
 `--best-worst-out PATH` writes the same comparison to a Markdown
 file (the exact text printed to stdout), and
 `--best-worst-json PATH` writes it as JSON (best and worst run
-per backend and per op, with ops/sec, p99, the deltas, and the
+per backend and per op, with ops/sec, p99, the overall picks'
+total error count under `errors` (null for a record with no
+numeric count), the deltas, and the
 per-op histograms — `histograms_by_op` on the best and worst
 runs, `histogram` on each per-op pick — plus each per-op
 section's own histogram comparison under
@@ -2190,7 +2195,23 @@ make test
   records carry it and `--show-history` shows it, but the
   trend and best/worst run tables show only ops/sec and
   p99, so a run that got faster while failing more reads
-  as a pure win there.
+  as a pure win there. Done in 0.101.0: the trend runs table
+  carries an Errors column and each trend-JSON run row the
+  same count under `errors`, and the best/worst overall
+  table carries an Errors row with the count under `errors`
+  on the JSON best/worst picks, from the record's own
+  `errors` field, so a run that got faster while failing
+  more no longer reads as a pure win in either view; a
+  record with no numeric count reads n/a (null in JSON),
+  not a fabricated 0, and the per-op and sweep-step tables,
+  which carry no run total, render unchanged.
+  Next: the same total error count in the sweep-step trend
+  runs tables and best/worst step tables — a step record
+  carries no total, but its per-op counts under
+  `errors_by_op` (since 0.95.0) sum to one, so a step that
+  got faster while failing more reads the same way there;
+  a step recorded before 0.95.0 carries no counts and reads
+  n/a on that side.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

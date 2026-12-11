@@ -411,6 +411,45 @@ class TestFormatTrend(unittest.TestCase):
         self.assertIn("40,000", text)
         self.assertIn("60,000", text)
 
+    def test_table_shows_total_errors_per_run(self):
+        # A run that got faster while failing more must not
+        # read as a pure win: the runs table carries each
+        # run's total error count, and the trend JSON carries
+        # the same count on each run row.
+        workload = _make_workload()
+        entries = []
+        for rate, errors in ((40000.0, 0), (60000.0, 7)):
+            result = _make_mixed_result(ops_per_sec=rate)
+            result.errors = errors
+            entries.append(build_record(result, workload, "kvbench"))
+        text = format_trend(entries)
+        self.assertIn("| Time (UTC) | Ops/sec | Ops/sec vs prev | "
+                      "p99 (ms) | Errors |", text)
+        self.assertIn("| 60,000 | +50.0% | 0.020 | 7 |", text)
+        self.assertIn("| 40,000 | - | 0.020 | 0 |", text)
+        backend = trend_comparison(entries)["backends"][0]
+        self.assertEqual([row["errors"] for row in backend["runs"]],
+                         [0, 7])
+        # The per-op trend tables carry no run total, so their
+        # JSON rows leave the key out.
+        for section in backend["per_op"].values():
+            for row in section["runs"]:
+                self.assertNotIn("errors", row)
+
+    def test_table_errors_unknown_for_record_without_count(self):
+        # A record with no numeric total — hand-made, or a
+        # count that is not a number — reads n/a in Markdown
+        # and null in JSON, not a fabricated 0.
+        entries = self._entries(rates=(40000.0, 60000.0))
+        del entries[0]["errors"]
+        entries[1]["errors"] = "many"
+        text = format_trend(entries)
+        self.assertIn("| 60,000 | +50.0% | 0.020 | n/a |", text)
+        self.assertIn("| 40,000 | - | 0.020 | n/a |", text)
+        backend = trend_comparison(entries)["backends"][0]
+        self.assertEqual([row["errors"] for row in backend["runs"]],
+                         [None, None])
+
     def test_sparkline_runs_oldest_to_newest(self):
         text = format_trend(self._entries())
         self.assertIn("Trend (oldest → newest): ▁▅█", text)
@@ -4267,6 +4306,41 @@ class TestBestWorstComparison(unittest.TestCase):
         # 60000 vs 40000 is +50.0%; p99 is 0.020 ms in both.
         self.assertAlmostEqual(backend["ops_sec_delta_pct"], 50.0)
         self.assertAlmostEqual(backend["p99_delta_pct"], 0.0)
+
+    def test_overall_table_shows_total_errors(self):
+        # The best run failed more than the worst: the overall
+        # table and the JSON picks carry each run's total
+        # error count, so the faster run does not read as a
+        # pure win.
+        workload = _make_workload()
+        entries = []
+        for rate, errors in ((40000.0, 1), (60000.0, 9)):
+            result = _make_mixed_result(ops_per_sec=rate)
+            result.errors = errors
+            entries.append(build_record(result, workload, "kvbench"))
+        backend = best_worst_comparison(entries)["backends"][0]
+        self.assertEqual(backend["best"]["errors"], 9)
+        self.assertEqual(backend["worst"]["errors"], 1)
+        text = format_best_worst(entries)
+        self.assertIn("| Errors | 9 | 1 | |", text)
+        # Only the overall table carries the run total; the
+        # per-op picks leave the key out and render no row.
+        self.assertEqual(text.count("| Errors |"), 1)
+        for pick in backend["per_op"].values():
+            self.assertNotIn("errors", pick["best"])
+            self.assertNotIn("errors", pick["worst"])
+
+    def test_overall_errors_unknown_for_record_without_count(self):
+        # A picked record with no numeric total reads n/a in
+        # Markdown and null in JSON, not a fabricated 0.
+        entries = self._entries(rates=(40000.0, 60000.0))
+        del entries[0]["errors"]
+        entries[1]["errors"] = "many"
+        backend = best_worst_comparison(entries)["backends"][0]
+        self.assertIsNone(backend["best"]["errors"])
+        self.assertIsNone(backend["worst"]["errors"])
+        self.assertIn("| Errors | n/a | n/a | |",
+                      format_best_worst(entries))
 
     def test_p99_delta_between_best_and_worst(self):
         workload = _make_workload()
