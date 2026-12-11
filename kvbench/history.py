@@ -164,7 +164,13 @@ count (``errors`` in the JSON views) from the record's own
 ``errors`` field — the same count ``--show-history`` shows —
 so a run that got faster while failing more no longer reads
 as a pure win there; a record with no numeric count reads
-n/a (null in JSON), not a fabricated 0.
+n/a (null in JSON), not a fabricated 0. Since 0.102.0 the
+sweep-step trend runs tables and best/worst step tables carry
+the same total for the step, summed from its per-op counts
+under ``errors_by_op`` (since 0.95.0) — a step record carries
+no total of its own — in both the Markdown and JSON views; a
+step recorded before 0.95.0, or one whose counts are not all
+numbers, reads n/a (null in JSON) on that side.
 """
 
 import json
@@ -444,6 +450,30 @@ def _total_error_count(entry):
     if isinstance(errors, bool) or not isinstance(errors, (int, float)):
         return None
     return errors
+
+
+def _sweep_step_total_error_count(step):
+    """A sweep step's total error count, or None when unknown.
+
+    A step record carries no total of its own; its per-op
+    counts under ``errors_by_op`` (since 0.95.0) sum to one —
+    an empty mapping is a step that failed nothing, so 0. A
+    step recorded before 0.95.0 carries no counts at all, and
+    a hand-made step may carry something else entirely or a
+    count that is not a number: both read None, not 0 — the
+    total is unknown, not zero, like the run total since
+    0.101.0.
+    """
+    errors_by_op = (step.get("errors_by_op")
+                    if isinstance(step, dict) else None)
+    if not isinstance(errors_by_op, dict):
+        return None
+    total = 0
+    for count in errors_by_op.values():
+        if isinstance(count, bool) or not isinstance(count, (int, float)):
+            return None
+        total += count
+    return total
 
 
 def _fmt_error_count(errors):
@@ -881,7 +911,9 @@ def _sweep_trend_lines(runs, window):
     that ran — one keyspace size, one client count, one value size,
     one pipeline depth, one read:write ratio —
     gets its own table: ops/sec, the change versus the previous run
-    that recorded the same step, and p99, plus a sparkline and the
+    that recorded the same step, p99 and the step's total error
+    count alongside (summed from its per-op counts, n/a for a
+    step recorded before 0.95.0), plus a sparkline and the
     first-to-last change in ops/sec and in p99. The table is the same shape as the
     overall and per-op trend tables, built from the same
     ``_ops_sec_delta`` and ``_sparkline`` helpers, so the views
@@ -979,8 +1011,8 @@ def _sweep_trend_lines(runs, window):
                 f"#### {label} — {step_label} ops/sec trend")
             lines.append("")
             lines.append("| Time (UTC) | Ops/sec | Ops/sec vs prev | "
-                         "p99 (ms) |")
-            lines.append("| --- | ---: | ---: | ---: |")
+                         "p99 (ms) | Errors |")
+            lines.append("| --- | ---: | ---: | ---: | ---: |")
             for entry in reversed(window):
                 step = _sweep_step_entry(entry, kind, step_key,
                                          step_value)
@@ -994,9 +1026,12 @@ def _sweep_trend_lines(runs, window):
                 p99 = step.get("p99_ms")
                 p99_cell = (f"{p99:.3f}"
                             if isinstance(p99, (int, float)) else "-")
+                errors_cell = _fmt_error_count(
+                    _sweep_step_total_error_count(step))
                 lines.append(
                     f"| {timestamp} | {ops_cell} | "
-                    f"{previous_by_id[id(entry)]} | {p99_cell} |"
+                    f"{previous_by_id[id(entry)]} | {p99_cell} | "
+                    f"{errors_cell} |"
                 )
             lines.append("")
             lines.append(
@@ -1474,7 +1509,10 @@ def format_trend(entries, limit=20):
     runs that swung it,
     and the same chart per sweep step (keyspace size, client count,
     value size, pipeline depth, read:write ratio) for the steps
-    that ran, so a step's throughput trend reads on its own too,
+    that ran — each step's table carrying its total error count
+    alongside (summed from its per-op counts, n/a for a step
+    recorded before 0.95.0) — so a step's throughput trend reads
+    on its own too,
     with a p99 first-to-last change per step beside the ops/sec
     one, so a step whose tail crept up reads at a glance,
     and each sweep-step section ends with that step's
@@ -1625,7 +1663,7 @@ def _trend_first_to_last(values):
     }
 
 
-def _trend_table_rows(runs, window, pick, include_errors=False):
+def _trend_table_rows(runs, window, pick, error_count=None):
     """One trend table as JSON data, in window order (oldest first).
 
     ``pick(entry)`` returns the numbers source for a run — the
@@ -1637,12 +1675,14 @@ def _trend_table_rows(runs, window, pick, include_errors=False):
     counts — the same rule the Markdown tables use), and p99.
     A run whose ops/sec or p99 is not a number still gets a
     row, with None in its place — the Markdown table shows "-"
-    for it. With ``include_errors`` (the overall table) each
-    row also carries the run's total error count under
-    ``errors`` — None for a record with no numeric count, the
-    same count the Markdown table's Errors column shows; the
-    per-op and sweep-step tables carry no such total and leave
-    the key out.
+    for it. With ``error_count`` (the overall table, and the
+    sweep-step tables since 0.102.0) each row also carries the
+    total error count ``error_count(source)`` returns under
+    ``errors`` — the run's own count overall, the step's
+    per-op counts summed for a sweep step, None when either
+    is unknown — the same count the Markdown table's Errors
+    column shows; the per-op tables carry no such total and
+    leave the key out.
     """
     previous_by_id = {}
     previous = None
@@ -1677,13 +1717,13 @@ def _trend_table_rows(runs, window, pick, include_errors=False):
             "ops_sec_delta_pct": delta,
             "p99_ms": p99 if isinstance(p99, (int, float)) else None,
         }
-        if include_errors:
-            row["errors"] = _total_error_count(source)
+        if error_count is not None:
+            row["errors"] = error_count(source)
         rows.append(row)
     return rows
 
 
-def _trend_section_data(runs, window, pick, include_errors=False):
+def _trend_section_data(runs, window, pick, error_count=None):
     """One trend section as JSON data: its table plus first-to-last.
 
     ``pick`` is the same selector :func:`_trend_table_rows`
@@ -1693,7 +1733,7 @@ def _trend_section_data(runs, window, pick, include_errors=False):
     run carries no change to report, like the Markdown view.
     """
     rows = _trend_table_rows(runs, window, pick,
-                             include_errors=include_errors)
+                             error_count=error_count)
     return {
         "runs": rows,
         "first_to_last": {
@@ -1718,7 +1758,9 @@ def _sweep_trend_entries(runs, window):
     kind, label and raw value, the step label the Markdown
     view renders, the step's runs table (timestamp, ops/sec,
     the change versus the previous run that recorded the
-    same step, and p99), the sparkline and the first-to-last
+    same step, p99 and the step's total error count under
+    ``errors`` — its per-op counts summed, None for a step
+    recorded before 0.95.0), the sparkline and the first-to-last
     change in ops/sec and in p99, plus the step's per-op
     latency histograms from the latest run that recorded it
     — or a note naming why there are none. The table is the
@@ -1780,7 +1822,8 @@ def _sweep_trend_entries(runs, window):
                 runs, window,
                 lambda e, kind=kind, step_key=step_key,
                 step_value=step_value: _sweep_step_entry(
-                    e, kind, step_key, step_value))
+                    e, kind, step_key, step_value),
+                error_count=_sweep_step_total_error_count)
             values = [row["ops_per_sec"] for row in section["runs"]
                       if row["ops_per_sec"] is not None]
             if not values:
@@ -1962,7 +2005,9 @@ def trend_comparison(entries, limit=20):
     sees what the chart shows for the same op.
     Each backend also carries a ``sweep_trends`` list — one
     entry per sweep step that ran in the window, with the
-    step's runs table, sparkline and first-to-last change in
+    step's runs table (each row carrying the step's total
+    error count under ``errors``, None for a step recorded
+    before 0.95.0), sparkline and first-to-last change in
     ops/sec and in p99, and the step's per-op latency
     histograms from the latest run that recorded it — the
     same per-step trend sections the Markdown view renders,
@@ -2009,8 +2054,9 @@ def trend_comparison(entries, limit=20):
     backends = []
     for backend, runs in by_backend.items():
         window = runs[-limit:]
-        overall = _trend_section_data(runs, window, lambda e: e,
-                                      include_errors=True)
+        overall = _trend_section_data(
+            runs, window, lambda e: e,
+            error_count=_total_error_count)
         values = [row["ops_per_sec"] for row in overall["runs"]
                   if row["ops_per_sec"] is not None]
         per_op = {}
@@ -2177,7 +2223,7 @@ def write_trend_json(path, entries, limit=20):
 
 
 
-def _run_numbers(entry, histograms=None, include_errors=False):
+def _run_numbers(entry, histograms=None, error_count=None):
     """A run's headline numbers as a small dict, or None.
 
     The timestamp is kept for the table; a run with no numeric
@@ -2186,11 +2232,13 @@ def _run_numbers(entry, histograms=None, include_errors=False):
     per-operation latency histograms (op name to bucket list),
     carried only when the run has them — the best/worst tables
     show the picked runs' latency shapes alongside their p99.
-    With ``include_errors`` (the overall best/worst pick) the
-    numbers also carry the run's total error count under
-    ``errors`` — None for a record with no numeric count; the
-    per-op and sweep-step picks carry no such total and leave
-    the key out, so their tables render unchanged.
+    With ``error_count`` (the overall best/worst pick, and
+    the sweep-step picks since 0.102.0) the numbers also carry
+    the total error count ``error_count(entry)`` returns
+    under ``errors`` — the run's own count overall, the
+    step's per-op counts summed for a sweep step, None when
+    either is unknown; the per-op picks carry no such total
+    and leave the key out, so their tables render unchanged.
     """
     ops_sec = entry.get("ops_per_sec")
     if not isinstance(ops_sec, (int, float)):
@@ -2203,8 +2251,8 @@ def _run_numbers(entry, histograms=None, include_errors=False):
     }
     if histograms is not None:
         numbers["histograms_by_op"] = histograms
-    if include_errors:
-        numbers["errors"] = _total_error_count(entry)
+    if error_count is not None:
+        numbers["errors"] = error_count(entry)
     return numbers
 
 
@@ -2373,6 +2421,25 @@ def _sweep_step_per_op(histograms):
             for op, buckets in histograms.items()}
 
 
+def _step_op_error_count(errors_by_op, op):
+    """One op's failed attempts in a sweep step, or None.
+
+    ``errors_by_op`` is the step's per-op count mapping, or
+    None when the step carries none (recorded before
+    0.95.0). An op absent from the mapping never failed, so
+    0; a recorded count that is not a number is unknown, so
+    None — the same rule the step total uses, so the per-op
+    rows and the total cannot disagree about a malformed
+    count.
+    """
+    if errors_by_op is None:
+        return None
+    errors = errors_by_op.get(op, 0)
+    if isinstance(errors, bool) or not isinstance(errors, (int, float)):
+        return None
+    return errors
+
+
 def _sweep_step_op_numbers(step, timestamp):
     """Per-op throughput numbers for one sweep step, derived from its histograms.
 
@@ -2386,7 +2453,8 @@ def _sweep_step_op_numbers(step, timestamp):
     ops/sec and p99, the op's bucket list under
     ``"histogram"``, and the op's failed attempts under
     ``"errors"`` — None when the step carries no
-    ``errors_by_op`` (a step recorded before 0.95.0), 0 for an
+    ``errors_by_op`` (a step recorded before 0.95.0) or the
+    recorded count is not a number, 0 for an
     op that never failed — or None when the step carries no
     usable per-op numbers at all: a step recorded before 0.49.0
     with no error counts either, one recorded with no per-op
@@ -2424,12 +2492,11 @@ def _sweep_step_op_numbers(step, timestamp):
                 "ops_per_sec": count / elapsed_s,
                 "p99_ms": per_op[op]["p99_ms"],
                 "histogram": buckets,
-                "errors": (errors_by_op.get(op, 0)
-                           if errors_by_op is not None else None),
+                "errors": _step_op_error_count(errors_by_op, op),
             }
     if errors_by_op is not None:
         for op in ("SET", "GET", "INCR", "DEL"):
-            errors = errors_by_op.get(op, 0)
+            errors = _step_op_error_count(errors_by_op, op)
             if op in numbers or not errors:
                 continue
             numbers[op] = {
@@ -3003,7 +3070,10 @@ def _best_worst_sweep_pairs(runs):
     read:write ratio — with the step's kind, step key, label and
     unit, its raw value and the step label the report renders,
     the best and worst runs for that step by the step's own
-    ops/sec with the percentage changes between them, and the
+    ops/sec with the percentage changes between them, each
+    pick carrying the step's total error count under
+    ``errors`` (its per-op counts summed, None for a step
+    recorded before 0.95.0), and the
     history entries those picks came from — plus the same pick
     per operation type that ran in the step, under ``per_op``
     (op name to best/worst numbers, the percentage changes
@@ -3047,7 +3117,9 @@ def _best_worst_sweep_pairs(runs):
                                          step_value)
                 if step is None:
                     continue
-                numbers = _run_numbers(step)
+                numbers = _run_numbers(
+                    step,
+                    error_count=_sweep_step_total_error_count)
                 if numbers is None:
                     continue
                 # A step carries no timestamp of its own; the
@@ -3108,7 +3180,9 @@ def _best_worst_sweep_lines(runs):
     count, one value size, one pipeline depth, one read:write
     ratio — gets its own best-vs-worst table: the best and worst
     runs for that step by the step's own ops/sec, with the p99
-    for each and the percentage change between them — the same
+    and the step's total error count for each (summed from its
+    per-op counts, n/a for a step recorded before 0.95.0) and
+    the percentage change between them — the same
     table shape as the overall and per-op best/worst tables,
     built from the same ``_best_worst_lines`` helper, so the
     views cannot disagree — followed by the step's per-op
@@ -3271,7 +3345,9 @@ def _best_worst_sweep_entries(runs):
     read:write ratio — with the step's kind, label and raw value,
     the step label the Markdown view renders, the best and worst
     runs for that step by the step's own ops/sec with the
-    percentage changes between them, and the step's per-op
+    percentage changes between them and each pick's step total
+    error count under ``errors`` (its per-op counts summed,
+    None for a step recorded before 0.95.0), and the step's per-op
     latency histograms from both runs under ``histograms_by_op``
     on the best and worst numbers — plus the step's per-op
     histogram comparison under ``histogram_comparison`` (each
@@ -3456,7 +3532,7 @@ def best_worst_comparison(entries, workload=None):
     for backend, runs in by_backend.items():
         usable = [(e, _run_numbers(
             e, _histograms_or_none(e.get("histograms_by_op")),
-            include_errors=True))
+            error_count=_total_error_count))
             for e in runs]
         usable = [(e, n) for e, n in usable if n is not None]
         pair = _best_worst_pair(usable)
@@ -3544,12 +3620,14 @@ def _fmt_delta(value):
 def _best_worst_lines(title, best, worst, ops_delta, p99_delta):
     """One best-vs-worst table: ops/sec and p99 side by side.
 
-    When either pick carries a total error count (the overall
-    pick, since 0.101.0) an Errors row follows the p99 row —
-    n/a for a side whose record carries no numeric count, and
-    no percentage change, since a count that rose from 0 has
-    none. The per-op and sweep-step picks carry no such total,
-    so their tables render unchanged.
+    When either pick carries an error count (the overall
+    pick since 0.101.0, the sweep-step pick since 0.102.0, and
+    each sweep step's per-op picks, whose numbers carry that
+    op's count) an Errors row follows the p99 row — n/a for a
+    side whose count is unknown, and no percentage change,
+    since a count that rose from 0 has none. The overall
+    per-op picks carry no such count, so their tables render
+    unchanged.
     """
     lines = [
         f"#### {title}",
@@ -3617,7 +3695,9 @@ def format_best_worst(entries, workload=None):
     agree with the overall table's row for the op — or a note
     naming why there is no comparison for the op. Each sweep step that ran then gets its
     own best-vs-worst section — the best and worst runs for that
-    step by the step's own ops/sec, with the step's per-op
+    step by the step's own ops/sec, each pick's step total error
+    count alongside (summed from its per-op counts, n/a for a
+    step recorded before 0.95.0), with the step's per-op
     latency histograms from both runs, drawn with the same
     shared helper the trend's per-step blocks use, so a p99 move
     in a step names the op whose latency shape moved — followed

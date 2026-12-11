@@ -758,7 +758,10 @@ step — one ops/sec and p99 per keyspace size, client count, value
 size, pipeline depth and read:write ratio, plus the step's
 per-operation latency histograms — and below the per-op sections each backend gets one
 trend section per step that ran, with the same table, delta,
-sparkline and first-to-last change as the overall chart, plus a
+sparkline and first-to-last change as the overall chart — the
+table carrying the step's total error count in an Errors
+column, summed from its per-op counts (n/a for a step recorded
+before 0.95.0, when steps carried no per-op counts) — plus a
 p99 first-to-last change per step, and the step's per-operation
 latency histograms from the latest run that recorded it, drawn
 with the same shared helper as the latest run's block, and the
@@ -844,8 +847,10 @@ last runs under `histogram_comparison` (its rows carrying
 each side's per-op error count under `errors_from` and
 `errors_to` too) — plus one per-step trend
 section per sweep step that ran in the window under
-`sweep_trends`: the step's runs table, sparkline and first-to-last
-change in ops/sec and in p99, and the step's per-op latency
+`sweep_trends`: the step's runs table (each row carrying the
+step's total error count under `errors`, its per-op counts
+summed, null for a step recorded before 0.95.0), sparkline and
+first-to-last change in ops/sec and in p99, and the step's per-op latency
 histograms from the latest run that recorded it (or a note under
 `notes` naming why there are none), and the step's first-to-last
 per-op histogram comparison under `histogram_comparison` (each
@@ -869,7 +874,9 @@ side carries no usable per-op numbers — the same per-step trend sections the M
 renders, built from the same shared helper, so a script reading
 the trend JSON sees what the chart shows for the same step — plus one per-step sweep section per sweep step that ran in the window under `sweeps`:
 the step's best and worst runs by the step's own ops/sec, the
-percentage changes between them, and the step's per-op latency
+percentage changes between them, each pick's step total error
+count under `errors` (its per-op counts summed, null for a
+step recorded before 0.95.0), and the step's per-op latency
 histograms from both runs — or notes naming why a pick has none
 — plus the step's per-op histogram comparison under
 `histogram_comparison` on each sweep entry, with `rows` carrying
@@ -929,8 +936,10 @@ histograms are malformed renders a note naming the reason
 instead of a comparison table. Below the per-op sections each
 backend also gets one best-vs-worst section per sweep step that
 ran — the best and worst runs for that step by the step's own
-ops/sec, with the step's per-operation latency histograms from
-both runs, drawn with the same shared helper as the `--trend`
+ops/sec, with each pick's step total error count in an Errors
+row (summed from its per-op counts, n/a for a step recorded
+before 0.95.0) and the step's per-operation latency histograms
+from both runs, drawn with the same shared helper as the `--trend`
 view's per-step blocks, so the two views cannot disagree. The
 step's best and worst runs are picked independently of the
 overall pick, so a step that slowed down in the run that won
@@ -995,7 +1004,9 @@ change, the bucket drift, and each side's per-op error count,
 or `notes` naming why there is
 none — plus one per-step sweep section per sweep step that ran
 under `sweeps`: the step's best and worst runs by the step's
-own ops/sec, the deltas, and the step's per-op histograms from
+own ops/sec, the deltas, each pick's step total error count
+under `errors` (its per-op counts summed, null for a step
+recorded before 0.95.0), and the step's per-op histograms from
 both runs — `histograms_by_op` on the best and worst step
 picks — or `notes` naming why a pick has none — plus the
 step's per-op histogram comparison under `histogram_comparison`
@@ -2211,7 +2222,25 @@ make test
   `errors_by_op` (since 0.95.0) sum to one, so a step that
   got faster while failing more reads the same way there;
   a step recorded before 0.95.0 carries no counts and reads
-  n/a on that side.
+  n/a on that side. Done in 0.102.0: each sweep-step trend
+  runs table carries an Errors column and each trend-JSON
+  `sweep_trends` run row the same total under `errors`, and
+  each best/worst step table carries an Errors row with the
+  total under `errors` on the JSON step picks (so the trend
+  JSON's `sweeps` section carries it too), summed from the
+  step's per-op counts, so a step that got faster while
+  failing more no longer reads as a pure win there either; a
+  step recorded before 0.95.0, or one whose counts are not
+  all numbers, reads n/a (null in JSON), not a fabricated 0,
+  and an empty count mapping reads 0.
+  Next: the same error count in the overall per-op trend
+  runs tables and per-op best/worst tables — each run's
+  per-op entry carries that op's count since 0.92.0, but
+  those tables show only ops/sec and p99, so an op that got
+  faster while failing more still reads as a pure win there
+  (each sweep step's per-op tables already show it); a run
+  recorded before 0.92.0 carries no count and reads n/a on
+  that side.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

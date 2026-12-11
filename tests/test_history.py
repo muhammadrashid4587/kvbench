@@ -1535,6 +1535,43 @@ class TestSweepStepTrendComparison(unittest.TestCase):
             "| SET | 0.100 | 0.100 | 0.100 | 0.100 | +0.0% | "
             "+0.0 pp (<= 0.1 ms) | 1 | 2 |", text)
 
+    def test_step_trend_table_shows_total_errors_per_run(self):
+        # A step that got faster while failing more must not
+        # read as a pure win: the step's trend runs table
+        # carries each run's step total — its per-op counts
+        # summed — and the trend JSON carries the same total
+        # on each sweep_trends run row.
+        entries = [
+            self._step_record(40000.0,
+                              errors_by_op={"SET": 1, "GET": 2}),
+            self._step_record(60000.0,
+                              errors_by_op={"SET": 5, "GET": 4}),
+        ]
+        text = format_trend(entries)
+        self.assertIn("| 60,000 | +50.0% | 0.020 | 9 |", text)
+        self.assertIn("| 40,000 | - | 0.020 | 3 |", text)
+        step = trend_comparison(entries)["backends"][0][
+            "sweep_trends"][0]
+        self.assertEqual([row["errors"] for row in step["runs"]],
+                         [3, 9])
+
+    def test_step_trend_total_errors_unknown_without_counts(self):
+        # A step recorded before 0.95.0 carries no per-op
+        # counts, so its total reads n/a in Markdown and null
+        # in JSON, not a fabricated 0; a step whose counts
+        # are an empty mapping failed nothing and reads 0.
+        entries = [
+            self._step_record(40000.0, errors_by_op={}),
+            self._step_record(60000.0),
+        ]
+        text = format_trend(entries)
+        self.assertIn("| 60,000 | +50.0% | 0.020 | n/a |", text)
+        self.assertIn("| 40,000 | - | 0.020 | 0 |", text)
+        step = trend_comparison(entries)["backends"][0][
+            "sweep_trends"][0]
+        self.assertEqual([row["errors"] for row in step["runs"]],
+                         [0, None])
+
     def test_step_trend_comparison_all_five_kinds(self):
         # Every sweep kind's trend section carries its own
         # comparison — the helper is shared across kinds, not
@@ -5312,6 +5349,46 @@ class TestBestWorstSweepSteps(unittest.TestCase):
         self.assertIn(
             "| SET | 0.100 | 0.100 | 0.100 | 0.100 | +0.0% | "
             "+0.0 pp (<= 0.1 ms) | 1 | 2 |", text)
+
+    def test_step_table_shows_total_errors(self):
+        # The best step failed more than the worst: the
+        # step's best-vs-worst table and the JSON picks carry
+        # each step's total — its per-op counts summed — so
+        # the faster step does not read as a pure win. The
+        # trend JSON's sweeps section carries the same picks.
+        entries = [
+            self._step_record(40000.0,
+                              errors_by_op={"SET": 1, "GET": 2}),
+            self._step_record(60000.0,
+                              errors_by_op={"SET": 5, "GET": 4}),
+        ]
+        step = best_worst_comparison(entries)["backends"][0][
+            "sweeps"][0]
+        self.assertEqual(step["best"]["errors"], 9)
+        self.assertEqual(step["worst"]["errors"], 3)
+        trend_step = trend_comparison(entries)["backends"][0][
+            "sweeps"][0]
+        self.assertEqual(trend_step["best"]["errors"], 9)
+        self.assertEqual(trend_step["worst"]["errors"], 3)
+        self.assertIn("| Errors | 9 | 3 | |",
+                      format_best_worst(entries))
+
+    def test_step_total_errors_unknown_without_counts(self):
+        # A picked step with no per-op counts (recorded
+        # before 0.95.0), or with a count that is not a
+        # number, reads n/a in Markdown and null in JSON,
+        # not a fabricated 0.
+        entries = [
+            self._step_record(40000.0),
+            self._step_record(60000.0,
+                              errors_by_op={"SET": "many"}),
+        ]
+        step = best_worst_comparison(entries)["backends"][0][
+            "sweeps"][0]
+        self.assertIsNone(step["best"]["errors"])
+        self.assertIsNone(step["worst"]["errors"])
+        self.assertIn("| Errors | n/a | n/a | |",
+                      format_best_worst(entries))
 
     def test_step_histogram_comparison_single_run_has_note(self):
         # One run of a step is both its best and its worst, so
