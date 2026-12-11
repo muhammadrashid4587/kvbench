@@ -3886,6 +3886,116 @@ class TestTrendJson(unittest.TestCase):
             "| SET | 0.020 | 0.200 | 0.020 | 0.200 | +900.0% | "
             "-100.0 pp (<= 0.1 ms) |", format_trend(entries))
 
+    def _entries_with_op_errors(self):
+        # First run: SET failed once. Last run: SET failed
+        # twice. GET/INCR never failed on either side.
+        workload = _make_workload()
+        first = _make_mixed_result(ops_per_sec=40000.0)
+        first.errors = 1
+        first.errors_by_op = {"SET": 1}
+        last = _make_mixed_result(ops_per_sec=50000.0)
+        last.errors = 2
+        last.errors_by_op = {"SET": 2}
+        return [build_record(first, workload, "kvbench"),
+                build_record(last, workload, "kvbench")]
+
+    def test_trend_histogram_rows_carry_error_counts(self):
+        # The whole-run first-to-last histogram comparison rows
+        # carry each side's per-op error count — the same counts
+        # the per-op delta table shows for the same two runs, so
+        # the two tables cannot disagree — overall and in the
+        # per-op section, in the trend JSON and the Markdown
+        # chart alike.
+        entries = self._entries_with_op_errors()
+        backend = trend_comparison(entries)["backends"][0]
+        rows = {row["op"]: row
+                for row in backend["histogram_comparison"]["rows"]}
+        self.assertEqual(rows["SET"]["errors_from"], 1)
+        self.assertEqual(rows["SET"]["errors_to"], 2)
+        self.assertEqual(rows["GET"]["errors_from"], 0)
+        self.assertEqual(rows["GET"]["errors_to"], 0)
+        deltas = {row["op"]: row
+                  for row in backend["per_op_deltas"]}
+        for op, row in rows.items():
+            self.assertEqual(row["errors_from"],
+                             deltas[op]["baseline_errors"])
+            self.assertEqual(row["errors_to"],
+                             deltas[op]["errors"])
+        # The per-op section's row is the overall row.
+        per_op_row = backend["per_op"]["SET"][
+            "histogram_comparison"]["rows"][0]
+        self.assertEqual(per_op_row, rows["SET"])
+        text = format_trend(entries)
+        self.assertIn("| Errors first | Errors last |", text)
+        self.assertIn(
+            "| SET | 0.020 | 0.020 | 0.020 | 0.020 | +0.0% | "
+            "+0.0 pp (<= 0.1 ms) | 1 | 2 |", text)
+
+    def test_trend_histogram_rows_without_error_counts_read_na(self):
+        # A run recorded before 0.92.0 carries no per-op
+        # "errors" key: its side reads None — the count is
+        # unknown, not zero — and the Markdown table shows n/a
+        # there, while the side that carries counts still shows
+        # them. With no counts on either side the rows read
+        # None throughout and no Errors columns render.
+        entries = self._entries_with_op_errors()
+        for entry in entries[0]["per_op"].values():
+            del entry["errors"]
+        backend = trend_comparison(entries)["backends"][0]
+        rows = {row["op"]: row
+                for row in backend["histogram_comparison"]["rows"]}
+        self.assertIsNone(rows["SET"]["errors_from"])
+        self.assertEqual(rows["SET"]["errors_to"], 2)
+        text = format_trend(entries)
+        self.assertIn("| Errors first | Errors last |", text)
+        self.assertIn(
+            "| SET | 0.020 | 0.020 | 0.020 | 0.020 | +0.0% | "
+            "+0.0 pp (<= 0.1 ms) | n/a | 2 |", text)
+        for entry in entries[1]["per_op"].values():
+            del entry["errors"]
+        backend = trend_comparison(entries)["backends"][0]
+        for row in backend["histogram_comparison"]["rows"]:
+            self.assertIsNone(row["errors_from"])
+            self.assertIsNone(row["errors_to"])
+        self.assertNotIn("| Errors first | Errors last |",
+                         format_trend(entries))
+
+    def test_trend_histogram_rows_missing_and_error_only_ops(self):
+        # An op that never ran on a side reads None there,
+        # while an op that failed every attempt on a side still
+        # carries its error count on the row the other side's
+        # histogram gives it — both from the same runs the
+        # histogram rows describe.
+        workload = _make_workload()
+        first = _make_mixed_result(ops_per_sec=40000.0)
+        first.errors = 1
+        first.errors_by_op = {"SET": 1}
+        # Last run: every SET failed, GET/INCR succeeded.
+        last = BenchmarkResult(
+            name="cinder (127.0.0.1:6379)", ops=1000,
+            elapsed_s=0.02, errors=500,
+            latencies_ns=[20_000] * 500,
+            latencies_by_op={"GET": [20_000] * 400,
+                             "INCR": [20_000] * 100},
+            errors_by_op={"SET": 500})
+        entries = [build_record(first, workload, "kvbench"),
+                   build_record(last, workload, "kvbench")]
+        rows = {row["op"]: row for row in
+                trend_comparison(entries)["backends"][0]
+                ["histogram_comparison"]["rows"]}
+        self.assertEqual(rows["SET"]["errors_from"], 1)
+        self.assertEqual(rows["SET"]["errors_to"], 500)
+        # Read-only last run instead: SET never ran there.
+        read_only = _make_result(
+            ops=1000, ops_per_sec=50000.0,
+            latencies_by_op={"GET": [20_000] * 1000})
+        entries[1] = build_record(read_only, workload, "kvbench")
+        rows = {row["op"]: row for row in
+                trend_comparison(entries)["backends"][0]
+                ["histogram_comparison"]["rows"]}
+        self.assertEqual(rows["SET"]["errors_from"], 1)
+        self.assertIsNone(rows["SET"]["errors_to"])
+
     def test_trend_json_histogram_comparison_single_run_has_note(self):
         workload = _make_workload()
         entries = [
@@ -4370,6 +4480,82 @@ class TestBestWorstComparison(unittest.TestCase):
         self.assertAlmostEqual(get_row["p99_change_pct"], 0.0)
         self.assertAlmostEqual(get_row["bucket_drift_pp"], 0.0)
         self.assertEqual(get_row["bucket_drift_bucket"], "<= 0.1 ms")
+
+    def _entries_with_op_errors(self):
+        # Worst run (40k ops/sec): SET failed once. Best run
+        # (50k ops/sec): SET failed twice. GET/INCR never
+        # failed on either side.
+        workload = _make_workload()
+        worst = _make_mixed_result(ops_per_sec=40000.0)
+        worst.errors = 1
+        worst.errors_by_op = {"SET": 1}
+        best = _make_mixed_result(ops_per_sec=50000.0)
+        best.errors = 2
+        best.errors_by_op = {"SET": 2}
+        return [build_record(worst, workload, "kvbench"),
+                build_record(best, workload, "kvbench")]
+
+    def test_histogram_rows_carry_error_counts(self):
+        # The whole-run best-vs-worst histogram comparison rows
+        # carry each side's per-op error count — errors_from
+        # for the worst run, errors_to for the best — the same
+        # counts the per-op delta table shows for the same two
+        # runs, so the two tables cannot disagree — overall and
+        # in the per-op section, in the JSON and the Markdown
+        # alike.
+        entries = self._entries_with_op_errors()
+        backend = best_worst_comparison(entries)["backends"][0]
+        rows = {row["op"]: row
+                for row in backend["histogram_comparison"]["rows"]}
+        self.assertEqual(rows["SET"]["errors_from"], 1)
+        self.assertEqual(rows["SET"]["errors_to"], 2)
+        self.assertEqual(rows["GET"]["errors_from"], 0)
+        self.assertEqual(rows["GET"]["errors_to"], 0)
+        deltas = {row["op"]: row
+                  for row in backend["per_op_deltas"]}
+        for op, row in rows.items():
+            self.assertEqual(row["errors_from"],
+                             deltas[op]["baseline_errors"])
+            self.assertEqual(row["errors_to"],
+                             deltas[op]["errors"])
+        # The per-op section's row is the overall row.
+        per_op_row = backend["per_op"]["SET"][
+            "histogram_comparison"]["rows"][0]
+        self.assertEqual(per_op_row, rows["SET"])
+        text = format_best_worst(entries)
+        self.assertIn("| Errors worst | Errors best |", text)
+        self.assertIn(
+            "| SET | 0.020 | 0.020 | 0.020 | 0.020 | +0.0% | "
+            "+0.0 pp (<= 0.1 ms) | 1 | 2 |", text)
+
+    def test_histogram_rows_without_error_counts_read_na(self):
+        # A run recorded before 0.92.0 carries no per-op
+        # "errors" key: its side reads None — the count is
+        # unknown, not zero — and the Markdown table shows n/a
+        # there, while the side that carries counts still shows
+        # them. With no counts on either side the rows read
+        # None throughout and no Errors columns render.
+        entries = self._entries_with_op_errors()
+        for entry in entries[0]["per_op"].values():
+            del entry["errors"]
+        backend = best_worst_comparison(entries)["backends"][0]
+        rows = {row["op"]: row
+                for row in backend["histogram_comparison"]["rows"]}
+        self.assertIsNone(rows["SET"]["errors_from"])
+        self.assertEqual(rows["SET"]["errors_to"], 2)
+        text = format_best_worst(entries)
+        self.assertIn("| Errors worst | Errors best |", text)
+        self.assertIn(
+            "| SET | 0.020 | 0.020 | 0.020 | 0.020 | +0.0% | "
+            "+0.0 pp (<= 0.1 ms) | n/a | 2 |", text)
+        for entry in entries[1]["per_op"].values():
+            del entry["errors"]
+        backend = best_worst_comparison(entries)["backends"][0]
+        for row in backend["histogram_comparison"]["rows"]:
+            self.assertIsNone(row["errors_from"])
+            self.assertIsNone(row["errors_to"])
+        self.assertNotIn("| Errors worst | Errors best |",
+                         format_best_worst(entries))
 
     def test_histogram_comparison_single_run_has_note(self):
         backend = best_worst_comparison(

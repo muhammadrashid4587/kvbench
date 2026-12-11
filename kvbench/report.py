@@ -497,9 +497,11 @@ def _histogram_comparison_table_lines(heading, from_label, to_label,
     or a step recorded before 0.95.0) — the table also shows
     an Errors column per side, after the bucket drift, so a
     shape move that came with failures reads as one; a side
-    with no count reads n/a. Rows from the trend and
-    best/worst views carry no error counts, so those tables
-    render unchanged.
+    with no count reads n/a. Every view's rows carry the
+    counts now — compare, trend, best/worst, repeat and the
+    sweep-step tables — so a table shows no Errors columns
+    only when neither side carries a count for any row (both
+    sides recorded before per-op error counts existed).
     """
     lines = [heading, ""]
     show_errors = any(
@@ -1107,11 +1109,12 @@ def _repeat_per_op_deltas(fastest, slowest):
 def _per_op_error_count(per_op, op):
     """One op's failed attempts from a per-op stats map, or None.
 
-    ``per_op`` is a repeat run summary's ``per_op`` map; repeat
-    runs carry each op's count under ``"errors"`` since 0.96.0.
-    None when the op never ran there or the summary was built
-    before 0.96.0 — the count is unknown, not zero — or the
-    recorded count is not a number.
+    ``per_op`` is a per-op stats map carrying each op's count
+    under ``"errors"``: a repeat run summary's map (since
+    0.96.0) or a history record's ``per_op`` (since 0.92.0).
+    None when the op never ran there or the map was built
+    before counts were recorded — the count is unknown, not
+    zero — or the recorded count is not a number.
     """
     if not isinstance(per_op, dict):
         return None

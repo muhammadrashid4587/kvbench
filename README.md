@@ -697,7 +697,9 @@ sections; a run that never ran an op (a read-only mix has no
 SET) leaves that op out of its own table. Each per-op section
 ends with that op's first-to-last histogram comparison — that
 op's p50/p99 in the first and last runs that ran it, the p99
-change and the bucket drift — plus the first run's histogram
+change, the bucket drift, and an Errors column per side with
+each side's error count for the op (n/a for a run recorded
+before 0.92.0) — plus the first run's histogram
 block for that op, drawn with the same shared helper as the
 latest run's block, so that op's two shapes can be read side
 by side next to its comparison; a section whose op ran in
@@ -713,7 +715,8 @@ shared helper as the best/worst view's blocks, so an op whose
 throughput swung mid-window still names the runs that swung
 it, plus that op's own best-vs-worst histogram comparison
 table — its p50/p99 in its worst and best runs, the p99
-change and the bucket drift, built from the same shared helper
+change, the bucket drift, and an Errors column per side,
+built from the same shared helper
 the best/worst view uses, so a p99 move between the op's best
 and worst runs shows how its latency shape moved; a section
 whose op's best and worst runs are the same run, or whose
@@ -734,9 +737,12 @@ recorded histograms are malformed shows a note naming the
 reason instead of a histogram block. Below the latest run's
 histograms each backend also gets a per-op histogram comparison
 between the first and last runs in the trend — a table with each
-op's p50 and p99 in the first and last runs, the p99 change, and
+op's p50 and p99 in the first and last runs, the p99 change,
 the bucket drift (the largest single-bucket share move, in
-percentage points, with the bucket it moved in) — plus the first
+percentage points, with the bucket it moved in), and an Errors
+column per side with each side's per-op error count (n/a for
+a run recorded before 0.92.0, when records carried no per-op
+error counts) — plus the first
 run's per-op histogram block, drawn with the same shared helper
 as the latest run's, so the two shapes can be read side by side
 and a p99 move shows how each op's latency shape moved between
@@ -817,8 +823,10 @@ same table per operation type that ran under
 `per_op` — each op's section also carrying its own
 first-to-last per-op histogram comparison under
 `histogram_comparison` (that op's p50/p99 in the first and
-last runs that ran it, the p99 change, and the bucket drift,
-or a note naming why there is none), and the first run's
+last runs that ran it, the p99 change, the bucket drift, and
+each side's error count for the op under `errors_from` and
+`errors_to`, null for a side recorded before 0.92.0, or a
+note naming why there is none), and the first run's
 histograms for that op under `first_histograms_by_op`,
 present exactly when the Markdown chart shows a first-run
 block for the op, and the same best/worst picks for that op
@@ -830,7 +838,9 @@ best-vs-worst histogram comparison under
 per-operation latency histograms under
 `histograms_by_op` (or a note under `notes` naming why there are
 none), and the per-op histogram comparison between the first and
-last runs under `histogram_comparison` — plus one per-step trend
+last runs under `histogram_comparison` (its rows carrying
+each side's per-op error count under `errors_from` and
+`errors_to` too) — plus one per-step trend
 section per sweep step that ran in the window under
 `sweep_trends`: the step's runs table, sparkline and first-to-last
 change in ops/sec and in p99, and the step's per-op latency
@@ -888,7 +898,9 @@ drawn with the same shared helper as the single-run report
 and the `--compare` output, so a p99 move names the op whose
 latency shape moved. Each per-op section also carries its own
 per-op histogram comparison table — that op's p50 and p99 in
-its worst and best runs, the p99 change, and the bucket drift
+its worst and best runs, the p99 change, the bucket drift,
+and an Errors column per side with each side's error count
+for the op (n/a for a run recorded before 0.92.0)
 — built from the same shared rows as the overall comparison's
 row for that op, so the per-op numbers agree with the overall
 table, and a note naming the reason instead when the op's
@@ -897,9 +909,11 @@ before 0.43.0, with no per-op latencies, or with malformed
 histograms. Below the best and worst runs' histogram
 blocks each backend also gets a per-op histogram comparison
 between the two runs — a table with each op's p50 and p99 in
-the worst and best runs, the p99 change, and the bucket drift
+the worst and best runs, the p99 change, the bucket drift
 (the largest single-bucket share move, in percentage points,
-with the bucket it moved in) — the same table the `--trend`
+with the bucket it moved in), and an Errors column per side
+with each side's per-op error count (n/a for a run recorded
+before 0.92.0) — the same table the `--trend`
 view renders for its first and last runs, built from the same
 shared rows, so a p99 move between the runs shows how each
 op's latency shape moved. History records carry the histograms
@@ -966,11 +980,14 @@ per-op histograms — `histograms_by_op` on the best and worst
 runs, `histogram` on each per-op pick — plus each per-op
 section's own histogram comparison under
 `per_op.<OP>.histogram_comparison`, with `rows` carrying that
-op's p50/p99 in its worst and best runs, the p99 change and the
-bucket drift, or `notes` naming why there is none — plus the per-op
+op's p50/p99 in its worst and best runs, the p99 change, the
+bucket drift, and each side's error count for the op under
+`errors_from` and `errors_to` (null for a side recorded
+before 0.92.0), or `notes` naming why there is none — plus the per-op
 histogram comparison under `histogram_comparison`, with `rows`
 carrying each op's p50/p99 in the worst and best runs, the p99
-change and the bucket drift, or `notes` naming why there is
+change, the bucket drift, and each side's per-op error count,
+or `notes` naming why there is
 none — plus one per-step sweep section per sweep step that ran
 under `sweeps`: the step's best and worst runs by the step's
 own ops/sec, the deltas, and the step's per-op histograms from
@@ -2153,7 +2170,27 @@ make test
   the whole-run tables. The whole-run trend and best/worst
   histogram comparison rows still carry none.
   Next: the same per-op error counts in the whole-run
-  trend and best/worst histogram comparison rows.
+  trend and best/worst histogram comparison rows. Done in
+  0.100.0: those rows carry `errors_from` and `errors_to`
+  from the picked runs' own `per_op` entries — first to
+  last in the trend, worst to best in best/worst, overall
+  and in each per-op section — the same counts those
+  views' per-op delta tables show, so the two tables
+  cannot disagree, in both Markdown and JSON; a run
+  recorded before 0.92.0 carries no counts and reads n/a
+  on that side, an op that never ran on a side reads n/a
+  there, an op that failed every attempt on one side
+  still carries its count on the row the other side's
+  histogram gives it, and an op that failed every attempt
+  on both sides has no histogram and still has no row
+  there, like the other tables. Every histogram
+  comparison table now carries per-op error counts.
+  Next: the run's total error count in the `--trend` runs
+  table and the `--best-worst` overall table — history
+  records carry it and `--show-history` shows it, but the
+  trend and best/worst run tables show only ops/sec and
+  p99, so a run that got faster while failing more reads
+  as a pure win there.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

@@ -151,6 +151,14 @@ draws each pick's best and worst runs' histogram blocks next
 to the op's first-to-last comparison, like the sweep-step
 per-op sections draw them since 0.81.0, and the
 first-to-last table and blocks stay as they are.
+Since 0.100.0 the whole-run trend and best/worst histogram
+comparison rows also carry each side's per-op error count
+(``errors_from``/``errors_to``) from the picked runs' own
+``per_op`` entries — the same counts those views' per-op
+delta tables show, so the two tables cannot disagree — in
+both the Markdown and JSON views, overall and per op; a run
+recorded before 0.92.0 carries no counts and reads n/a on
+that side.
 """
 
 import json
@@ -162,7 +170,7 @@ from . import __version__
 from .report import _bucket_drift, _histogram_comparison_rows_from, \
     _histogram_comparison_table_lines, _histogram_percentile, \
     _histograms_or_none, _histogram_or_none, _per_op_delta_table_lines, \
-    _per_op_histogram_block
+    _per_op_error_count, _per_op_histogram_block
 
 DEFAULT_HISTORY_FILE = os.path.join(
     os.path.expanduser("~"), ".kvbench", "history.jsonl"
@@ -1222,7 +1230,23 @@ def _histogram_comparison_rows(first, last):
     p50/p99 shift reads from each run's ``per_op`` entry
     (records since 0.22.0); an op that never ran in one of the
     runs shows None for that side, and the p99 change is None
-    when either side has no p99 or the first p99 is zero. The
+    when either side has no p99 or the first p99 is zero. Each
+    row also carries each side's per-op error count
+    (``errors_from`` for the first run, ``errors_to`` for the
+    second) from the same two runs' ``per_op`` entries (see
+    :func:`_per_op_error_count`) — the same counts the trend
+    and best/worst per-op delta tables show for those runs, so
+    the two tables cannot disagree, and a shape move that came
+    with failures reads as one. A run recorded before 0.92.0
+    carries no per-op error counts and reads None, not 0: the
+    count is unknown, not zero, and the shared Markdown table
+    shows n/a for it; an op that never ran on a side reads
+    None there too, while an op that failed every attempt on
+    one side still gets a row from the other side's histogram,
+    carrying its error count (records since 0.94.0 carry such
+    an op in ``per_op``). An op that failed every attempt on
+    both sides has a histogram on neither, so it has no row
+    here — it is named only in the per-op delta table. The
     rows name their sides "from" and "to" — the trend compares
     from the first run to the last, best-vs-worst from the worst
     run to the best — so one shape serves both views and they
@@ -1237,9 +1261,15 @@ def _histogram_comparison_rows(first, last):
     last_clean = _histograms_or_none(last.get("histograms_by_op"))
     if first_clean is None or last_clean is None:
         return None
-    return _histogram_comparison_rows_from(
+    rows = _histogram_comparison_rows_from(
         first_clean, last_clean,
         first.get("per_op") or {}, last.get("per_op") or {})
+    for row in rows:
+        row["errors_from"] = _per_op_error_count(
+            first.get("per_op"), row["op"])
+        row["errors_to"] = _per_op_error_count(
+            last.get("per_op"), row["op"])
+    return rows
 
 
 
@@ -1249,8 +1279,10 @@ def _trend_histogram_comparison(first, last):
     Returns a JSON-serializable dict with ``"from": "first"`` and
     ``"to": "last"``: ``rows`` is the shared
     :func:`_histogram_comparison_rows` table — each op's p50/p99
-    in the first and last runs, the p99 change, and the bucket
-    drift — with ``notes`` empty, or ``rows`` is None and
+    in the first and last runs, the p99 change, the bucket
+    drift, and each side's per-op error count (``errors_from``
+    for the first run, ``errors_to`` for the last) — with
+    ``notes`` empty, or ``rows`` is None and
     ``notes`` names why there is no comparison: the first and
     last runs are the same run (a single run in the window), or
     one of them was recorded before 0.43.0, recorded no per-op
@@ -1291,7 +1323,8 @@ def _trend_per_op_histogram_comparison(first, last, op):
     ``"from": "first"`` and ``"to": "last"``: ``rows`` is the
     shared :func:`_histogram_comparison_rows` table filtered to
     ``op`` — that op's p50/p99 in the first and last runs, the
-    p99 change, and the bucket drift — with ``notes`` empty, or
+    p99 change, the bucket drift, and each side's error count
+    for the op — with ``notes`` empty, or
     ``rows`` is None and ``notes`` names why there is no
     comparison: the same run is both first and last (only one
     run in the window ran the op), one of them was recorded
@@ -2171,8 +2204,10 @@ def _best_worst_histogram_comparison(usable, best, worst):
     the picked numbers dicts. Returns a JSON-serializable dict
     with ``"from": "worst"`` and ``"to": "best"``: ``rows`` is
     the shared :func:`_histogram_comparison_rows` table — each
-    op's p50/p99 in the worst and best runs, the p99 change, and
-    the bucket drift — with ``notes`` empty, or ``rows`` is None
+    op's p50/p99 in the worst and best runs, the p99 change, the
+    bucket drift, and each side's per-op error count
+    (``errors_from`` for the worst run, ``errors_to`` for the
+    best) — with ``notes`` empty, or ``rows`` is None
     and ``notes`` names why there is no comparison: the best and
     worst runs are the same run (a single recorded run), or one
     of them was recorded before 0.43.0, recorded no per-op
@@ -2217,7 +2252,8 @@ def _best_worst_per_op_histogram_comparison(op_runs, best, worst, op):
     ``"to": "best"``: ``rows`` is the shared
     :func:`_histogram_comparison_rows` table filtered to ``op`` —
     that op's p50/p99 in its worst and best runs, the p99
-    change, and the bucket drift — with ``notes`` empty, or
+    change, the bucket drift, and each side's error count for
+    the op — with ``notes`` empty, or
     ``rows`` is None and ``notes`` names why there is no
     comparison: the same run is both best and worst (only one
     run ran the op, or every run's ops/sec for the op is

@@ -2149,12 +2149,10 @@ class TestCompareResults(unittest.TestCase):
 
     def test_histogram_comparison_table_without_error_counts(
             self):
-        # Whole-run rows from the trend, best/worst and repeat
-        # views carry no per-op error counts at all: the shared
+        # Rows that carry no per-op error counts at all — both
+        # sides recorded before counts existed: the shared
         # table helper renders no Errors columns for them,
-        # instead of a bare n/a column — only the compare
-        # view's rows, and the sweep-step rows since 0.98.0,
-        # carry counts.
+        # instead of a bare n/a column.
         from kvbench.report import _histogram_comparison_table_lines
         rows = [{
             "op": "SET",
