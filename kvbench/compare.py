@@ -3,8 +3,9 @@
 ``--compare-file PATH`` loads a JSON report written by an earlier
 kvbench run (the ``--json`` output) and compares this run's results
 against it, backend by backend, matched by name: ops/sec and p99
-side by side, with the percentage change and a verdict per backend,
-plus a per-operation breakdown — each op's p99 and ops/sec delta
+side by side, with the percentage change, each side's total
+error count and a verdict per backend, plus a per-operation
+breakdown — each op's p99 and ops/sec delta
 versus the baseline — and a best/worst op section per backend —
 the op whose ops/sec rose most and the op whose p99 fell most,
 and the other end of each, with a note when a comparison has a
@@ -51,7 +52,8 @@ from .history import (_WORKLOAD_KEYS, _sweep_step_histograms,
                       _sweep_step_histogram_comparison_rows,
                       _sweep_step_op_numbers, _sweep_step_per_op,
                       _total_error_count, load_history)
-from .report import (_bucket_drift, _histograms_or_none,
+from .report import (_bucket_drift, _fmt_error_count,
+                     _histograms_or_none,
                      _sweep_step_total_error_count)
 
 
@@ -1372,8 +1374,21 @@ def write_comparison_json(path, comparison):
 def format_verdict(entry, threshold_pct=None):
     """Human-readable verdict line for one comparison entry.
 
-    E.g. ``cinder: faster — ops/sec +12.3%, p99 -4.1%`` or
-    ``cinder: regression — ops/sec -8.0% (beyond the 5% threshold)``.
+    E.g. ``cinder: faster — ops/sec +12.3%, p99 -4.1%, errors
+    now 0, prev 0`` or ``cinder: regression — ops/sec -8.0%,
+    errors now 3, prev 0 (beyond the 5% threshold)``. The
+    error totals are the entry's own ``errors`` /
+    ``baseline_errors`` — the same totals the Markdown main
+    comparison table and the JSON entry carry, formatted by
+    the same helper, so the terminal line cannot disagree
+    with them and a run that got faster while failing more
+    does not read as a pure win on stdout either. A side
+    with no numeric count (a baseline recorded before error
+    tracking, a hand-made count that is not a number, or an
+    entry built before the totals were kept) reads n/a on
+    that side, not a fabricated 0. The totals are shown for
+    context only: they do not change the verdict or the
+    regression gate, which still judge ops/sec and p99 alone.
     """
     ops_delta = entry["ops_sec_delta_pct"]
     p99_delta = entry["p99_delta_pct"]
@@ -1381,6 +1396,9 @@ def format_verdict(entry, threshold_pct=None):
                 if ops_delta is not None else "n/a")
     p99_text = (f"{p99_delta:+.1f}%"
                 if p99_delta is not None else "n/a")
+    errors_text = (
+        f"errors now {_fmt_error_count(entry.get('errors'))}, "
+        f"prev {_fmt_error_count(entry.get('baseline_errors'))}")
     if entry["regression"]:
         reasons = []
         threshold = threshold_pct
@@ -1392,7 +1410,8 @@ def format_verdict(entry, threshold_pct=None):
             reasons.append(f"p99 {p99_delta:+.1f}%")
         detail = ", ".join(reasons) or (
             f"ops/sec {ops_text}, p99 {p99_text}")
-        return (f"{entry['name']}: regression — {detail} "
+        return (f"{entry['name']}: regression — {detail}, "
+                f"{errors_text} "
                 f"(beyond the {threshold:g}% threshold)")
     return (f"{entry['name']}: {entry['verdict']} — "
-            f"ops/sec {ops_text}, p99 {p99_text}")
+            f"ops/sec {ops_text}, p99 {p99_text}, {errors_text}")

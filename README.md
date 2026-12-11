@@ -1104,7 +1104,13 @@ per side with that side's total error count (under `errors` /
 with no numeric count, e.g. one recorded before error
 tracking), and a verdict per
 backend — `faster`, `slower`, `about the same` (within 1%), or
-`regression` when a threshold was given and passed. Each compared
+`regression` when a threshold was given and passed. The
+one-line verdict printed to stdout carries the same totals
+(`errors now N, prev M`, n/a for a side with no numeric
+count), so a terminal-only run that got faster while failing
+more does not read as a pure win there either; the totals are
+context only and do not change the verdict or the regression
+gate, which still judge ops/sec and p99 alone. Each compared
 backend also carries a per-operation p99 / ops-sec delta table —
 one row per op that ran, with the current and baseline ops/sec and
 p99 and the percentage change of each, plus an Errors column per
@@ -2369,6 +2375,26 @@ make test
   changes, so a terminal-only run that got faster while
   failing more still reads as a pure win there; a side
   with no numeric count reads n/a on that side.
+  Done in 0.108.0: the CLI verdict line carries
+  `errors now N, prev M` after the ops/sec and p99
+  changes (before the threshold note on a regression
+  line), from the same `errors` / `baseline_errors`
+  totals and the same formatting helper as the Markdown
+  main table, so the terminal line cannot disagree with
+  the reports; a side with no numeric count (recorded
+  before error tracking, a hand-made count that is not
+  a number, or an entry built before the totals were
+  kept) reads n/a on that side, not a fabricated 0, and
+  the totals do not change the verdict or the regression
+  gate, which still judge ops/sec and p99 alone.
+  Next: the same total error count on the CLI sweep
+  lines — each sweep summary table and JSON step now
+  carries the step's total, but the per-step lines
+  printed to stdout during a sweep (keyspace, client,
+  value-size, pipeline and mix) show only ops/sec and
+  p99, so a terminal-only sweep step that got faster
+  while failing more still reads as a pure win there;
+  a step with no usable counts reads n/a on that line.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

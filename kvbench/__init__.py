@@ -1,3 +1,3 @@
 """kvbench — benchmark CLI for Redis-compatible key-value stores."""
 
-__version__ = "0.107.0"
+__version__ = "0.108.0"

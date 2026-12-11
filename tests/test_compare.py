@@ -2466,15 +2466,82 @@ class TestCompareResults(unittest.TestCase):
         self.assertEqual(
             format_verdict(comparison["entries"][0]),
             "cinder (127.0.0.1:6379): faster — ops/sec +25.0%, "
-            "p99 -16.7%")
+            "p99 -16.7%, errors now 0, prev 0")
         regressed = compare_results(
             [_result()], _baseline_doc(ops_per_sec=12_000, p99_ms=0.1),
             _workload_dict(_workload()), "prev.json",
             threshold_pct=5.0)
         self.assertEqual(
             format_verdict(regressed["entries"][0], 5.0),
-            "cinder (127.0.0.1:6379): regression — ops/sec -16.7% "
-            "(beyond the 5% threshold)")
+            "cinder (127.0.0.1:6379): regression — ops/sec -16.7%, "
+            "errors now 0, prev 0 (beyond the 5% threshold)")
+
+    def test_format_verdict_carries_total_errors(self):
+        # The CLI verdict line carries each side's total error
+        # count — the same errors / baseline_errors totals the
+        # Markdown main table and the JSON entry carry — so a
+        # terminal-only run that got faster while failing more
+        # does not read as a pure win there. Counts are grouped
+        # like the Markdown table's.
+        result = _result()
+        result.errors = 1_234
+        comparison = compare_results(
+            [result],
+            _baseline_doc(ops_per_sec=8_000, p99_ms=0.12, errors=5),
+            _workload_dict(_workload()), "prev.json")
+        self.assertEqual(
+            format_verdict(comparison["entries"][0]),
+            "cinder (127.0.0.1:6379): faster — ops/sec +25.0%, "
+            "p99 -16.7%, errors now 1,234, prev 5")
+        # The regression line carries them too, before the
+        # threshold note.
+        regressed = compare_results(
+            [result],
+            _baseline_doc(ops_per_sec=12_000, p99_ms=0.1, errors=5),
+            _workload_dict(_workload()), "prev.json",
+            threshold_pct=5.0)
+        self.assertEqual(
+            format_verdict(regressed["entries"][0], 5.0),
+            "cinder (127.0.0.1:6379): regression — ops/sec -16.7%, "
+            "errors now 1,234, prev 5 (beyond the 5% threshold)")
+
+    def test_format_verdict_missing_errors_is_na(self):
+        # A side with no numeric total — a baseline recorded
+        # before error tracking, or a hand-made count that is
+        # not a number (a bool included) — reads n/a on that
+        # side, not a fabricated 0, while this run's total
+        # still shows. An entry built before the totals were
+        # kept, carrying neither field, reads n/a on both.
+        for baseline_errors in (None, "many", True):
+            result = _result()
+            result.errors = 7
+            comparison = compare_results(
+                [result],
+                _baseline_doc(ops_per_sec=8_000, p99_ms=0.12,
+                              errors=baseline_errors),
+                _workload_dict(_workload()), "prev.json")
+            self.assertEqual(
+                format_verdict(comparison["entries"][0]),
+                "cinder (127.0.0.1:6379): faster — ops/sec +25.0%, "
+                "p99 -16.7%, errors now 7, prev n/a")
+        comparison = compare_results(
+            [_result()], _baseline_doc(ops_per_sec=8_000, p99_ms=0.12),
+            _workload_dict(_workload()), "prev.json")
+        entry = comparison["entries"][0]
+        del entry["errors"]
+        del entry["baseline_errors"]
+        self.assertEqual(
+            format_verdict(entry),
+            "cinder (127.0.0.1:6379): faster — ops/sec +25.0%, "
+            "p99 -16.7%, errors now n/a, prev n/a")
+        # A non-numeric current count reads n/a the same way,
+        # and formatting leaves the entry untouched.
+        entry["errors"] = "many"
+        entry["baseline_errors"] = False
+        self.assertIn("errors now n/a, prev n/a",
+                      format_verdict(entry))
+        self.assertEqual(entry["errors"], "many")
+        self.assertIs(entry["baseline_errors"], False)
 
 
 class TestWorkloadDifferences(unittest.TestCase):
