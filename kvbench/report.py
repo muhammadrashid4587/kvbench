@@ -114,6 +114,39 @@ def _repeat_run_error_count(run):
     return errors if isinstance(errors, (int, float)) else None
 
 
+def _sweep_step_total_error_count(step):
+    """A sweep step's total error count, or None when unknown.
+
+    A step carries no total of its own; its per-op counts under
+    ``errors_by_op`` (since 0.95.0) sum to one — an empty mapping
+    is a step that failed nothing, so 0. A step recorded before
+    0.95.0 carries no counts at all, and a hand-made step may
+    carry something else entirely or a count that is not a
+    number: both read None, not 0 — the total is unknown, not
+    zero. With ``--repeat`` the counts are the representative
+    run's, like ``errors_by_op`` itself, while the per-step
+    repeat table shows every run's. The history views import
+    this helper, so every view sums a step the same way.
+    """
+    errors_by_op = (step.get("errors_by_op")
+                    if isinstance(step, dict) else None)
+    if not isinstance(errors_by_op, dict):
+        return None
+    total = 0
+    for count in errors_by_op.values():
+        if isinstance(count, bool) \
+                or not isinstance(count, (int, float)):
+            return None
+        total += count
+    return total
+
+
+def _fmt_error_count(errors):
+    """A total error count for a Markdown table, or n/a."""
+    return f"{errors:,}" if isinstance(errors, (int, float)) \
+        and not isinstance(errors, bool) else "n/a"
+
+
 def _sweep_entries_with_repeat_comparison(entries):
     """Sweep entries with each repeated step's comparison added.
 
@@ -142,17 +175,22 @@ def _sweep_entries_with_repeat_comparison(entries):
     ``repeat.runs`` also carries its total error count under
     ``errors`` — the same count the Markdown per-step repeat
     table's Errors column shows, null for a run with no
-    numeric count. Entries are
-    copied, so the result's own sweep lists are untouched; a
-    step without ``repeat`` runs passes through unchanged.
+    numeric count. Every entry also carries its total error
+    count under ``errors`` — its per-op counts under
+    ``errors_by_op`` summed, the same count the Markdown sweep
+    summary table's Errors column shows, null for a step with
+    no usable counts (recorded before 0.95.0, or counts that
+    are not all numbers), not a fabricated 0. Entries are
+    copied, so the result's own sweep lists are untouched.
     """
     out = []
     for entry in entries:
+        copied = dict(entry)
+        copied["errors"] = _sweep_step_total_error_count(entry)
         repeated = entry.get("repeat")
         if not repeated or not repeated.get("runs"):
-            out.append(entry)
+            out.append(copied)
             continue
-        copied = dict(entry)
         copied["repeat"] = dict(repeated)
         copied["repeat"]["runs"] = [
             {**run, "errors": _repeat_run_error_count(run)}
@@ -992,21 +1030,25 @@ def _sweep_lines(result):
     which op it is, not just that the p99 moved. When a step ran
     ``--repeat`` more than once its table row shows the medians
     over the runs, and a per-step repeat block shows the runs
-    behind them.
+    behind them. The table also carries each step's total error
+    count (an Errors column, its per-op counts summed, n/a for
+    a step with no usable counts) — the same count the JSON
+    report carries under the step's ``errors``.
     """
     if not result.sweep:
         return []
     lines = [
         f"### Keyspace sweep — {result.name}",
         "",
-        "| Keys | Ops | Ops/sec | Mean (ms) | p99 (ms) |",
-        "| ---: | ---: | ---: | ---: | ---: |",
+        "| Keys | Ops | Ops/sec | Mean (ms) | p99 (ms) | Errors |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for entry in result.sweep:
         lines.append(
             f"| {entry['keys']:,} | {entry['ops']} | "
             f"{entry['ops_per_sec']:,.0f} | {entry['mean_ms']:.3f} | "
-            f"{entry['p99_ms']:.3f} |"
+            f"{entry['p99_ms']:.3f} | "
+            f"{_fmt_error_count(_sweep_step_total_error_count(entry))} |"
         )
     lines.append("")
     lines += _sweep_repeat_lines(
@@ -1833,21 +1875,25 @@ def _client_sweep_lines(result):
     which op it is, not just that the p99 moved. When a step ran
     ``--repeat`` more than once its table row shows the medians
     over the runs, and a per-step repeat block shows the runs
-    behind them.
+    behind them. The table also carries each step's total error
+    count (an Errors column, its per-op counts summed, n/a for
+    a step with no usable counts) — the same count the JSON
+    report carries under the step's ``errors``.
     """
     if not result.client_sweep:
         return []
     lines = [
         f"### Client sweep — {result.name}",
         "",
-        "| Clients | Ops | Ops/sec | Mean (ms) | p99 (ms) |",
-        "| ---: | ---: | ---: | ---: | ---: |",
+        "| Clients | Ops | Ops/sec | Mean (ms) | p99 (ms) | Errors |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for entry in result.client_sweep:
         lines.append(
             f"| {entry['clients']} | {entry['ops']} | "
             f"{entry['ops_per_sec']:,.0f} | {entry['mean_ms']:.3f} | "
-            f"{entry['p99_ms']:.3f} |"
+            f"{entry['p99_ms']:.3f} | "
+            f"{_fmt_error_count(_sweep_step_total_error_count(entry))} |"
         )
     lines.append("")
     lines += _sweep_repeat_lines(
@@ -1867,21 +1913,26 @@ def _value_size_sweep_lines(result):
     which op it is, not just that the p99 moved. When a step ran
     ``--repeat`` more than once its table row shows the medians
     over the runs, and a per-step repeat block shows the runs
-    behind them.
+    behind them. The table also carries each step's total error
+    count (an Errors column, its per-op counts summed, n/a for
+    a step with no usable counts) — the same count the JSON
+    report carries under the step's ``errors``.
     """
     if not result.value_sweep:
         return []
     lines = [
         f"### Value size sweep — {result.name}",
         "",
-        "| Value size (bytes) | Ops | Ops/sec | Mean (ms) | p99 (ms) |",
-        "| ---: | ---: | ---: | ---: | ---: |",
+        "| Value size (bytes) | Ops | Ops/sec | Mean (ms) | p99 (ms) | "
+        "Errors |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for entry in result.value_sweep:
         lines.append(
             f"| {entry['value_size']:,} | {entry['ops']} | "
             f"{entry['ops_per_sec']:,.0f} | {entry['mean_ms']:.3f} | "
-            f"{entry['p99_ms']:.3f} |"
+            f"{entry['p99_ms']:.3f} | "
+            f"{_fmt_error_count(_sweep_step_total_error_count(entry))} |"
         )
     lines.append("")
     lines += _sweep_repeat_lines(
@@ -1901,21 +1952,26 @@ def _pipeline_sweep_lines(result):
     which op it is, not just that the p99 moved. When a step ran
     ``--repeat`` more than once its table row shows the medians
     over the runs, and a per-step repeat block shows the runs
-    behind them.
+    behind them. The table also carries each step's total error
+    count (an Errors column, its per-op counts summed, n/a for
+    a step with no usable counts) — the same count the JSON
+    report carries under the step's ``errors``.
     """
     if not result.pipeline_sweep:
         return []
     lines = [
         f"### Pipeline sweep — {result.name}",
         "",
-        "| Pipeline depth | Ops | Ops/sec | Mean (ms) | p99 (ms) |",
-        "| ---: | ---: | ---: | ---: | ---: |",
+        "| Pipeline depth | Ops | Ops/sec | Mean (ms) | p99 (ms) | "
+        "Errors |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for entry in result.pipeline_sweep:
         lines.append(
             f"| {entry['pipeline']} | {entry['ops']} | "
             f"{entry['ops_per_sec']:,.0f} | {entry['mean_ms']:.3f} | "
-            f"{entry['p99_ms']:.3f} |"
+            f"{entry['p99_ms']:.3f} | "
+            f"{_fmt_error_count(_sweep_step_total_error_count(entry))} |"
         )
     lines.append("")
     lines += _sweep_repeat_lines(
@@ -1935,21 +1991,26 @@ def _mix_sweep_lines(result):
     which op it is, not just that the p99 moved. When a step ran
     ``--repeat`` more than once its table row shows the medians
     over the runs, and a per-step repeat block shows the runs
-    behind them.
+    behind them. The table also carries each step's total error
+    count (an Errors column, its per-op counts summed, n/a for
+    a step with no usable counts) — the same count the JSON
+    report carries under the step's ``errors``.
     """
     if not result.mix_sweep:
         return []
     lines = [
         f"### Mix sweep — {result.name}",
         "",
-        "| Mix (read:write) | Ops | Ops/sec | Mean (ms) | p99 (ms) |",
-        "| ---: | ---: | ---: | ---: | ---: |",
+        "| Mix (read:write) | Ops | Ops/sec | Mean (ms) | p99 (ms) | "
+        "Errors |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for entry in result.mix_sweep:
         lines.append(
             f"| {entry['mix']} | {entry['ops']} | "
             f"{entry['ops_per_sec']:,.0f} | {entry['mean_ms']:.3f} | "
-            f"{entry['p99_ms']:.3f} |"
+            f"{entry['p99_ms']:.3f} | "
+            f"{_fmt_error_count(_sweep_step_total_error_count(entry))} |"
         )
     lines.append("")
     lines += _sweep_repeat_lines(

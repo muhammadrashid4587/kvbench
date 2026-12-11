@@ -94,6 +94,13 @@ C. Pure Python 3 standard library, no dependencies.
   SETs, with no INCRs or DELs, the same meaning as a two-part
   `--mix` — so `100:0` is a read-only run and `0:100` a
   write-only one, and the ratios run read-heaviest first.
+  Each sweep summary table also carries the step's total error
+  count (an Errors column, its per-op counts summed; the same
+  total under `errors` on the step in JSON, n/a/null for a step
+  with no usable counts), so a step that got faster while
+  failing more does not read as a pure win; with `--repeat`
+  the count is the representative run's, while the per-step
+  repeat table shows every run's.
   When the tail is high the reports attribute it: slow ops (at or
   above the overall p99) are broken down by operation type, by
   client, by hot vs cold keys, and by second, and the finding
@@ -2294,7 +2301,26 @@ make test
   whose counts are not all numbers, reads n/a on that
   side, and with `--repeat` the count is the representative
   run's, like `errors_by_op` itself, while the per-step
-  repeat table shows every run's.
+  repeat table shows every run's. Done in 0.105.0: each
+  sweep summary table (keyspace, client, value-size,
+  pipeline and mix) carries an Errors column with the
+  step's total, and each JSON sweep step the same total
+  under `errors`, summed from its per-op counts, so a step
+  that got faster while failing more no longer reads as a
+  pure win at the top level either; a step with no usable
+  counts reads n/a (null in JSON), not a fabricated 0, an
+  empty count mapping reads 0, and rendering leaves the
+  result's own sweep entries untouched.
+  Next: the same total error count in the sweep-step
+  comparison tables — each step's current and baseline
+  entries carry per-op counts under `errors_by_op` (since
+  0.95.0) which sum to a total per side, and the summary
+  tables now show it, but the `--compare-file` /
+  `--compare-history` sweep tables show only ops/sec and
+  p99 per side, so a step that got faster than the
+  baseline while failing more still reads as a pure win
+  there; a side recorded before 0.95.0, or one whose
+  counts are not all numbers, reads n/a on that side.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

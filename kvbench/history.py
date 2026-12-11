@@ -189,7 +189,8 @@ from . import __version__
 from .report import _bucket_drift, _histogram_comparison_rows_from, \
     _histogram_comparison_table_lines, _histogram_percentile, \
     _histograms_or_none, _histogram_or_none, _per_op_delta_table_lines, \
-    _per_op_error_count, _per_op_histogram_block
+    _fmt_error_count, _per_op_error_count, \
+    _per_op_histogram_block, _sweep_step_total_error_count
 
 DEFAULT_HISTORY_FILE = os.path.join(
     os.path.expanduser("~"), ".kvbench", "history.jsonl"
@@ -457,36 +458,6 @@ def _total_error_count(entry):
     if isinstance(errors, bool) or not isinstance(errors, (int, float)):
         return None
     return errors
-
-
-def _sweep_step_total_error_count(step):
-    """A sweep step's total error count, or None when unknown.
-
-    A step record carries no total of its own; its per-op
-    counts under ``errors_by_op`` (since 0.95.0) sum to one —
-    an empty mapping is a step that failed nothing, so 0. A
-    step recorded before 0.95.0 carries no counts at all, and
-    a hand-made step may carry something else entirely or a
-    count that is not a number: both read None, not 0 — the
-    total is unknown, not zero, like the run total since
-    0.101.0.
-    """
-    errors_by_op = (step.get("errors_by_op")
-                    if isinstance(step, dict) else None)
-    if not isinstance(errors_by_op, dict):
-        return None
-    total = 0
-    for count in errors_by_op.values():
-        if isinstance(count, bool) or not isinstance(count, (int, float)):
-            return None
-        total += count
-    return total
-
-
-def _fmt_error_count(errors):
-    """A total error count for a Markdown table, or n/a."""
-    return f"{errors:,}" if isinstance(errors, (int, float)) \
-        and not isinstance(errors, bool) else "n/a"
 
 
 def _sparkline(values):

@@ -626,10 +626,10 @@ class TestReport(unittest.TestCase):
         self.assertIn("Keyspace sweep: 10, 100 keys", text)
         self.assertIn("## Keyspace sweep", text)
         self.assertIn("Keyspace sweep — cinder", text)
-        self.assertIn("| Keys | Ops | Ops/sec | Mean (ms) | p99 (ms) |",
+        self.assertIn("| Keys | Ops | Ops/sec | Mean (ms) | p99 (ms) | Errors |",
                       text)
-        self.assertIn("| 10 | 100 | 10,000 | 0.100 | 0.120 |", text)
-        self.assertIn("| 100 | 100 | 9,000 | 0.110 | 0.150 |", text)
+        self.assertIn("| 10 | 100 | 10,000 | 0.100 | 0.120 | n/a |", text)
+        self.assertIn("| 100 | 100 | 9,000 | 0.110 | 0.150 | n/a |", text)
         self.assertIn("how keyspace size affects throughput", text)
         # Each swept size gets its own per-op histograms, in the
         # same format as the main run's, so a size where one op
@@ -675,12 +675,65 @@ class TestReport(unittest.TestCase):
             ],
         )
         text = render_markdown([result], workload, "kvbench")
-        self.assertIn("| 10 | 100 | 10,000 | 0.100 | 0.120 |", text)
+        self.assertIn("| 10 | 100 | 10,000 | 0.100 | 0.120 | n/a |", text)
         self.assertNotIn("— per-op latency histogram", text)
         parsed = json.loads(render_json([result], workload, "kvbench"))
         sweep = parsed["results"][0]["keyspace_sweep"]
         self.assertNotIn("histograms_by_op", sweep[0])
         self.assertNotIn("histograms_by_op", sweep[1])
+
+    def test_sweep_summary_tables_carry_total_errors(self):
+        # Every sweep summary table shows the step's total error
+        # count (its per-op counts summed) and the JSON step
+        # carries the same total under "errors", so a step that
+        # got faster while failing more does not read as a pure
+        # win. An empty count mapping reads 0; a step with no
+        # counts (recorded before 0.95.0) or counts that are not
+        # all numbers reads n/a (null in JSON), not a fabricated
+        # 0, and rendering leaves the result's entries untouched.
+        workload = Workload(
+            ops=100, clients=2, keys=10, value_size=8,
+            sweep_keyspace=[10], sweep_clients=[1],
+            sweep_value_size=[8], sweep_pipeline=[1],
+            sweep_mix=[(50, 50)])
+        base = {"ops": 100, "ops_per_sec": 10_000,
+                "mean_ms": 0.1, "p99_ms": 0.12}
+        result = BenchmarkResult(
+            name="cinder", ops=100, elapsed_s=0.01, errors=0,
+            latencies_ns=[100_000] * 100,
+            sweep=[dict(base, keys=10,
+                        errors_by_op={"SET": 3, "GET": 2})],
+            client_sweep=[dict(base, clients=1, errors_by_op={})],
+            value_sweep=[dict(base, value_size=8)],
+            pipeline_sweep=[dict(base, pipeline=1,
+                                 errors_by_op={"SET": "many"})],
+            mix_sweep=[dict(base, mix="50:50",
+                            errors_by_op={"GET": 1_234})],
+        )
+        text = render_markdown([result], workload, "kvbench")
+        self.assertIn("| 10 | 100 | 10,000 | 0.100 | 0.120 | 5 |",
+                      text)
+        self.assertIn("| 1 | 100 | 10,000 | 0.100 | 0.120 | 0 |",
+                      text)
+        self.assertIn("| 8 | 100 | 10,000 | 0.100 | 0.120 | n/a |",
+                      text)
+        # Pipeline row: same numbers, malformed counts -> n/a.
+        self.assertEqual(
+            text.count("| 1 | 100 | 10,000 | 0.100 | 0.120 | n/a |"),
+            1)
+        self.assertIn(
+            "| 50:50 | 100 | 10,000 | 0.100 | 0.120 | 1,234 |", text)
+        parsed = json.loads(render_json([result], workload, "kvbench"))
+        entry = parsed["results"][0]
+        self.assertEqual(entry["keyspace_sweep"][0]["errors"], 5)
+        self.assertEqual(entry["client_sweep"][0]["errors"], 0)
+        self.assertIsNone(entry["value_size_sweep"][0]["errors"])
+        self.assertIsNone(entry["pipeline_sweep"][0]["errors"])
+        self.assertEqual(entry["mix_sweep"][0]["errors"], 1_234)
+        for entries in (result.sweep, result.client_sweep,
+                        result.value_sweep, result.pipeline_sweep,
+                        result.mix_sweep):
+            self.assertNotIn("errors", entries[0])
 
     def test_no_sweep_omits_section(self):
         workload = _workload()
@@ -719,10 +772,10 @@ class TestReport(unittest.TestCase):
         self.assertIn("Client sweep: 1, 4 clients", text)
         self.assertIn("## Client sweep", text)
         self.assertIn("Client sweep — cinder", text)
-        self.assertIn("| Clients | Ops | Ops/sec | Mean (ms) | p99 (ms) |",
+        self.assertIn("| Clients | Ops | Ops/sec | Mean (ms) | p99 (ms) | Errors |",
                       text)
-        self.assertIn("| 1 | 100 | 8,000 | 0.120 | 0.150 |", text)
-        self.assertIn("| 4 | 100 | 10,000 | 0.100 | 0.120 |", text)
+        self.assertIn("| 1 | 100 | 8,000 | 0.120 | 0.150 | n/a |", text)
+        self.assertIn("| 4 | 100 | 10,000 | 0.100 | 0.120 | n/a |", text)
         self.assertIn("how concurrency affects throughput", text)
         self.assertIn("#### 1 clients — per-op latency histogram", text)
         self.assertIn("#### 4 clients — per-op latency histogram", text)
@@ -777,9 +830,9 @@ class TestReport(unittest.TestCase):
         self.assertIn("## Value size sweep", text)
         self.assertIn("Value size sweep — cinder", text)
         self.assertIn("| Value size (bytes) | Ops | Ops/sec | "
-                      "Mean (ms) | p99 (ms) |", text)
-        self.assertIn("| 8 | 100 | 10,000 | 0.100 | 0.120 |", text)
-        self.assertIn("| 64 | 100 | 9,000 | 0.110 | 0.150 |", text)
+                      "Mean (ms) | p99 (ms) | Errors |", text)
+        self.assertIn("| 8 | 100 | 10,000 | 0.100 | 0.120 | n/a |", text)
+        self.assertIn("| 64 | 100 | 9,000 | 0.110 | 0.150 | n/a |", text)
         self.assertIn("how value size affects throughput", text)
         self.assertIn("#### 8 byte values — per-op latency histogram",
                       text)
@@ -836,9 +889,9 @@ class TestReport(unittest.TestCase):
         self.assertIn("## Pipeline sweep", text)
         self.assertIn("Pipeline sweep — cinder", text)
         self.assertIn("| Pipeline depth | Ops | Ops/sec | Mean (ms) | "
-                      "p99 (ms) |", text)
-        self.assertIn("| 1 | 100 | 8,000 | 0.120 | 0.150 |", text)
-        self.assertIn("| 5 | 100 | 12,000 | 0.080 | 0.100 |", text)
+                      "p99 (ms) | Errors |", text)
+        self.assertIn("| 1 | 100 | 8,000 | 0.120 | 0.150 | n/a |", text)
+        self.assertIn("| 5 | 100 | 12,000 | 0.080 | 0.100 | n/a |", text)
         self.assertIn("how pipelining affects throughput", text)
         self.assertIn("#### 1 commands — per-op latency histogram",
                       text)
@@ -898,10 +951,10 @@ class TestReport(unittest.TestCase):
         self.assertIn("## Mix sweep", text)
         self.assertIn("Mix sweep — cinder", text)
         self.assertIn("| Mix (read:write) | Ops | Ops/sec | Mean (ms) | "
-                      "p99 (ms) |", text)
-        self.assertIn("| 100:0 | 100 | 9,000 | 0.110 | 0.140 |", text)
-        self.assertIn("| 50:50 | 100 | 8,000 | 0.120 | 0.150 |", text)
-        self.assertIn("| 0:100 | 100 | 7,000 | 0.130 | 0.160 |", text)
+                      "p99 (ms) | Errors |", text)
+        self.assertIn("| 100:0 | 100 | 9,000 | 0.110 | 0.140 | n/a |", text)
+        self.assertIn("| 50:50 | 100 | 8,000 | 0.120 | 0.150 | n/a |", text)
+        self.assertIn("| 0:100 | 100 | 7,000 | 0.130 | 0.160 | n/a |", text)
         self.assertIn(
             "how the read:write mix affects throughput", text)
         self.assertIn("#### mix 100:0 — per-op latency histogram",

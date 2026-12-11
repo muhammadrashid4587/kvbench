@@ -4416,12 +4416,13 @@ class TestBestWorstComparison(unittest.TestCase):
         self.assertEqual(backend["worst"]["errors"], 1)
         text = format_best_worst(entries)
         self.assertIn("| Errors | 9 | 1 | |", text)
-        # Only the overall table carries the run total; the
-        # per-op picks leave the key out and render no row.
-        self.assertEqual(text.count("| Errors |"), 1)
+        # The overall table carries the run total, and each
+        # per-op table (SET, GET, INCR) carries that op's own
+        # count since 0.103.0 — 0 here, as no op failed.
+        self.assertEqual(text.count("| Errors |"), 4)
         for pick in backend["per_op"].values():
-            self.assertNotIn("errors", pick["best"])
-            self.assertNotIn("errors", pick["worst"])
+            self.assertEqual(pick["best"]["errors"], 0)
+            self.assertEqual(pick["worst"]["errors"], 0)
 
     def test_overall_errors_unknown_for_record_without_count(self):
         # A picked record with no numeric total reads n/a in
