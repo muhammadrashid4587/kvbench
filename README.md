@@ -492,7 +492,8 @@ latency, plus one column per operation type that ran
 ops in the same second, an `errors` column with that second's
 failed ops, and one column per op (`set_errors`, `get_errors`,
 `incr_errors`, `del_errors`) splitting those failures by
-operation — see below),
+operation, and one column per client (`client_0_errors`,
+`client_1_errors`, ...) splitting them by client — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
 default `~/.kvbench/history.jsonl`), `--show-history` (print the
@@ -1643,17 +1644,25 @@ pure slowness here either. One column per op that ran or failed
 it, splitting that second's failures by operation from the error
 times the runner records by op, so a second where every SET failed
 while GETs sailed on does not read as uniform failures; the per-op
-counts sum to the Errors column. A second with 0 ops marks a stall
+counts sum to the Errors column. One column per client that ran or
+failed (`Client 0 errors`, `Client 1 errors`, ...) follows those,
+splitting that second's failures by client from the error times the
+runner records by client, so a second where one client lost its
+connection while the rest sailed on does not read as a server-wide
+failure second; the per-client counts also sum to the Errors column.
+A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
 still get their rows, so the columns sum to the run's error total;
 a recorded run with no failures reads 0 in every second, while a
 result built before error times were kept reads `n/a`, not a
 fabricated 0 — and one that kept total error times but not per-op
-ones keeps its totals with `n/a` in the per-op columns. The JSON
-report carries the same series per result under `time_series`,
-each bucket carrying its count under `errors` and its per-op split
-under `errors_by_op` (null where the table reads `n/a`).
+or per-client ones keeps its totals with `n/a` in those columns.
+The JSON report carries the same series per result under
+`time_series`, each bucket carrying its count under `errors`, its
+per-op split under `errors_by_op` and its per-client split under
+`errors_by_client` (client indices as strings; null where the
+table reads `n/a`).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -1675,6 +1684,13 @@ failed ops in the same second, next to its `*_ops` count, so which
 op failed in a second plots too; the per-op counts sum to
 `errors`, a recorded op that failed nothing reads 0, and a result
 built before error times were kept by op reads `n/a` there.
+After the per-op error columns, one column per client that ran or
+failed in any result (`client_0_errors`, `client_1_errors`, ...)
+carries that client's failed ops in the same second, so which
+client failed in a second plots too; the per-client counts sum to
+`errors`, a recorded client that failed nothing reads 0, and a
+result built before error times were kept by client reads `n/a`
+there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -2529,14 +2545,30 @@ make test
   hand-made times) reads null in JSON and n/a in Markdown
   and CSV, not fabricated 0s, while its total counts
   still show.
-  Next: per-client per-second error counts — the
-  per-second views now split failures by op but not by
-  client, so a second where one client lost its
-  connection while the rest sailed on reads as a
-  server-wide failure second; record error completion
-  times by client like the per-client latencies and
-  carry per-client counts next to the per-op ones,
-  n/a/null for a result built before they were kept.
+  Done in 0.114.0: the runner records error completion
+  times by client (one entry per client, empty for a
+  client that failed nothing; warmup failures are
+  discarded with the rest of warmup), and the shared
+  bucket helper carries the split as `errors_by_client`
+  (client indices as strings) on each JSON `time_series`
+  bucket, one `Client 0 errors`-style column per client
+  that ran or failed in the Markdown table, and
+  `client_0_errors`-style columns after the per-op error
+  columns in the CSV; the split sums to each second's
+  total, a client that failed every attempt still gets
+  its column, a recorded clean client reads a real 0,
+  and a result built before error times were kept by
+  client (or with unusable hand-made times) reads null
+  in JSON and n/a in Markdown and CSV, not fabricated
+  0s, while its total and per-op counts still show.
+  Next: per-client per-second op counts — the per-second
+  views now split failures by client but successful ops
+  only by op, so a second where one client stalled while
+  the rest carried the throughput reads as uniform
+  progress; record successful completion times by client
+  like the per-op times and carry `ops_by_client` next
+  to the per-op counts, n/a/null for a result built
+  before they were kept.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -3064,6 +3096,13 @@ make test
   columns in the CSV, from error completion times recorded
   by op; null/n/a for a result built before they were
   kept by op. Done in 0.113.0.
+  Per-client per-second error counts: `errors_by_client`
+  (client indices as strings) on each JSON `time_series`
+  bucket, per-client error columns in the Markdown
+  latency-over-time table, and `client_0_errors`-style
+  columns in the CSV, from error completion times recorded
+  by client; null/n/a for a result built before they were
+  kept by client. Done in 0.114.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

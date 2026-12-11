@@ -475,6 +475,66 @@ def per_op_error_time_series(error_times_by_op, n_seconds):
     return buckets
 
 
+
+def per_client_error_time_series(error_times_by_client, n_seconds):
+    """Per-second error counts per client (worker thread).
+
+    ``error_times_by_client`` maps a client index (0, 1, ...) to
+    its failed ops' completion times in seconds since the run
+    started — the same times :func:`error_time_series` buckets,
+    split by the client that issued each op, like
+    ``latencies_by_client`` splits the successful latencies.
+    Returns a list of ``{"second": int, "errors_by_client":
+    {client: count}}`` dicts, one per second from 0 through at
+    least ``n_seconds - 1``, extended past it when the last
+    error lands after the last successful op, so the counts
+    line up with :func:`error_time_series` by index and sum to
+    it per second. Client keys are strings (``"0"``, ``"1"``)
+    so the buckets serialize to JSON unchanged. Every client in
+    the mapping carries a count in every bucket (0 in a second
+    where it failed nothing), so a recorded client that never
+    failed reads a real 0; an empty mapping is a recorded run
+    with no clients named and reads an empty map per second.
+    ``None`` — a result built before error times were kept by
+    client — returns ``None``: the per-client counts are
+    unknown (n/a), not fabricated 0s. A hand-made value that
+    is not a mapping of non-negative integer client indices to
+    lists/tuples of finite numbers likewise returns ``None``
+    rather than a partial count.
+    """
+    if not isinstance(error_times_by_client, dict):
+        return None
+    import math
+
+    seconds_by_client = {}
+    for client, times in error_times_by_client.items():
+        if isinstance(client, bool) \
+                or not isinstance(client, int) or client < 0 \
+                or not isinstance(times, (list, tuple)):
+            return None
+        seconds = []
+        for t in times:
+            if isinstance(t, bool) \
+                    or not isinstance(t, (int, float)) \
+                    or not math.isfinite(t):
+                return None
+            seconds.append(max(0, int(t)))
+        seconds_by_client[client] = seconds
+    n = max(0, n_seconds)
+    for seconds in seconds_by_client.values():
+        if seconds:
+            n = max(n, max(seconds) + 1)
+    clients = sorted(seconds_by_client)
+    buckets = [
+        {"second": s,
+         "errors_by_client": {str(c): 0 for c in clients}}
+        for s in range(n)
+    ]
+    for client, seconds in seconds_by_client.items():
+        for second in seconds:
+            buckets[second]["errors_by_client"][str(client)] += 1
+    return buckets
+
 # Log-spaced bucket upper edges in ms. Latencies above the last edge
 # land in the overflow bucket, whose upper_ms is None.
 HISTOGRAM_EDGES_MS = (

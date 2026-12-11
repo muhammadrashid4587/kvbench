@@ -251,6 +251,8 @@ class TestReport(unittest.TestCase):
                          [None, None, None])
         self.assertEqual([b["errors_by_op"] for b in series],
                          [None, None, None])
+        self.assertEqual([b["errors_by_client"] for b in series],
+                         [None, None, None])
         text = render_markdown([result], workload, "kvbench")
         self.assertIn("## Latency over time", text)
         self.assertIn("Latency over time — cinder", text)
@@ -436,6 +438,110 @@ class TestReport(unittest.TestCase):
         text = render_markdown([result], _workload(), "kvbench")
         self.assertIn("Errors | SET errors | GET errors |", text)
         self.assertIn("| 2 | 0 | 0.000 | 0.000 | 2 | 2 | 0 |",
+                      text)
+
+    def test_time_series_per_client_errors_in_reports(self):
+        # Per-client per-second errors split each second's
+        # failures by client in JSON and Markdown alike:
+        # second 0 lost client 0 only, second 1 (a stall) lost
+        # both, and the split sums to the second's total.
+        result = BenchmarkResult(
+            name="cinder", ops=6, elapsed_s=2.5, errors=3,
+            latencies_ns=[1_000_000, 2_000_000, 4_000_000],
+            times_s=[0.2, 0.9, 2.3],
+            latencies_by_client={0: [1_000_000, 4_000_000],
+                                 1: [2_000_000]},
+            error_times_s=[0.5, 1.1, 1.8],
+            error_times_by_client={0: [0.5, 1.1], 1: [1.8]},
+        )
+        parsed = json.loads(render_json([result], _workload(),
+                                        "kvbench"))
+        series = parsed["results"][0]["time_series"]
+        self.assertEqual(
+            [b["errors_by_client"] for b in series],
+            [{"0": 1, "1": 0}, {"0": 1, "1": 1},
+             {"0": 0, "1": 0}])
+        for bucket in series:
+            self.assertEqual(
+                sum(bucket["errors_by_client"].values()),
+                bucket["errors"])
+        text = render_markdown([result], _workload(), "kvbench")
+        self.assertIn("Errors | Client 0 errors | "
+                      "Client 1 errors |", text)
+        self.assertIn("| 0 | 2 | 1.500 | 2.000 | 1 | 1 | 0 |",
+                      text)
+        self.assertIn("| 1 | 0 | 0.000 | 0.000 | 2 | 1 | 1 |",
+                      text)
+        self.assertIn("| 2 | 1 | 4.000 | 4.000 | 0 | 0 | 0 |",
+                      text)
+
+    def test_time_series_per_client_errors_zero_and_unknown(self):
+        # A recorded clean run reads a real 0 per client; a
+        # result that kept total error times but not per-client
+        # ones keeps its totals and reads null/n/a for the split.
+        clean = BenchmarkResult(
+            name="cinder", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            latencies_by_client={0: [1_000_000], 1: []},
+            error_times_s=[], error_times_by_client={0: [], 1: []},
+        )
+        parsed = json.loads(render_json([clean], _workload(),
+                                        "kvbench"))
+        bucket = parsed["results"][0]["time_series"][0]
+        self.assertEqual(bucket["errors_by_client"],
+                         {"0": 0, "1": 0})
+        text = render_markdown([clean], _workload(), "kvbench")
+        self.assertIn(
+            "| 0 | 1 | 1.000 | 1.000 | 0 | 0 | 0 |", text)
+        old = BenchmarkResult(
+            name="cinder", ops=2, elapsed_s=0.5, errors=1,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            latencies_by_client={0: [1_000_000]},
+            error_times_s=[0.2],
+        )
+        parsed = json.loads(render_json([old], _workload(),
+                                        "kvbench"))
+        bucket = parsed["results"][0]["time_series"][0]
+        self.assertEqual(bucket["errors"], 1)
+        self.assertIsNone(bucket["errors_by_client"])
+        text = render_markdown([old], _workload(), "kvbench")
+        self.assertIn("| 0 | 1 | 1.000 | 1.000 | 1 | n/a |", text)
+        # Unusable hand-made per-client times read the same way.
+        bad = BenchmarkResult(
+            name="cinder", ops=2, elapsed_s=0.5, errors=1,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            latencies_by_client={0: [1_000_000]},
+            error_times_s=[0.2],
+            error_times_by_client={0: ["soon"]},
+        )
+        parsed = json.loads(render_json([bad], _workload(),
+                                        "kvbench"))
+        self.assertIsNone(
+            parsed["results"][0]["time_series"][0]
+            ["errors_by_client"])
+        text = render_markdown([bad], _workload(), "kvbench")
+        self.assertIn("| 0 | 1 | 1.000 | 1.000 | 1 | n/a |", text)
+
+    def test_time_series_per_client_errors_all_failure_client(self):
+        # A client that failed every attempt has no successful
+        # latencies, but its failure seconds still show, by
+        # client — including past the last successful op.
+        result = BenchmarkResult(
+            name="cinder", ops=3, elapsed_s=3.5, errors=2,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            latencies_by_client={0: [1_000_000], 1: []},
+            error_times_s=[2.2, 2.9],
+            error_times_by_client={0: [], 1: [2.2, 2.9]},
+        )
+        parsed = json.loads(render_json([result], _workload(),
+                                        "kvbench"))
+        series = parsed["results"][0]["time_series"]
+        self.assertEqual(series[2]["errors_by_client"],
+                         {"0": 0, "1": 2})
+        text = render_markdown([result], _workload(), "kvbench")
+        self.assertIn("Errors | Client 0 errors | "
+                      "Client 1 errors |", text)
+        self.assertIn("| 2 | 0 | 0.000 | 0.000 | 2 | 0 | 2 |",
                       text)
 
     def test_time_series_empty_without_times(self):
@@ -677,6 +783,69 @@ class TestReport(unittest.TestCase):
             [(r["second"], r["errors"], r["set_errors"])
              for r in rows],
             [("0", "1", "1"), ("1", "1", "1")])
+
+    def test_csv_per_client_errors_per_second(self):
+        # Per-client error columns follow the per-op ones: each
+        # client's failures in the second, summing to the row's
+        # errors.
+        result = BenchmarkResult(
+            name="cinder", ops=6, elapsed_s=2.5, errors=3,
+            latencies_ns=[1_000_000, 2_000_000, 4_000_000],
+            times_s=[0.2, 0.9, 2.3],
+            times_by_op={"SET": [0.2, 2.3], "GET": [0.9]},
+            latencies_by_client={0: [1_000_000, 4_000_000],
+                                 1: [2_000_000]},
+            error_times_s=[0.5, 1.1, 1.8],
+            error_times_by_op={"SET": [0.5, 1.1], "GET": [1.8]},
+            error_times_by_client={0: [0.5, 1.1], 1: [1.8]},
+        )
+        text = render_csv([result])
+        self.assertTrue(text.startswith(
+            "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
+            "set_ops,get_ops,errors,set_errors,get_errors,"
+            "client_0_errors,client_1_errors\r\n"))
+        rows = list(csv.DictReader(io.StringIO(text)))
+        self.assertEqual([r["client_0_errors"] for r in rows],
+                         ["1", "1", "0"])
+        self.assertEqual([r["client_1_errors"] for r in rows],
+                         ["0", "1", "0"])
+        for row in rows:
+            self.assertEqual(
+                int(row["client_0_errors"])
+                + int(row["client_1_errors"]),
+                int(row["errors"]))
+
+    def test_csv_per_client_errors_zero_na_and_all_failure(self):
+        # Recorded clean reads 0 per client; a backend built
+        # before per-client error times reads n/a; a client
+        # that only ever failed still gets its column.
+        clean = BenchmarkResult(
+            name="cinder", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            latencies_by_client={0: [1_000_000], 1: []},
+            error_times_s=[], error_times_by_client={0: [], 1: []},
+        )
+        old = BenchmarkResult(
+            name="baseline (dict)", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[500_000], times_s=[0.1],
+            latencies_by_client={0: [500_000]},
+        )
+        rows = list(csv.DictReader(
+            io.StringIO(render_csv([clean, old]))))
+        self.assertEqual(rows[0]["client_0_errors"], "0")
+        self.assertEqual(rows[0]["client_1_errors"], "0")
+        self.assertEqual(rows[1]["client_0_errors"], "n/a")
+        self.assertEqual(rows[1]["client_1_errors"], "n/a")
+        dead = BenchmarkResult(
+            name="dead", ops=2, elapsed_s=1.5, errors=2,
+            error_times_s=[0.3, 1.4],
+            error_times_by_client={0: [0.3], 1: [1.4]},
+        )
+        rows = list(csv.DictReader(io.StringIO(render_csv([dead]))))
+        self.assertEqual(
+            [(r["second"], r["errors"], r["client_0_errors"],
+              r["client_1_errors"]) for r in rows],
+            [("0", "1", "1", "0"), ("1", "1", "0", "1")])
 
     def test_write_csv_round_trip(self):
         import os

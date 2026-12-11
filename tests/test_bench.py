@@ -371,11 +371,25 @@ class TestDictBaseline(unittest.TestCase):
             [sum(b["errors_by_op"].values())
              for b in result.per_op_error_time_series],
             result.error_time_series)
+        # The same times split by client: one entry per client,
+        # lengths summing to the total, and the per-client
+        # per-second counts summing to the total series.
+        self.assertEqual(set(result.error_times_by_client), {0, 1})
+        self.assertEqual(
+            sum(len(times)
+                for times in result.error_times_by_client.values()),
+            result.errors)
+        self.assertEqual(
+            [sum(b["errors_by_client"].values())
+             for b in result.per_client_error_time_series],
+            result.error_time_series)
         clean = run_workload(DictClient, workload, "baseline (dict)")
         self.assertEqual(clean.errors, 0)
         self.assertEqual(clean.error_times_s, [])
         # A clean run records an empty map (a real 0), not None.
         self.assertEqual(clean.error_times_by_op, {})
+        # ... and an empty list per client (a real 0 each).
+        self.assertEqual(clean.error_times_by_client, {0: [], 1: []})
 
     def test_whole_batch_failure_records_error_times(self):
         class DeadClient:
@@ -400,6 +414,17 @@ class TestDictBaseline(unittest.TestCase):
             {op: len(times)
              for op, times in result.error_times_by_op.items()},
             result.errors_by_op)
+        # By client too: each client's whole batches stamp its
+        # share, and the shares sum to the total.
+        self.assertEqual(set(result.error_times_by_client), {0, 1})
+        self.assertEqual(
+            sum(len(times)
+                for times in result.error_times_by_client.values()),
+            40)
+        self.assertEqual(
+            [sum(b["errors_by_client"].values())
+             for b in result.per_client_error_time_series],
+            result.error_time_series)
 
     def test_client_factory_failure_surfaces(self):
         # A client that cannot connect used to die silently inside the

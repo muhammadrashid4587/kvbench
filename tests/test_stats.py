@@ -3,7 +3,8 @@
 import unittest
 
 from kvbench.stats import error_time_series, histogram, percentile, \
-    per_op_error_time_series, per_op_time_series, summarize, \
+    per_client_error_time_series, per_op_error_time_series, \
+    per_op_time_series, summarize, \
     time_series
 
 
@@ -197,6 +198,55 @@ class TestPerOpErrorTimeSeries(unittest.TestCase):
                     {"SET": [True]}, {"BOGUS": [0.1]},
                     {1: [0.1]}):
             self.assertIsNone(per_op_error_time_series(bad, 2), bad)
+
+
+class TestPerClientErrorTimeSeries(unittest.TestCase):
+    def test_known_times(self):
+        # Client 0 fails in seconds 0 and 1, client 1 in second
+        # 1: every client carries a count in every bucket (a
+        # real 0 where it failed nothing, keys as strings for
+        # JSON), and the per-client counts sum to the total
+        # per-second errors.
+        series = per_client_error_time_series(
+            {0: [0.2, 1.1], 1: [1.8]}, 3)
+        self.assertEqual(
+            [b["errors_by_client"] for b in series],
+            [{"0": 1, "1": 0}, {"0": 1, "1": 1},
+             {"0": 0, "1": 0}])
+        self.assertEqual(
+            [sum(b["errors_by_client"].values()) for b in series],
+            error_time_series([0.2, 1.1, 1.8], 3))
+
+    def test_recorded_no_errors_reads_empty_or_zero(self):
+        self.assertEqual(
+            per_client_error_time_series({}, 2),
+            [{"second": 0, "errors_by_client": {}},
+             {"second": 1, "errors_by_client": {}}])
+        self.assertEqual(per_client_error_time_series({}, 0), [])
+        # A client recorded with no failures reads a real 0.
+        self.assertEqual(
+            per_client_error_time_series({0: [], 1: []}, 1),
+            [{"second": 0, "errors_by_client": {"0": 0, "1": 0}}])
+
+    def test_unknown_reads_none_not_zero(self):
+        # None = built before error times were kept by client.
+        self.assertIsNone(per_client_error_time_series(None, 3))
+
+    def test_extends_past_successful_seconds(self):
+        series = per_client_error_time_series({1: [4.1]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[4]["errors_by_client"], {"1": 1})
+        self.assertEqual(
+            per_client_error_time_series({0: [0.1]}, 0),
+            [{"second": 0, "errors_by_client": {"0": 1}}])
+
+    def test_unusable_reads_none(self):
+        for bad in ("soon", 3, [0.1], {0: "soon"},
+                    {0: [0.1, "x"]}, {0: [float("nan")]},
+                    {0: [True]}, {-1: [0.1]}, {"0": [0.1]},
+                    {True: [0.1]}):
+            self.assertIsNone(
+                per_client_error_time_series(bad, 2), bad)
 
 
 if __name__ == "__main__":

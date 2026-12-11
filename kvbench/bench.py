@@ -18,7 +18,8 @@ from dataclasses import dataclass, field, replace
 
 from .distribution import ZipfianSampler
 from .stats import attribute_tail, error_time_series, histogram, \
-    median, per_op_error_time_series, per_op_time_series, \
+    median, per_client_error_time_series, \
+    per_op_error_time_series, per_op_time_series, \
     spread_summary, summarize, time_series
 
 
@@ -301,6 +302,18 @@ class BenchmarkResult:
     # carries a dict — empty when nothing failed, which reads a
     # real 0 for every op that ran.
     error_times_by_op: dict = None
+    # Per-client error completion times (s), keyed by thread
+    # index (each thread is one client) — the same times as
+    # ``error_times_s`` split by client, like
+    # ``latencies_by_client`` splits the successful latencies,
+    # so the per-second views can name which client failed in
+    # a second. ``None`` (the default) means the result was
+    # built before error times were kept by client: the
+    # per-client per-second counts are unknown and read n/a,
+    # not 0. A run recorded since then carries one entry per
+    # client — an empty list for a client that failed nothing,
+    # which reads a real 0.
+    error_times_by_client: dict = None
     # Per-key latencies (ns), keyed by the full key string
     # ("kvbench:0", "kvbench:counter:3", ...). Each list holds the
     # same amortized per-op latencies as latencies_ns, split by key,
@@ -605,6 +618,25 @@ class BenchmarkResult:
                                         len(self.time_series))
 
     @property
+    def per_client_error_time_series(self):
+        """Per-second error counts per client.
+
+        One ``{"second", "errors_by_client"}`` dict per second
+        of the overall series (client keys as strings, ready
+        for JSON), extended past its end when errors land
+        after the last successful op (and present even when
+        no op succeeded), so the counts line up with
+        :attr:`error_time_series` by index and sum to it per
+        second. ``None`` when this result carries no
+        per-client error completion times — built before they
+        were kept, or hand-made unusable — so readers show
+        n/a instead of fabricated 0s; a recorded client with
+        no errors reads 0 in every second.
+        """
+        return per_client_error_time_series(
+            self.error_times_by_client, len(self.time_series))
+
+    @property
     def tail_report(self):
         """Tail-latency attribution for this result.
 
@@ -730,6 +762,7 @@ def run_workload(client_factory, workload, name):
     errors_by_op = {}
     error_times = []
     error_times_by_op = {}
+    error_times_by_client = {}
     error_sample = ""
     thread_errors = []
     lock = threading.Lock()
@@ -945,6 +978,11 @@ def run_workload(client_factory, workload, name):
             error_times.extend(local_error_times)
             for op, op_times in local_error_times_by_op.items():
                 error_times_by_op.setdefault(op, []).extend(op_times)
+            # One worker is one client: its error times are that
+            # client's, recorded even when empty so a clean
+            # client reads a real 0, not n/a.
+            error_times_by_client.setdefault(
+                thread_index, []).extend(local_error_times)
             for op, count in local_errors_by_op.items():
                 errors_by_op[op] = errors_by_op.get(op, 0) + count
             if local_sample and not error_sample:
@@ -987,6 +1025,7 @@ def run_workload(client_factory, workload, name):
         errors_by_op=errors_by_op,
         error_times_s=error_times,
         error_times_by_op=error_times_by_op,
+        error_times_by_client=error_times_by_client,
         latencies_by_key=latencies_by_key,
         latencies_by_client=latencies_by_client,
         hot_latencies_ns=hot_latencies,
