@@ -1065,7 +1065,9 @@ measures renders once, and a baseline that carries no per-op
 histograms renders only this run's shape. Below the histogram
 blocks the best/worst section also carries a per-op histogram
 comparison table for the picked ops — each op's p50 and p99 in
-both runs, the p99 change, and the bucket drift — under
+both runs, the p99 change, and the bucket drift, plus an Errors
+column per side with each side's per-op error count (n/a when a
+side carries none, e.g. a baseline written before 0.92.0) — under
 `comparison.entries[].best_worst.histogram_comparison` in JSON,
 built from the same shared pick dicts, so the shape move reads
 as numbers as well as bars; a baseline that carries no per-op
@@ -1074,12 +1076,14 @@ and the per-op delta rows carry each side's p50 as well, so the
 table's numbers agree with the delta table just above it. Each
 compared backend also carries a per-op histogram comparison table
 for every op that ran — one row per op, with each op's p50 and p99
-in both runs, the p99 change, and the bucket drift — under
+in both runs, the p99 change, and the bucket drift, plus an Errors
+column per side with each side's per-op error count (n/a when a
+side carries none, e.g. a baseline written before 0.92.0) — under
 `comparison.entries[].per_op_histogram_comparison` in JSON and as
 a table under the per-op delta table in Markdown, built from the
 same per-op rows and both runs' histograms, so an op that moved
 while another op moved more still shows how its latency shape
-moved; a baseline that carries no per-op histograms renders a
+moved, and a shape move that came with failures reads as one; a baseline that carries no per-op histograms renders a
 note naming the reason instead of a table. A run that swept
 (keyspace, clients, value size, pipeline or mix) also carries a
 per-step sweep comparison for every kind it swept — one row per
@@ -1113,7 +1117,10 @@ also carries the same best/worst op picks for that step — the op
 whose ops/sec rose most and the op whose p99 fell most within
 that step, and the other end of each, with each picked op's
 histograms from both runs and a per-op histogram comparison
-table for the picked ops — under `best_worst` on the row in
+table for the picked ops, with an Errors column per side when
+the steps carry per-op error counts (steps recorded since
+0.95.0 do — a step recorded before that reads n/a on its
+side) — under `best_worst` on the row in
 JSON and as a section under the step's blocks in Markdown, so a
 step that slowed down also names the op that moved most; a step
 the baseline never ran carries no best/worst picks but still
@@ -2081,6 +2088,28 @@ make test
   that side, and the table needs only the runs' per-op
   stats, so it still renders when the histogram comparison
   is unavailable.
+  Next: the same per-op error counts in the `--compare`
+  histogram comparison tables — the per-op delta tables
+  show whether the op that got slower also started failing,
+  but the histogram comparison tables next to them show
+  only the shape move; carry each side's per-op error
+  count on every histogram comparison row, so a shape move
+  that came with failures reads as one. Done in 0.97.0:
+  the whole-run every-op and best/worst histogram
+  comparison rows carry `errors_from` (the previous run)
+  and `errors_to` (the current run) from the same per-op
+  delta rows their p50/p99 come from, and the shared
+  Markdown table renders an Errors column per side
+  whenever the rows carry a count (n/a when a side
+  carries none, e.g. a baseline written before 0.92.0);
+  the sweep-step best/worst tables get them too, since
+  they share the same builder and step delta rows carry
+  errors since 0.95.0, while the trend, best/worst and
+  repeat views' rows carry none and render unchanged.
+  Next: the same per-op error counts in the sweep-step
+  every-op histogram comparison tables, which are built
+  from the steps' histogram buckets rather than the
+  per-op delta rows and still show no error counts.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

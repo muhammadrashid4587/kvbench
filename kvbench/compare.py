@@ -917,7 +917,12 @@ def _best_worst_histogram_comparison(per_op, picks):
     (the largest single-bucket share move, in percentage
     points, with the bucket it moved in — see
     :func:`kvbench.history._bucket_drift`) between the pick's
-    baseline and current histograms. An op whose baseline
+    baseline and current histograms, plus each side's per-op
+    error count (``errors_from`` for the previous run,
+    ``errors_to`` for the current run — None when a side
+    carries none, e.g. a baseline written before 0.92.0 or a
+    step recorded before 0.95.0), so a shape move that came
+    with failures reads as one. An op whose baseline
     carries no histogram shows None for the previous side and
     no drift, like the trend view's rows for an op that ran on
     only one side.
@@ -986,6 +991,14 @@ def _best_worst_histogram_comparison(per_op, picks):
             "p99_change_pct": row.get("p99_delta_pct"),
             "bucket_drift_pp": drift_pp,
             "bucket_drift_bucket": drift_bucket,
+            # Each side's per-op error count, from the same
+            # per-op delta rows the table's p50/p99 come from —
+            # so a shape move that came with failures reads as
+            # one. None when a side carries none, e.g. a
+            # baseline written before 0.92.0 or a step recorded
+            # before 0.95.0: the count is unknown, not zero.
+            "errors_from": row.get("baseline_errors"),
+            "errors_to": row.get("errors"),
         })
     return {
         "from": "prev",
@@ -1007,7 +1020,11 @@ def _per_op_histogram_comparison(per_op, current_histograms=None,
     and the bucket drift (the largest single-bucket share move,
     in percentage points, with the bucket it moved in — see
     :func:`kvbench.history._bucket_drift`) between the op's
-    baseline and current histograms. An op whose baseline
+    baseline and current histograms, plus each side's per-op
+    error count (``errors_from`` for the previous run,
+    ``errors_to`` for the current run — None when a side
+    carries none, e.g. a baseline written before 0.92.0), so a
+    shape move that came with failures reads as one. An op whose baseline
     carries no histogram shows None for the previous side and
     no drift, like the trend view's rows for an op that ran on
     only one side. Unlike
@@ -1073,6 +1090,14 @@ def _per_op_histogram_comparison(per_op, current_histograms=None,
             "p99_change_pct": row.get("p99_delta_pct"),
             "bucket_drift_pp": drift_pp,
             "bucket_drift_bucket": drift_bucket,
+            # Each side's per-op error count, from the same
+            # per-op delta rows the table's p50/p99 come from —
+            # so a shape move that came with failures reads as
+            # one. None when a side carries none, e.g. a
+            # baseline written before 0.92.0: the count is
+            # unknown, not zero.
+            "errors_from": row.get("baseline_errors"),
+            "errors_to": row.get("errors"),
         })
     return {"from": "prev", "to": "now", "rows": rows, "notes": []}
 
@@ -1155,9 +1180,10 @@ def compare_results(results, baseline_doc, current_workload,
     shape moved — and a per-op histogram comparison table for
     the picked ops under ``best_worst.histogram_comparison`` —
     each op's p50/p99 in both runs, the p99 change, and the
-    bucket drift, built from the same pick dicts, so the shape
-    move reads as numbers as well as bars — and a per-op
-    histogram comparison table for every op that ran under
+    bucket drift, plus each side's per-op error count, built
+    from the same pick dicts, so the shape move reads as
+    numbers as well as bars — and a per-op histogram
+    comparison table for every op that ran under
     ``per_op_histogram_comparison`` — the same columns, one row
     per op, built from the entry's own per-op rows and both
     runs' histograms, so an op that moved while another op

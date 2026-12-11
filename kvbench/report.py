@@ -484,13 +484,30 @@ def _histogram_comparison_table_lines(heading, from_label, to_label,
     column headers ("first"/"last" for the trend, "worst"/"best"
     for best-vs-worst, "prev"/"now" for the compare view). A
     side with no p50/p99 shows ``-``, and the p99 change and
-    bucket drift show ``-`` when they cannot be computed.
+    bucket drift show ``-`` when they cannot be computed. When
+    the rows carry per-op error counts — the compare view's
+    rows do (``errors_from`` for the previous side,
+    ``errors_to`` for the current side, each None when that
+    side carries none, e.g. a baseline written before 0.92.0
+    or a step recorded before 0.95.0) — the table also shows
+    an Errors column per side, after the bucket drift, so a
+    shape move that came with failures reads as one; a side
+    with no count reads n/a. Rows from the trend, best/worst
+    and repeat views carry no error counts, so those tables
+    render unchanged.
     """
     lines = [heading, ""]
+    show_errors = any(
+        row.get("errors_from") is not None
+        or row.get("errors_to") is not None
+        for row in rows)
     lines.append(f"| Op | p50 {from_label} (ms) | p50 {to_label} (ms) | "
                  f"p99 {from_label} (ms) | p99 {to_label} (ms) | "
-                 "p99 change | Bucket drift |")
-    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+                 "p99 change | Bucket drift |"
+                 + (f" Errors {from_label} | Errors {to_label} |"
+                    if show_errors else ""))
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: |"
+                 + (" ---: | ---: |" if show_errors else ""))
 
     def _fmt(value):
         return (f"{value:.3f}"
@@ -502,10 +519,19 @@ def _histogram_comparison_table_lines(heading, from_label, to_label,
         drift_pp = row["bucket_drift_pp"]
         drift = (f"{drift_pp:+.1f} pp ({row['bucket_drift_bucket']})"
                  if drift_pp is not None else "-")
-        lines.append(
+        line = (
             f"| {row['op']} | {_fmt(row['p50_from_ms'])} | "
             f"{_fmt(row['p50_to_ms'])} | {_fmt(row['p99_from_ms'])} | "
             f"{_fmt(row['p99_to_ms'])} | {change_cell} | {drift} |")
+        if show_errors:
+            errors_from = row.get("errors_from")
+            errors_to = row.get("errors_to")
+            errors_from_text = (f"{errors_from:,}"
+                                if errors_from is not None else "n/a")
+            errors_to_text = (f"{errors_to:,}"
+                              if errors_to is not None else "n/a")
+            line += f" {errors_from_text} | {errors_to_text} |"
+        lines.append(line)
     lines.append("")
     return lines
 

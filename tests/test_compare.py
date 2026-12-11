@@ -1351,6 +1351,37 @@ class TestSweepComparison(unittest.TestCase):
             best_worst["worst_by_ops_sec"]["baseline_histogram"],
             histogram([100_000] * 50))
 
+    def test_step_best_worst_histogram_comparison_carries_errors(self):
+        # The same fixture as the error-only-op test: the
+        # step's best/worst histogram comparison rows carry
+        # each side's per-op error count too — SET failed 2
+        # now and 1 before, GET none on either side, and DEL
+        # failed every attempt now (40 errors) and none before,
+        # so its row carries the count even though it has no
+        # latency shape to compare.
+        current = self._steps([(100, 12_000, 0.10)])
+        current[0]["histograms_by_op"] = self._step_histograms(
+            100_000, 200_000)
+        current[0]["errors_by_op"] = {"DEL": 40, "SET": 2}
+        baseline = _sweep_steps_or_none(
+            self._steps([(100, 10_000, 0.12)]), "keys")
+        baseline[0]["histograms_by_op"] = {
+            "SET": histogram([100_000] * 50),
+            "GET": histogram([400_000] * 50),
+            "DEL": histogram([100_000] * 50)}
+        baseline[0]["errors_by_op"] = {"SET": 1, "GET": 0}
+        compared = _sweep_step_deltas(current, baseline, "keys")
+        rows = {row["op"]: row for row in
+                compared["rows"][0]["best_worst"]
+                ["histogram_comparison"]["rows"]}
+        self.assertEqual(sorted(rows), ["DEL", "GET", "SET"])
+        self.assertEqual(rows["SET"]["errors_to"], 2)
+        self.assertEqual(rows["SET"]["errors_from"], 1)
+        self.assertEqual(rows["GET"]["errors_to"], 0)
+        self.assertEqual(rows["GET"]["errors_from"], 0)
+        self.assertEqual(rows["DEL"]["errors_to"], 40)
+        self.assertEqual(rows["DEL"]["errors_from"], 0)
+
     def test_step_without_error_counts_carries_none(self):
         # Steps recorded before 0.95.0 carry no per-op error
         # counts: the rows read None on both sides instead of
@@ -1959,6 +1990,97 @@ class TestCompareResults(unittest.TestCase):
         self.assertAlmostEqual(get_row["p99_change_pct"], 100.0)
         self.assertAlmostEqual(get_row["bucket_drift_pp"], 100.0)
         self.assertEqual(get_row["bucket_drift_bucket"], "<= 0.25 ms")
+
+    def test_histogram_comparison_rows_carry_per_op_error_counts(self):
+        # The current run failed 2 SETs and 1 GET, the baseline
+        # 1 SET and no GETs: both histogram comparison tables —
+        # the all-ops table and the best/worst picks' table —
+        # carry each side's count on the row, so a shape move
+        # that came with failures reads as one, and the
+        # Markdown tables show an Errors column per side.
+        comparison = compare_results(
+            [_result_with_op_errors()],
+            _baseline_doc(ops_per_sec=8_000, p99_ms=0.12,
+                          per_op=_baseline_per_op_with_errors(),
+                          histograms_by_op=_baseline_histograms()),
+            _workload_dict(_workload()), "prev.json")
+        entry = comparison["entries"][0]
+        rows = {row["op"]: row for row in
+                entry["per_op_histogram_comparison"]["rows"]}
+        self.assertEqual(rows["SET"]["errors_to"], 2)
+        self.assertEqual(rows["SET"]["errors_from"], 1)
+        self.assertEqual(rows["GET"]["errors_to"], 1)
+        self.assertEqual(rows["GET"]["errors_from"], 0)
+        best_worst_rows = {row["op"]: row for row in
+                           entry["best_worst"]["histogram_comparison"]
+                           ["rows"]}
+        self.assertEqual(best_worst_rows["SET"]["errors_to"], 2)
+        self.assertEqual(best_worst_rows["SET"]["errors_from"], 1)
+        self.assertEqual(best_worst_rows["GET"]["errors_to"], 1)
+        self.assertEqual(best_worst_rows["GET"]["errors_from"], 0)
+        text = render_markdown(
+            [_result_with_op_errors()], _workload(), "kvbench",
+            comparison)
+        self.assertIn("| Errors prev | Errors now |", text)
+        self.assertIn("| SET | 0.200 | 0.100 | 0.200 | 0.100 | "
+                      "-50.0% | +0.0 pp (<= 0.1 ms) | 1 | 2 |", text)
+        self.assertIn("| GET | 0.100 | 0.200 | 0.100 | 0.200 | "
+                      "+100.0% | +100.0 pp (<= 0.25 ms) | 0 | 1 |",
+                      text)
+
+    def test_histogram_comparison_rows_with_missing_baseline_errors(
+            self):
+        # The baseline carries no per-op error counts — a report
+        # written before 0.92.0: the rows read None on that side
+        # instead of claiming 0 errors, while the current run
+        # records 0 for an op that never failed — and the
+        # Markdown tables show an Errors column per side anyway,
+        # with n/a where the count is unknown.
+        comparison = compare_results(
+            [_result_with_ops()],
+            _baseline_doc(ops_per_sec=8_000, p99_ms=0.12,
+                          per_op=_baseline_per_op(),
+                          histograms_by_op=_baseline_histograms()),
+            _workload_dict(_workload()), "prev.json")
+        entry = comparison["entries"][0]
+        for row in entry["per_op_histogram_comparison"]["rows"]:
+            self.assertEqual(row["errors_to"], 0)
+            self.assertIsNone(row["errors_from"])
+        for row in entry["best_worst"]["histogram_comparison"]["rows"]:
+            self.assertEqual(row["errors_to"], 0)
+            self.assertIsNone(row["errors_from"])
+        text = render_markdown(
+            [_result_with_ops()], _workload(), "kvbench", comparison)
+        self.assertIn("| Errors prev | Errors now |", text)
+        self.assertIn("| SET | 0.200 | 0.100 | 0.200 | 0.100 | "
+                      "-50.0% | +0.0 pp (<= 0.1 ms) | n/a | 0 |", text)
+
+    def test_histogram_comparison_table_without_error_counts(
+            self):
+        # Rows from the trend, best/worst and repeat views carry
+        # no per-op error counts at all: the shared table helper
+        # renders no Errors columns for them, instead of a bare
+        # n/a column — the compare view is the only one whose
+        # rows carry counts.
+        from kvbench.report import _histogram_comparison_table_lines
+        rows = [{
+            "op": "SET",
+            "p50_from_ms": 0.2,
+            "p50_to_ms": 0.1,
+            "p99_from_ms": 0.2,
+            "p99_to_ms": 0.1,
+            "p99_change_pct": -50.0,
+            "bucket_drift_pp": 0.0,
+            "bucket_drift_bucket": "<= 0.1 ms",
+        }]
+        lines = _histogram_comparison_table_lines(
+            "#### per-op histogram comparison", "prev", "now", rows)
+        text = "\n".join(lines)
+        self.assertNotIn("Errors", text)
+        self.assertIn(
+            "| SET | 0.200 | 0.100 | 0.200 | 0.100 | -50.0% | "
+            "+0.0 pp (<= 0.1 ms) |",
+            text)
 
     def test_per_op_histogram_comparison_without_baseline_histograms(
             self):
