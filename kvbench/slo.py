@@ -192,6 +192,9 @@ def _evaluate_per_op(result, per_op):
         entries.append({
             "op": op,
             "ops": len(samples) + errors,
+            # Raw count behind the rate, so 1 error in 10 ops and
+            # 1,000 in 10,000 do not read the same in the views.
+            "errors": errors,
             "p99_ms": measured_p99,
             "p99_threshold_ms": p99_threshold,
             "p99_breach": p99_breach,
@@ -239,6 +242,8 @@ def evaluate_slo(results, p99_ms=None, error_rate_threshold_pct=None,
         per_op_entries = _evaluate_per_op(result, per_op)
         entries.append({
             "name": result.name,
+            # Raw total behind the rate (see the per-op entry).
+            "errors": result.errors,
             "p99_ms": measured_p99,
             "p99_threshold_ms": p99_ms,
             "p99_breach": p99_breach,
@@ -268,12 +273,26 @@ def evaluate_slo(results, p99_ms=None, error_rate_threshold_pct=None,
     }
 
 
+def _fmt_error_count(errors):
+    """A raw error count for the verdict line, or n/a.
+
+    An entry built before the total was kept (or a hand-made
+    count that is not a number) reads n/a, not a fabricated 0.
+    """
+    return f"{errors:,}" if isinstance(errors, (int, float)) \
+        and not isinstance(errors, bool) else "n/a"
+
+
 def format_slo_verdict(entry):
     """Human-readable verdict line for one SLO entry.
 
     E.g. ``cinder: SLO passed — p99 0.123 ms (limit 1 ms), error
-    rate 0.00% (limit 1%)`` or ``cinder: SLO breach — p99 2.500 ms
-    (limit 1 ms)``. Only the thresholds that were set are shown.
+    rate 0.00% (limit 1%), errors 0`` or ``cinder: SLO breach —
+    p99 2.500 ms (limit 1 ms), errors 0``. Only the thresholds
+    that were set are shown, but the raw error total always is
+    (n/a for an entry built before it was kept), and a breaching
+    op carries its own total the same way; the gate itself still
+    judges the rate alone.
     """
     parts = []
     if entry["p99_threshold_ms"] is not None:
@@ -284,6 +303,7 @@ def format_slo_verdict(entry):
         parts.append(
             f"error rate {entry['error_rate_pct']:.2f}% "
             f"(limit {entry['error_rate_threshold_pct']:g}%)")
+    parts.append(f"errors {_fmt_error_count(entry.get('errors'))}")
     for per_op in entry.get("per_op", []):
         # Only breaching per-op entries are named: a passing op
         # adds noise, a breaching one is the reason the run failed.
@@ -298,6 +318,8 @@ def format_slo_verdict(entry):
             op_parts.append(
                 f"error rate {per_op['error_rate_pct']:.2f}% "
                 f"(limit {per_op['error_rate_threshold_pct']:g}%)")
+        op_parts.append(
+            f"errors {_fmt_error_count(per_op.get('errors'))}")
         parts.append(f"{per_op['op']} " + ", ".join(op_parts))
     detail = ", ".join(parts) or "no thresholds set"
     if entry["verdict"] == "breach":

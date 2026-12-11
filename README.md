@@ -126,7 +126,13 @@ C. Pure Python 3 standard library, no dependencies.
   thresholds — e.g. `--slo-op SET:5,0.1` gates SET ops on p99
   5 ms and error rate 0.1% — with per-op verdicts in both
   reports, on top of the global gate, so a slow write fails the
-  run even when the overall p99 is fine.
+  run even when the overall p99 is fine. Each SLO entry also
+  carries the raw error total behind its rate (`errors` in
+  JSON, an Errors column in both Markdown SLO tables, and
+  `errors N` on the CLI verdict line, with a breaching op's own
+  total the same way), so 1 error in 10 ops and 1,000 in
+  10,000 do not read the same; the gate still judges the rate
+  alone.
   With `--slo-preset PATH` the thresholds live in a JSON file
   instead of on the command line — `{"p99_ms": 1,
   "error_rate_pct": 1, "per_op": {"SET": {"p99_ms": 5,
@@ -2420,6 +2426,25 @@ make test
   `errors N` on the verdict line, n/a for an entry
   built before the total was kept, without changing
   the gate, which still judges the rate alone.
+  Done in 0.110.0: each SLO entry carries its backend's
+  raw total under `errors` in JSON and each per-op entry
+  its op's, both Markdown SLO tables carry an Errors
+  column from the same totals, and the CLI verdict line
+  carries `errors N` for the backend and for each
+  breaching op, so the same rate at a different scale no
+  longer reads the same there; an entry built before the
+  total was kept (or a hand-made count that is not a
+  number) reads n/a in Markdown and on the verdict line,
+  not a fabricated 0, and the gate still judges the
+  rate alone.
+  Next: an errors column in the per-second CSV export —
+  each row carries that second's ops, mean/max latency
+  and per-op op counts but not how many ops failed in
+  that second, so a stall second that was also a failure
+  second reads as pure slowness in a plot; record error
+  completion times like the per-op completion times and
+  carry the per-second count, 0 for a second (or a run
+  recorded before error times were kept) with none.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

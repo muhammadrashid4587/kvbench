@@ -2674,8 +2674,11 @@ def _comparison_lines(comparison):
 def _slo_lines(slo):
     """SLO gate section, or [] when no gate was set.
 
-    One row per backend with the measured p99 and error rate next
-    to the thresholds that were set, plus a pass/fail verdict. A
+    One row per backend with the measured p99, error rate and raw
+    error total next to the thresholds that were set, plus a
+    pass/fail verdict (the per-op table carries each op's total
+    the same way; an entry built before the total was kept reads
+    n/a, not a fabricated 0). A
     threshold that was not set shows as a dash — the gate only
     applies to the thresholds that were given.
     """
@@ -2717,8 +2720,8 @@ def _slo_lines(slo):
         lines.append("")
     lines += [
         "| Backend | p99 (ms) | p99 limit (ms) | Error rate | "
-        "Error limit | Verdict |",
-        "| --- | ---: | ---: | ---: | ---: | --- |",
+        "Error limit | Errors | Verdict |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
     for entry in slo["entries"]:
         p99_limit = (
@@ -2730,7 +2733,8 @@ def _slo_lines(slo):
         lines.append(
             f"| {entry['name']} | {entry['p99_ms']:.3f} | "
             f"{p99_limit} | {entry['error_rate_pct']:.2f}% | "
-            f"{err_limit} | {entry['verdict']} |"
+            f"{err_limit} | {_fmt_error_count(entry.get('errors'))} | "
+            f"{entry['verdict']} |"
         )
     lines.append("")
     # Per-operation verdicts: one row per op that ran and was gated,
@@ -2749,13 +2753,15 @@ def _slo_lines(slo):
                 f"| {entry['name']} | {per_op['op']} | "
                 f"{per_op['ops']} | {per_op['p99_ms']:.3f} | "
                 f"{p99_limit} | {per_op['error_rate_pct']:.2f}% | "
-                f"{err_limit} | {per_op['verdict']} |"
+                f"{err_limit} | "
+                f"{_fmt_error_count(per_op.get('errors'))} | "
+                f"{per_op['verdict']} |"
             )
     if per_op_rows:
         lines += [
             "| Backend | Op | Ops | p99 (ms) | p99 limit (ms) | "
-            "Error rate | Error limit | Verdict |",
-            "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
+            "Error rate | Error limit | Errors | Verdict |",
+            "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
         ] + per_op_rows + [""]
     if slo["breaches"]:
         lines.append(

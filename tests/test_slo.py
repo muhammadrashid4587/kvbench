@@ -397,6 +397,44 @@ class TestFormatSloVerdict(unittest.TestCase):
         self.assertNotIn("p99", line)
         self.assertIn("error rate 0.00%", line)
 
+    def test_raw_error_count_on_line_and_in_entry(self):
+        # 5 errors in 100 ops: the rate and the raw total both show,
+        # so the same rate at a different scale reads differently.
+        slo = evaluate_slo([_result(ops=100, errors=5)],
+                           error_rate_threshold_pct=1.0)
+        self.assertEqual(slo["entries"][0]["errors"], 5)
+        line = format_slo_verdict(slo["entries"][0])
+        self.assertIn("error rate 5.00%", line)
+        self.assertIn("errors 5", line)
+
+    def test_raw_error_count_shown_for_p99_only_gate(self):
+        slo = evaluate_slo([_result(ops=100, errors=3)], p99_ms=1.0)
+        self.assertIn("errors 3",
+                      format_slo_verdict(slo["entries"][0]))
+
+    def test_entry_without_total_reads_na(self):
+        # An entry built before the total was kept (or a hand-made
+        # non-numeric count) reads n/a, not a fabricated 0.
+        slo = evaluate_slo([_result(ops=100, errors=5)],
+                           error_rate_threshold_pct=1.0)
+        entry = dict(slo["entries"][0])
+        del entry["errors"]
+        self.assertIn("errors n/a", format_slo_verdict(entry))
+        entry["errors"] = "5"
+        self.assertIn("errors n/a", format_slo_verdict(entry))
+        entry["errors"] = True
+        self.assertIn("errors n/a", format_slo_verdict(entry))
+
+    def test_breaching_op_carries_its_own_total(self):
+        slo = evaluate_slo([_per_op_result()],
+                           error_rate_threshold_pct=10.0,
+                           per_op={"SET": (None, 1.0)})
+        per_op = slo["entries"][0]["per_op"][0]
+        self.assertEqual(per_op["errors"], 5)
+        line = format_slo_verdict(slo["entries"][0])
+        self.assertIn("SET error rate 10.00%", line)
+        self.assertIn("errors 5", line)
+
 
 class TestWorkloadValidation(unittest.TestCase):
     def test_negative_p99_threshold_rejected(self):
@@ -481,6 +519,35 @@ class TestSloReport(unittest.TestCase):
         self.assertEqual(doc["workload"]["slo_p99_ms"], 1.0)
         self.assertEqual(doc["workload"]["slo_error_rate_pct"], 1.0)
 
+    def test_markdown_and_json_carry_raw_error_totals(self):
+        result = _per_op_result()
+        slo = evaluate_slo([result], error_rate_threshold_pct=10.0,
+                           per_op={"SET": (None, 1.0),
+                                   "GET": (1.0, None)})
+        text = render_markdown([result], _workload(), "kvbench",
+                               slo=slo)
+        # Main table: 5.00% is 5 errors; per-op: SET's 10% is 5,
+        # GET's 0% is 0.
+        self.assertIn("| Error limit | Errors | Verdict |", text)
+        self.assertIn("| 5.00% | 10% | 5 | breach |", text)
+        self.assertIn("| 10.00% | 1% | 5 | breach |", text)
+        self.assertIn("| 0.00% | — | 0 | pass |", text)
+        doc = json.loads(render_json([result], _workload(), "kvbench",
+                                     slo=slo))
+        entry = doc["slo"]["entries"][0]
+        self.assertEqual(entry["errors"], 5)
+        self.assertEqual(
+            {e["op"]: e["errors"] for e in entry["per_op"]},
+            {"SET": 5, "GET": 0})
+
+    def test_markdown_entry_without_total_reads_na(self):
+        slo = evaluate_slo([_result(ops=100, errors=5)],
+                           error_rate_threshold_pct=1.0)
+        del slo["entries"][0]["errors"]
+        text = render_markdown([_result()], _workload(), "kvbench",
+                               slo=slo)
+        self.assertIn("| 5.00% | 1% | n/a | breach |", text)
+
     def test_json_without_gate_has_no_slo(self):
         doc = to_json_dict([_result()], _workload(), "kvbench")
         self.assertNotIn("slo", doc)
@@ -495,10 +562,12 @@ class TestSloReport(unittest.TestCase):
         self.assertIn("## SLO gate", text)
         self.assertIn("SET: p99 at most 1 ms; error rate at most 1%",
                       text)
-        self.assertIn("| SET | 50 | 5.000 | 1 | 10.00% | 1% | breach |",
-                      text)
-        self.assertIn("| GET | 50 | 0.100 | 1 | 0.00% | — | pass |",
-                      text)
+        self.assertIn(
+            "| SET | 50 | 5.000 | 1 | 10.00% | 1% | 5 | breach |",
+            text)
+        self.assertIn(
+            "| GET | 50 | 0.100 | 1 | 0.00% | — | 0 | pass |",
+            text)
         self.assertIn("SLO gate: FAILED", text)
 
     def test_markdown_without_per_op_has_no_per_op_table(self):
