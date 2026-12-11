@@ -2131,13 +2131,29 @@ make test
   histogram and still has no row there, like the
   whole-run tables. The per-op best/worst comparison for
   one op in a step carries them too, from the same shared
-  helper. The whole-run trend, best/worst and repeat
-  histogram comparison rows still carry none.
+  helper. The whole-run trend and best/worst histogram
+  comparison rows still carry none.
   Next: the same per-op error counts in the repeat
   fastest-vs-slowest histogram comparison rows — the
   per-op delta tables there carry them since 0.96.0, but
   the histogram comparison rows built from the runs'
-  histogram buckets still show no error counts.
+  histogram buckets still show no error counts. Done in
+  0.99.0: the repeat fastest-vs-slowest histogram
+  comparison rows carry `errors_from` (the slowest run)
+  and `errors_to` (the fastest run) from the picked runs'
+  own per-op entries — the same counts the repeat per-op
+  delta table shows, so the two tables cannot disagree —
+  in the main repeat section and each sweep-step repeat
+  block, in both Markdown and JSON, and the per-op
+  fastest-vs-slowest comparison for one op carries them
+  too, from the same shared helpers; a per-run summary
+  built before 0.96.0 carries no counts and reads n/a on
+  that side, and an op that failed every attempt on both
+  sides has no histogram and still has no row there, like
+  the whole-run tables. The whole-run trend and best/worst
+  histogram comparison rows still carry none.
+  Next: the same per-op error counts in the whole-run
+  trend and best/worst histogram comparison rows.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON

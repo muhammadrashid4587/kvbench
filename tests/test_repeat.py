@@ -19,7 +19,9 @@ from kvbench.bench import (DictClient, Workload, run_repeated_workload,
                            run_workload)
 from kvbench.cli import build_parser, main
 from kvbench.history import build_record
-from kvbench.report import (_histogram_comparison_rows_from,
+from kvbench.report import (_fastest_slowest_comparison_lines,
+                            _fastest_slowest_histogram_comparison,
+                            _histogram_comparison_rows_from,
                             _histograms_or_none,
                             _per_op_delta_table_lines,
                             _per_op_fastest_slowest_histogram_comparison,
@@ -282,7 +284,8 @@ class TestRepeatFastestSlowestComparison(unittest.TestCase):
     def test_comparison_rows_agree_with_shared_rows(self):
         # The rows are the shared helper's rows for the same two
         # runs, so the repeat view cannot disagree with the
-        # trend/best-worst views.
+        # trend/best-worst views — plus each side's per-op error
+        # count, from the picked runs' own per-op entries.
         result = self._result_with_distinct_speeds()
         comparison = _repeat_fastest_slowest_histogram_comparison(result)
         runs = {entry["run"]: entry for entry in result.repeat_runs}
@@ -290,6 +293,9 @@ class TestRepeatFastestSlowestComparison(unittest.TestCase):
             _histograms_or_none(runs[1]["histograms_by_op"]),
             _histograms_or_none(runs[2]["histograms_by_op"]),
             runs[1]["per_op"], runs[2]["per_op"])
+        for row in expected:
+            row["errors_from"] = runs[1]["per_op"][row["op"]]["errors"]
+            row["errors_to"] = runs[2]["per_op"][row["op"]]["errors"]
         self.assertEqual(comparison["rows"], expected)
 
     def test_comparison_in_markdown_and_json(self):
@@ -557,6 +563,13 @@ class TestRepeatPerOpFastestSlowestComparison(unittest.TestCase):
                     runs[fastest_run]["histograms_by_op"])[op]},
                 runs[slowest_run]["per_op"],
                 runs[fastest_run]["per_op"])
+            # The row also carries each side's error count for
+            # the op, from the picked runs' own per-op entries.
+            for row in expected:
+                row["errors_from"] = runs[slowest_run]["per_op"][
+                    row["op"]]["errors"]
+                row["errors_to"] = runs[fastest_run]["per_op"][
+                    row["op"]]["errors"]
             self.assertEqual(comparison["rows"], expected)
 
     def test_per_op_comparison_in_markdown_and_json(self):
@@ -1069,6 +1082,113 @@ class TestRepeatPerOpErrors(unittest.TestCase):
         for run in parsed["results"][0]["repeat"]["runs"]:
             self.assertGreater(run["per_op"]["SET"]["errors"], 0)
             self.assertEqual(run["per_op"]["GET"]["errors"], 0)
+
+    def test_histogram_rows_carry_errors_and_agree_with_delta_table(self):
+        # The fastest-vs-slowest histogram comparison rows carry
+        # each side's per-op error count — SET failed in both
+        # picked runs — from the same per-op entries the delta
+        # table reads, so the two tables cannot disagree, and
+        # the Markdown histogram table shows an Errors column
+        # per side, in the same JSON dict the report carries.
+        result = run_repeated_workload(
+            self._flaky_client(fail_every=False),
+            self._flaky_workload(), "flaky", 3)
+        for entry, ops_per_sec in zip(result.repeat_runs,
+                                      (10000.0, 20000.0, 15000.0)):
+            entry["ops_per_sec"] = ops_per_sec
+        comparison = _repeat_fastest_slowest_histogram_comparison(result)
+        runs = {entry["run"]: entry for entry in result.repeat_runs}
+        fastest = runs[comparison["fastest_run"]]
+        slowest = runs[comparison["slowest_run"]]
+        deltas = {row["op"]: row
+                  for row in comparison["per_op_deltas"]}
+        rows = {row["op"]: row for row in comparison["rows"]}
+        for op, row in rows.items():
+            self.assertEqual(row["errors_from"],
+                             slowest["per_op"][op]["errors"])
+            self.assertEqual(row["errors_to"],
+                             fastest["per_op"][op]["errors"])
+            # The same counts the delta table shows for the op.
+            self.assertEqual(row["errors_from"],
+                             deltas[op]["baseline_errors"])
+            self.assertEqual(row["errors_to"], deltas[op]["errors"])
+        self.assertGreater(rows["SET"]["errors_from"], 0)
+        self.assertGreater(rows["SET"]["errors_to"], 0)
+        self.assertEqual(rows["GET"]["errors_from"], 0)
+        self.assertEqual(rows["GET"]["errors_to"], 0)
+        workload = Workload(ops=200, clients=2, repeat=3)
+        text = render_markdown([result], workload, "kvbench")
+        self.assertIn("Errors slowest", text)
+        self.assertIn("Errors fastest", text)
+        parsed = json.loads(render_json([result], workload, "kvbench"))
+        self.assertEqual(
+            parsed["results"][0]["repeat"]["histogram_comparison"]
+            ["rows"],
+            comparison["rows"])
+
+    def test_per_op_histogram_rows_carry_errors(self):
+        # The per-op fastest-vs-slowest comparison for one op
+        # carries that op's error count on each side too — SET
+        # failed in both of its picked runs — and the Markdown
+        # per-op histogram table shows the Errors columns.
+        result = run_repeated_workload(
+            self._flaky_client(fail_every=False),
+            self._flaky_workload(), "flaky", 3)
+        runs = {entry["run"]: entry for entry in result.repeat_runs}
+        comparison = _per_op_fastest_slowest_histogram_comparison(
+            result.repeat_runs, "SET")
+        self.assertEqual(len(comparison["rows"]), 1)
+        row = comparison["rows"][0]
+        fastest = runs[comparison["fastest_run"]]
+        slowest = runs[comparison["slowest_run"]]
+        self.assertEqual(row["errors_from"],
+                         slowest["per_op"]["SET"]["errors"])
+        self.assertEqual(row["errors_to"],
+                         fastest["per_op"]["SET"]["errors"])
+        self.assertGreater(row["errors_from"], 0)
+        self.assertGreater(row["errors_to"], 0)
+        workload = Workload(ops=200, clients=2, repeat=3)
+        text = render_markdown([result], workload, "kvbench")
+        self.assertIn("Errors slowest", text)
+        self.assertIn("Errors fastest", text)
+        parsed = json.loads(render_json([result], workload, "kvbench"))
+        self.assertEqual(
+            parsed["results"][0]["repeat"]["histogram_comparison"]
+            ["per_op"]["SET"]["rows"],
+            comparison["rows"])
+
+    def test_histogram_rows_without_error_counts_read_na(self):
+        # Per-run summaries built before 0.96.0 carry no
+        # "errors" key: their histogram comparison rows read
+        # None on both sides — the count is unknown, not zero
+        # — and the Markdown table shows no Errors columns.
+        def _run(run, ops_per_sec):
+            buckets = [{"upper_ms": 0.1, "count": 90},
+                       {"upper_ms": 1.0, "count": 10}]
+            return {
+                "run": run, "ops_per_sec": ops_per_sec,
+                "p50_ms": 0.1, "p99_ms": 0.5,
+                "per_op": {
+                    "SET": {"ops": 90,
+                            "ops_per_sec": ops_per_sec * 0.9,
+                            "p50_ms": 0.1, "p99_ms": 0.5},
+                    "GET": {"ops": 10,
+                            "ops_per_sec": ops_per_sec * 0.1,
+                            "p50_ms": 0.1, "p99_ms": 0.4},
+                },
+                "histograms_by_op": {"SET": buckets, "GET": buckets},
+            }
+
+        runs = [_run(1, 10000.0), _run(2, 20000.0)]
+        comparison = _fastest_slowest_histogram_comparison(runs)
+        self.assertTrue(comparison["rows"])
+        for row in comparison["rows"]:
+            self.assertIsNone(row["errors_from"])
+            self.assertIsNone(row["errors_to"])
+        lines = _fastest_slowest_comparison_lines(
+            comparison, "### Fastest vs slowest repeat run",
+            "#### histogram comparison", "#### per-op deltas")
+        self.assertNotIn("Errors", "\n".join(lines))
 
     def test_per_op_deltas_without_error_counts_render_no_columns(self):
         # A per-run summary built before 0.96.0 carries no

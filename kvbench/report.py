@@ -111,7 +111,10 @@ def _sweep_entries_with_repeat_comparison(entries):
     and slowest runs' per-op histograms under
     ``fastest_histograms_by_op`` and
     ``slowest_histograms_by_op``, the same maps the Markdown
-    blocks next to the comparison table draw, and the per-op
+    blocks next to the comparison table draw, and the comparison
+    rows' per-op error counts (``errors_from`` for the slowest
+    run, ``errors_to`` for the fastest run), so a shape move
+    that came with failures reads as one — and the per-op
     ops/sec and p99 delta table under
     ``histogram_comparison.per_op_deltas`` — one row per op
     that ran, with the fastest and slowest runs' ops/sec and
@@ -256,10 +259,12 @@ def _result_dict(result, top_n=5):
         # repeat section renders, so the two views cannot
         # disagree — including the fastest and slowest runs'
         # per-op histograms under ``fastest_histograms_by_op``
-        # and ``slowest_histograms_by_op``; the repeat section
-        # already draws every run's per-op block, so the two
-        # shapes are visible there without a dedicated block;
-        # and the per-op ops/sec and p99 delta table under
+        # and ``slowest_histograms_by_op``, and the comparison
+        # rows' per-op error counts (``errors_from`` for the
+        # slowest run, ``errors_to`` for the fastest run); the
+        # repeat section already draws every run's per-op block,
+        # so the two shapes are visible there without a dedicated
+        # block; and the per-op ops/sec and p99 delta table under
         # ``histogram_comparison.per_op_deltas`` — one row per
         # op that ran, with the fastest and slowest runs'
         # ops/sec and p99 and the percentage change of each,
@@ -492,8 +497,8 @@ def _histogram_comparison_table_lines(heading, from_label, to_label,
     or a step recorded before 0.95.0) — the table also shows
     an Errors column per side, after the bucket drift, so a
     shape move that came with failures reads as one; a side
-    with no count reads n/a. Rows from the trend, best/worst
-    and repeat views carry no error counts, so those tables
+    with no count reads n/a. Rows from the trend and
+    best/worst views carry no error counts, so those tables
     render unchanged.
     """
     lines = [heading, ""]
@@ -1099,6 +1104,24 @@ def _repeat_per_op_deltas(fastest, slowest):
         _per_op_or_none(slowest.get("per_op") or {}))
 
 
+def _per_op_error_count(per_op, op):
+    """One op's failed attempts from a per-op stats map, or None.
+
+    ``per_op`` is a repeat run summary's ``per_op`` map; repeat
+    runs carry each op's count under ``"errors"`` since 0.96.0.
+    None when the op never ran there or the summary was built
+    before 0.96.0 — the count is unknown, not zero — or the
+    recorded count is not a number.
+    """
+    if not isinstance(per_op, dict):
+        return None
+    entry = per_op.get(op)
+    if not isinstance(entry, dict):
+        return None
+    errors = entry.get("errors")
+    return errors if isinstance(errors, (int, float)) else None
+
+
 def _fastest_slowest_histogram_comparison(runs):
     """The fastest-vs-slowest repeat-run histogram comparison, as data.
 
@@ -1113,7 +1136,20 @@ def _fastest_slowest_histogram_comparison(runs):
     and ``rows`` is the shared
     :func:`_histogram_comparison_rows_from` table — each op's
     p50/p99 in the slowest and fastest runs, the p99 change, and
-    the bucket drift — with ``notes`` empty.
+    the bucket drift — plus each side's per-op error count
+    (``errors_from`` for the slowest run, ``errors_to`` for the
+    fastest run) from the picked runs' own per-op entries (see
+    :func:`_per_op_error_count`) — the same counts the
+    ``per_op_deltas`` table shows, so the two tables cannot
+    disagree. A run summary built before 0.96.0 carries no
+    count and reads None, not 0: the count is unknown, not
+    zero, and the shared Markdown table shows n/a for it. An
+    op that failed every attempt on both sides has a histogram
+    on neither, so it has no row here — it is named only in
+    the per-op delta table, like the whole-run tables since
+    0.94.0; an op that failed every attempt on one side still
+    gets a row from the other side's histogram, carrying its
+    error count — with ``notes`` empty.
     ``fastest_histograms_by_op``/``slowest_histograms_by_op``
     carry the picked runs' cleaned per-op histogram maps, so a
     reader of the dict can draw both runs' latency shapes
@@ -1242,6 +1278,16 @@ def _fastest_slowest_histogram_comparison(runs):
         p99_change = None
     slowest_clean = _histograms_or_none(slowest["histograms_by_op"])
     fastest_clean = _histograms_or_none(fastest["histograms_by_op"])
+    rows = _histogram_comparison_rows_from(
+        slowest_clean, fastest_clean,
+        slowest.get("per_op") or {}, fastest.get("per_op") or {})
+    slowest_per_op = slowest.get("per_op") or {}
+    fastest_per_op = fastest.get("per_op") or {}
+    for row in rows:
+        row["errors_from"] = _per_op_error_count(slowest_per_op,
+                                                 row["op"])
+        row["errors_to"] = _per_op_error_count(fastest_per_op,
+                                               row["op"])
     return {
         "from": "slowest",
         "to": "fastest",
@@ -1254,9 +1300,7 @@ def _fastest_slowest_histogram_comparison(runs):
             "p99_fastest_ms": p99_fastest,
             "p99_change_pct": p99_change,
         },
-        "rows": _histogram_comparison_rows_from(
-            slowest_clean, fastest_clean,
-            slowest.get("per_op") or {}, fastest.get("per_op") or {}),
+        "rows": rows,
         "notes": [],
         "fastest_histograms_by_op": fastest_clean,
         "slowest_histograms_by_op": slowest_clean,
@@ -1297,7 +1341,14 @@ def _per_op_fastest_slowest_histogram_comparison(runs, op):
     ``rows`` is the shared
     :func:`_histogram_comparison_rows_from` table with the
     single row for ``op`` — its p50/p99 in the slowest and
-    fastest runs, the p99 change, and the bucket drift — with
+    fastest runs, the p99 change, and the bucket drift — plus
+    each side's error count for the op (``errors_from`` for
+    the slowest run, ``errors_to`` for the fastest run) from
+    the picked runs' own per-op entries (see
+    :func:`_per_op_error_count`), the same counts the
+    repeat per-op delta table shows for the op, so the two
+    tables cannot disagree; a run summary built before
+    0.96.0 carries no count and reads None, not 0 — with
     ``notes`` empty, and ``fastest_histogram``/
     ``slowest_histogram`` carry the picked runs' bucket lists
     for ``op`` alone, so a reader of the dict can draw that
@@ -1406,16 +1457,22 @@ def _per_op_fastest_slowest_histogram_comparison(runs, op):
         }
     slowest_per_op = slowest.get("per_op") or {}
     fastest_per_op = fastest.get("per_op") or {}
+    rows = _histogram_comparison_rows_from(
+        {op: cleaned["slowest"]},
+        {op: cleaned["fastest"]},
+        slowest_per_op, fastest_per_op)
+    for row in rows:
+        row["errors_from"] = _per_op_error_count(slowest_per_op,
+                                                 row["op"])
+        row["errors_to"] = _per_op_error_count(fastest_per_op,
+                                               row["op"])
     return {
         "op": op,
         "from": "slowest",
         "to": "fastest",
         "fastest_run": fastest["run"],
         "slowest_run": slowest["run"],
-        "rows": _histogram_comparison_rows_from(
-            {op: cleaned["slowest"]},
-            {op: cleaned["fastest"]},
-            slowest_per_op, fastest_per_op),
+        "rows": rows,
         "notes": [],
         "fastest_histogram": cleaned["fastest"],
         "slowest_histogram": cleaned["slowest"],
@@ -1451,8 +1508,9 @@ def _fastest_slowest_comparison_lines(comparison, heading,
     :func:`_per_op_delta_table_lines` helper the compare view
     uses — so a noisy repeat run shows which op's throughput
     moved, not just its tail — then the per-op table — each op's
-    p50/p99 in the slowest and fastest runs, the p99 change, and
-    the bucket drift — drawn by the shared
+    p50/p99 in the slowest and fastest runs, the p99 change,
+    the bucket drift, and each side's per-op error count —
+    drawn by the shared
     :func:`_histogram_comparison_table_lines` helper the trend
     and best/worst views use. ``delta_table_heading`` titles the
     delta table, at the same heading level as ``table_heading``.
@@ -1582,7 +1640,8 @@ def _per_op_fastest_slowest_lines(runs, label):
     and slowest runs by that op's ops/sec, their p50/p99 and the
     p99 change between them, then the op's own histogram
     comparison table — that op's p50/p99 in both runs, the p99
-    change and the bucket drift — drawn by the shared
+    change, the bucket drift, and each side's error count for
+    the op — drawn by the shared
     :func:`_histogram_comparison_table_lines` helper, from the
     same :func:`_per_op_fastest_slowest_histogram_comparison`
     dict the JSON report carries under
@@ -1654,8 +1713,8 @@ def _repeat_fastest_slowest_lines(result):
     views cannot disagree and a noisy repeat run shows which
     op's throughput moved, not just its tail — and then the
     per-op histogram comparison table — each op's p50/p99 in
-    the slowest and fastest runs, the p99 change, and the bucket
-    drift — drawn by the shared
+    the slowest and fastest runs, the p99 change, the bucket
+    drift, and each side's per-op error count — drawn by the shared
     :func:`_histogram_comparison_table_lines` helper the trend
     and best/worst views use, from the same rows the JSON report
     carries under ``repeat.histogram_comparison``, so the two

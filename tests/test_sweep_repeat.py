@@ -449,7 +449,89 @@ class TestSweepStepFastestSlowestComparison(unittest.TestCase):
                 _histograms_or_none(runs[1]["histograms_by_op"]),
                 _histograms_or_none(runs[2]["histograms_by_op"]),
                 runs[1]["per_op"], runs[2]["per_op"])
+            # The rows also carry each side's per-op error
+            # count, from the picked runs' own per-op entries.
+            for row in expected:
+                row["errors_from"] = runs[1]["per_op"][row["op"]][
+                    "errors"]
+                row["errors_to"] = runs[2]["per_op"][row["op"]][
+                    "errors"]
             self.assertEqual(comparison["rows"], expected)
+
+    def test_step_repeat_histogram_rows_carry_error_counts(self):
+        # A repeated step with a flaky client: the step's
+        # fastest-vs-slowest histogram comparison rows carry
+        # each side's per-op error count — SET failed in both
+        # picked runs — from the same shared helper as the main
+        # run's repeat section, so the step's histogram table
+        # cannot disagree with its per-op delta table, and the
+        # Markdown table shows an Errors column per side.
+        import threading
+
+        class FlakySetClient:
+            def __init__(self):
+                self._inner = DictClient()
+                self._lock = threading.Lock()
+                self._sets = 0
+
+            def command(self, *args):
+                if args[0] == "SET":
+                    with self._lock:
+                        self._sets += 1
+                        fail = self._sets % 2 == 0
+                    if fail:
+                        raise RuntimeError("SET rejected")
+                return self._inner.command(*args)
+
+            def pipeline(self, commands):
+                replies = []
+                for cmd in commands:
+                    try:
+                        replies.append(self.command(*cmd))
+                    except Exception as exc:  # noqa: BLE001
+                        replies.append(exc)
+                return replies
+
+            def close(self):
+                pass
+
+        workload = Workload(ops=200, clients=2, keys=10,
+                            value_size=8, set_weight=50,
+                            get_weight=40, incr_weight=10, repeat=3)
+        sweep = run_keyspace_sweep(FlakySetClient, workload, [5],
+                                   repeat=3)
+        entry = sweep[0]
+        for run, ops_per_sec in zip(entry["repeat"]["runs"],
+                                    (10000.0, 20000.0, 15000.0)):
+            run["ops_per_sec"] = ops_per_sec
+        comparison = _fastest_slowest_histogram_comparison(
+            entry["repeat"]["runs"])
+        runs = {run["run"]: run for run in entry["repeat"]["runs"]}
+        fastest = runs[comparison["fastest_run"]]
+        slowest = runs[comparison["slowest_run"]]
+        deltas = {row["op"]: row
+                  for row in comparison["per_op_deltas"]}
+        rows = {row["op"]: row for row in comparison["rows"]}
+        for op, row in rows.items():
+            self.assertEqual(row["errors_from"],
+                             slowest["per_op"][op]["errors"])
+            self.assertEqual(row["errors_to"],
+                             fastest["per_op"][op]["errors"])
+            self.assertEqual(row["errors_from"],
+                             deltas[op]["baseline_errors"])
+            self.assertEqual(row["errors_to"], deltas[op]["errors"])
+        self.assertGreater(rows["SET"]["errors_from"], 0)
+        self.assertGreater(rows["SET"]["errors_to"], 0)
+        result = run_workload(DictClient, workload, "baseline (dict)")
+        result.sweep = sweep
+        text = render_markdown([result], workload, "kvbench")
+        self.assertIn("Errors slowest", text)
+        self.assertIn("Errors fastest", text)
+        parsed = json.loads(render_json([result], workload, "kvbench"))
+        self.assertEqual(
+            parsed["results"][0]["keyspace_sweep"][0]["repeat"]
+            ["histogram_comparison"]["rows"],
+            comparison["rows"])
 
     def test_comparison_in_markdown_and_json(self):
         workload = Workload(ops=200, clients=2, repeat=3)
@@ -852,6 +934,14 @@ class TestSweepStepPerOpFastestSlowestComparison(unittest.TestCase):
                         runs[fastest_run]["histograms_by_op"])[op]},
                     runs[slowest_run]["per_op"],
                     runs[fastest_run]["per_op"])
+                # The row also carries each side's error count
+                # for the op, from the picked runs' own per-op
+                # entries.
+                for row in expected:
+                    row["errors_from"] = runs[slowest_run]["per_op"][
+                        row["op"]]["errors"]
+                    row["errors_to"] = runs[fastest_run]["per_op"][
+                        row["op"]]["errors"]
                 self.assertEqual(comparison["rows"], expected)
 
     def test_per_op_comparison_in_markdown_and_json(self):
