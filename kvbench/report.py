@@ -2282,7 +2282,14 @@ def _sweep_comparison_lines(name, sweeps):
     carries and the two views cannot disagree. One table per
     kind that has rows, with one row per step that ran, matched
     by step value, with the current and baseline ops/sec and p99
-    and the percentage change of each; a step the baseline never
+    and the percentage change of each, plus an Errors column
+    per side with that side's total error count (the row's
+    ``errors`` / ``baseline_errors``, each side's per-op counts
+    summed — n/a when a side carries no usable counts, e.g. a
+    step recorded before 0.95.0, and for a row built before
+    0.106.0, which carries neither field), so a step that got
+    faster than the baseline while failing more does not read
+    as a pure win; a step the baseline never
     ran shows n/a deltas, and the notes name the steps that have
     no comparison on either side. Each step's table is followed
     by that step's per-op ops/sec and p99 delta table — one row
@@ -2339,8 +2346,10 @@ def _sweep_comparison_lines(name, sweeps):
                 f"{_SWEEP_COMPARISON_HEADINGS[kind]} vs previous run",
                 "",
                 "| Step | Ops/sec now | Ops/sec prev | Ops/sec Δ | "
-                "p99 now (ms) | p99 prev (ms) | p99 Δ |",
-                "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+                "p99 now (ms) | p99 prev (ms) | p99 Δ | "
+                "Errors now | Errors prev |",
+                "| --- | ---: | ---: | ---: | ---: | ---: | ---: | "
+                "---: | ---: |",
             ]
             for row in rows:
                 ops_delta = row["ops_sec_delta_pct"]
@@ -2362,7 +2371,9 @@ def _sweep_comparison_lines(name, sweeps):
                     f"{row['ops_per_sec']:,.0f} | "
                     f"{baseline_ops} | {ops_delta_text} | "
                     f"{row['p99_ms']:.3f} | {baseline_p99} | "
-                    f"{p99_delta_text} |"
+                    f"{p99_delta_text} | "
+                    f"{_fmt_error_count(row.get('errors'))} | "
+                    f"{_fmt_error_count(row.get('baseline_errors'))} |"
                 )
             lines.append("")
             for row in rows:

@@ -2661,15 +2661,73 @@ class TestComparisonInReports(unittest.TestCase):
             "previous run", text)
         self.assertIn(
             "| Step | Ops/sec now | Ops/sec prev | Ops/sec Δ | "
-            "p99 now (ms) | p99 prev (ms) | p99 Δ |", text)
+            "p99 now (ms) | p99 prev (ms) | p99 Δ | "
+            "Errors now | Errors prev |", text)
         # 100 keys: 12,000 now vs 10,000 prev (+20.0%), p99
         # 0.100 vs 0.120 (-16.7%); 1000 keys unchanged.
         self.assertIn(
             "| 100 keys | 12,000 | 10,000 | +20.0% | 0.100 | 0.120 | "
-            "-16.7% |", text)
+            "-16.7% | n/a | n/a |", text)
         self.assertIn(
             "| 1,000 keys | 9,000 | 9,000 | +0.0% | 0.150 | 0.150 | "
-            "+0.0% |", text)
+            "+0.0% | n/a | n/a |", text)
+
+    def test_sweep_comparison_carries_total_errors(self):
+        # Each sweep-step comparison row carries each side's
+        # total error count (its per-op counts summed) under
+        # "errors"/"baseline_errors", and the Markdown table
+        # shows them as Errors now/prev columns, so a step that
+        # got faster than the baseline while failing more does
+        # not read as a pure win. An empty count mapping reads
+        # 0; a side with no counts (recorded before 0.95.0) or
+        # counts that are not all numbers reads n/a (null in
+        # JSON), not a fabricated 0; a step the baseline never
+        # ran keeps its current total with baseline n/a.
+        result = _result_with_ops()
+        result.sweep = [
+            {"keys": 100, "ops": 100, "ops_per_sec": 12_000,
+             "mean_ms": 0.10, "p99_ms": 0.10,
+             "errors_by_op": {"SET": 3, "GET": 2}},
+            {"keys": 1000, "ops": 100, "ops_per_sec": 9_000,
+             "mean_ms": 0.15, "p99_ms": 0.15,
+             "errors_by_op": {}},
+            {"keys": 10000, "ops": 100, "ops_per_sec": 8_000,
+             "mean_ms": 0.20, "p99_ms": 0.20,
+             "errors_by_op": {"SET": 1_234}},
+        ]
+        comparison = compare_results(
+            [result],
+            _baseline_doc(ops_per_sec=8_000, p99_ms=0.12,
+                          sweeps={"keyspace_sweep": [
+                              {"keys": 100, "ops": 100,
+                               "ops_per_sec": 10_000, "p99_ms": 0.12,
+                               "errors_by_op": {"SET": 1}},
+                              {"keys": 1000, "ops": 100,
+                               "ops_per_sec": 9_000, "p99_ms": 0.15,
+                               "errors_by_op": {"SET": "many"}},
+                          ]}),
+            _workload_dict(_workload()), "prev.json")
+        rows = comparison["entries"][0]["sweeps"]["keyspace"]["rows"]
+        self.assertEqual(
+            [(row["errors"], row["baseline_errors"]) for row in rows],
+            [(5, 1), (0, None), (1_234, None)])
+        text = render_markdown([result], _workload(),
+                               "kvbench", comparison)
+        self.assertIn(
+            "| 100 keys | 12,000 | 10,000 | +20.0% | 0.100 | 0.120 | "
+            "-16.7% | 5 | 1 |", text)
+        self.assertIn(
+            "| 1,000 keys | 9,000 | 9,000 | +0.0% | 0.150 | 0.150 | "
+            "+0.0% | 0 | n/a |", text)
+        self.assertIn("| 1,234 | n/a |", text)
+        parsed = json.loads(render_json(
+            [result], _workload(), "kvbench", comparison))
+        json_rows = (parsed["comparison"]["entries"][0]
+                     ["sweeps"]["keyspace"]["rows"])
+        self.assertEqual(
+            [(row["errors"], row["baseline_errors"])
+             for row in json_rows],
+            [(5, 1), (0, None), (1_234, None)])
 
     def test_markdown_sweep_baseline_without_sweep_notes_it(self):
         result = _result_with_ops()

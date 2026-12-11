@@ -51,7 +51,8 @@ from .history import (_WORKLOAD_KEYS, _sweep_step_histograms,
                       _sweep_step_histogram_comparison_rows,
                       _sweep_step_op_numbers, _sweep_step_per_op,
                       load_history)
-from .report import (_bucket_drift, _histograms_or_none)
+from .report import (_bucket_drift, _histograms_or_none,
+                     _sweep_step_total_error_count)
 
 
 def _parse_history_selector(selector):
@@ -653,7 +654,14 @@ def _sweep_step_deltas(current_steps, baseline_steps, step_key):
     so a step's ops/sec is only ever compared with the same step
     in the baseline run. One row per step that ran in the current
     run, with the current and baseline ops/sec and p99 and the
-    percentage change of each; a step the baseline never ran
+    percentage change of each, plus each side's total error
+    count (``errors`` for this run, ``baseline_errors`` for the
+    baseline — each side's per-op counts under ``errors_by_op``
+    summed, None when that side carries no usable counts, e.g.
+    a step recorded before 0.95.0 or counts that are not all
+    numbers), so a step that got faster than the baseline
+    while failing more does not read as a pure win; a step the
+    baseline never ran
     keeps its current numbers with the baseline fields and
     deltas None, and a note names it, and a step the baseline
     ran but this run did not gets a note instead of a row. A
@@ -705,6 +713,8 @@ def _sweep_step_deltas(current_steps, baseline_steps, step_key):
                 "p99_ms": step["p99_ms"],
                 "baseline_p99_ms": None,
                 "p99_delta_pct": None,
+                "errors": _sweep_step_total_error_count(step),
+                "baseline_errors": None,
                 "per_op_histogram_comparison": {
                     "from": "prev",
                     "to": "now",
@@ -748,6 +758,9 @@ def _sweep_step_deltas(current_steps, baseline_steps, step_key):
             "baseline_p99_ms": baseline["p99_ms"],
             "p99_delta_pct": _delta_pct(
                 step["p99_ms"], baseline["p99_ms"]),
+            "errors": _sweep_step_total_error_count(step),
+            "baseline_errors":
+                _sweep_step_total_error_count(baseline),
             "per_op_histogram_comparison":
                 _sweep_step_histogram_comparison(
                     step, baseline, step[step_key]),
@@ -1203,6 +1216,9 @@ def compare_results(results, baseline_doc, current_workload,
     ``sweeps`` for every sweep kind this run swept — one row
     per step, matched by step value, with the current and
     baseline ops/sec and p99 and the percentage change of each,
+    plus each side's total error count (``errors`` /
+    ``baseline_errors``, each side's per-op counts summed,
+    None when a side carries no usable counts),
     so a step that slowed down reads at a glance even when the
     overall ops/sec moved the other way; each row also carries
     a per-op ops/sec and p99 delta table under ``per_op`` — one

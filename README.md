@@ -1148,7 +1148,14 @@ note naming the reason instead of a table. A run that swept
 (keyspace, clients, value size, pipeline or mix) also carries a
 per-step sweep comparison for every kind it swept — one row per
 step, matched by step value, with the current and baseline
-ops/sec and p99 and the percentage change of each — under
+ops/sec and p99 and the percentage change of each, plus an
+Errors column per side with that side's total error count (its
+per-op counts summed, under `errors` / `baseline_errors` on
+the row in JSON; n/a/null for a side with no usable counts,
+e.g. a step recorded before 0.95.0, and for a step the
+baseline never ran on the baseline side), so a step that got
+faster than the baseline while failing more does not read as
+a pure win — under
 `comparison.entries[].sweeps` in JSON and as a table per kind in
 Markdown, so a step that slowed down reads at a glance even when
 the overall ops/sec moved the other way; each step's row also
@@ -2321,6 +2328,27 @@ make test
   baseline while failing more still reads as a pure win
   there; a side recorded before 0.95.0, or one whose
   counts are not all numbers, reads n/a on that side.
+  Done in 0.106.0: each sweep-step comparison table carries
+  Errors now/prev columns with each side's total, and each
+  JSON comparison row the same totals under `errors` /
+  `baseline_errors`, summed from that side's per-op counts,
+  so a step that got faster than the baseline while failing
+  more no longer reads as a pure win there either; a side
+  with no usable counts reads n/a (null in JSON), not a
+  fabricated 0, an empty count mapping reads 0, a step the
+  baseline never ran keeps its current total with baseline
+  n/a, and a comparison row built before 0.106.0 renders
+  n/a on both sides.
+  Next: the same total error count in the main comparison
+  table — each comparison entry already carries this run's
+  total under `errors` and the baseline's under
+  `baseline_errors`, and the per-op, histogram and
+  sweep-step tables now show their counts, but the
+  top-level backend table shows only ops/sec, p99 and the
+  verdict, so a backend that got faster than the baseline
+  while failing more still reads as a pure win at the top
+  level; a baseline with no numeric count reads n/a on
+  that side.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
