@@ -5,7 +5,8 @@ import unittest
 from kvbench.stats import error_time_series, histogram, percentile, \
     per_client_error_time_series, \
     per_client_mean_time_series, per_client_time_series, \
-    per_op_error_time_series, per_op_mean_time_series, \
+    per_op_error_time_series, per_op_max_time_series, \
+    per_op_mean_time_series, \
     per_op_time_series, summarize, \
     time_series
 
@@ -237,6 +238,85 @@ class TestPerOpMeanTimeSeries(unittest.TestCase):
                 ({"SET": [0.1]}, {"BOGUS": [1]})):
             self.assertIsNone(
                 per_op_mean_time_series(times, latencies, 2),
+                (times, latencies))
+
+
+class TestPerOpMaxTimeSeries(unittest.TestCase):
+    def test_known_times_and_latencies(self):
+        # SETs of 1 ms and 3 ms in second 0 (max 3.0, not the
+        # 2.0 mean), a 4 ms SET in second 2; GETs only in
+        # second 0. An op that completed nothing in a second
+        # reads None, not 0.0, and the largest per-op max
+        # reproduces the overall per-second max.
+        series = per_op_max_time_series(
+            {"SET": [0.2, 0.9, 2.3], "GET": [0.5]},
+            {"SET": [1_000_000, 3_000_000, 4_000_000],
+             "GET": [2_000_000]}, 3)
+        self.assertEqual(
+            [b["max_ms_by_op"] for b in series],
+            [{"SET": 3.0, "GET": 2.0},
+             {"SET": None, "GET": None},
+             {"SET": 4.0, "GET": None}])
+        overall = time_series(
+            [1_000_000, 2_000_000, 3_000_000, 4_000_000],
+            [0.2, 0.5, 0.9, 2.3])
+        for bucket, overall_bucket in zip(series, overall):
+            if overall_bucket["ops"]:
+                self.assertAlmostEqual(
+                    max(v for v in bucket["max_ms_by_op"].values()
+                        if v is not None),
+                    overall_bucket["max_ms"])
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(per_op_max_time_series({}, {}, 2),
+                         [{"second": 0, "max_ms_by_op": {}},
+                          {"second": 1, "max_ms_by_op": {}}])
+        self.assertEqual(per_op_max_time_series({}, {}, 0), [])
+        # An op recorded with no completions (every attempt
+        # failed) has no max, with or without an empty
+        # latencies list.
+        self.assertEqual(
+            per_op_max_time_series({"SET": []}, {}, 1),
+            [{"second": 0, "max_ms_by_op": {"SET": None}}])
+        self.assertEqual(
+            per_op_max_time_series({"SET": []}, {"SET": []}, 1),
+            [{"second": 0, "max_ms_by_op": {"SET": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        # None = built before completion times were kept by op.
+        self.assertIsNone(per_op_max_time_series(
+            None, {"SET": [1_000_000]}, 3))
+        self.assertIsNone(per_op_max_time_series(
+            {"SET": [0.1]}, None, 3))
+        # Latencies that do not line up with the times: missing,
+        # short, long, or samples for an op with no times.
+        for latencies in ({}, {"SET": []},
+                          {"SET": [1_000_000, 2_000_000]},
+                          {"SET": [1_000_000], "GET": [1_000_000]}):
+            self.assertIsNone(per_op_max_time_series(
+                {"SET": [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_op_max_time_series(
+            {"DEL": [4.1]}, {"DEL": [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["max_ms_by_op"], {"DEL": None})
+        self.assertEqual(series[4]["max_ms_by_op"], {"DEL": 2.0})
+
+    def test_unusable_reads_none(self):
+        for times, latencies in (
+                ("soon", {}), ({"SET": "soon"}, {"SET": [1]}),
+                ({"SET": [0.1, "x"]}, {"SET": [1, 2]}),
+                ({"SET": [float("nan")]}, {"SET": [1]}),
+                ({"SET": [True]}, {"SET": [1]}),
+                ({"BOGUS": [0.1]}, {"BOGUS": [1]}),
+                ({"SET": [0.1]}, {"SET": ["x"]}),
+                ({"SET": [0.1]}, {"SET": [float("inf")]}),
+                ({"SET": [0.1]}, {"SET": [-1]}),
+                ({"SET": [0.1]}, {"SET": [True]}),
+                ({"SET": [0.1]}, {"BOGUS": [1]})):
+            self.assertIsNone(
+                per_op_max_time_series(times, latencies, 2),
                 (times, latencies))
 
 
