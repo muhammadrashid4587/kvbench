@@ -326,9 +326,12 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # also write a per-second throughput CSV for plotting, with one
 # column per op that ran (set_ops, get_ops, incr_ops, del_ops)
 # carrying that op's ops in each second, an errors column with
-# that second's failed ops, and one column per op
+# that second's failed ops, one column per op
 # (set_errors, get_errors, incr_errors, del_errors) splitting
-# those failures by operation
+# those failures by operation, one column per client
+# (client_0_errors, ...) splitting them by client, and one
+# column per client (client_0_ops, ...) splitting the second's
+# successful ops by client
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -492,8 +495,10 @@ latency, plus one column per operation type that ran
 ops in the same second, an `errors` column with that second's
 failed ops, and one column per op (`set_errors`, `get_errors`,
 `incr_errors`, `del_errors`) splitting those failures by
-operation, and one column per client (`client_0_errors`,
-`client_1_errors`, ...) splitting them by client — see below),
+operation, one column per client (`client_0_errors`,
+`client_1_errors`, ...) splitting them by client, and one
+column per client (`client_0_ops`, `client_1_ops`, ...)
+splitting the second's successful ops by client — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
 default `~/.kvbench/history.jsonl`), `--show-history` (print the
@@ -1650,18 +1655,28 @@ splitting that second's failures by client from the error times the
 runner records by client, so a second where one client lost its
 connection while the rest sailed on does not read as a server-wide
 failure second; the per-client counts also sum to the Errors column.
+One column per such client (`Client 0 ops`, `Client 1 ops`, ...)
+follows those, splitting that second's successful ops by client
+from the completion times the runner records by client, so a
+second where one client stalled while the rest carried the
+throughput does not read as uniform progress; the per-client
+counts sum to the Ops column.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
 still get their rows, so the columns sum to the run's error total;
 a recorded run with no failures reads 0 in every second, while a
 result built before error times were kept reads `n/a`, not a
-fabricated 0 — and one that kept total error times but not per-op
-or per-client ones keeps its totals with `n/a` in those columns.
+fabricated 0 — and one that kept some of those times but not
+others keeps the splits it kept with `n/a` in the rest, the
+per-client ops columns included (a recorded client that
+completed nothing — every attempt failed, or an error-only
+second past the last successful op — reads a real 0 there).
 The JSON report carries the same series per result under
 `time_series`, each bucket carrying its count under `errors`, its
-per-op split under `errors_by_op` and its per-client split under
-`errors_by_client` (client indices as strings; null where the
+per-op split under `errors_by_op`, its per-client error split
+under `errors_by_client` and its per-client op split under
+`ops_by_client` (client indices as strings; null where the
 table reads `n/a`).
 
 With `--csv PATH` the same per-second series is also written as a
@@ -1690,7 +1705,13 @@ carries that client's failed ops in the same second, so which
 client failed in a second plots too; the per-client counts sum to
 `errors`, a recorded client that failed nothing reads 0, and a
 result built before error times were kept by client reads `n/a`
-there.
+there. After the per-client error columns, one column per such
+client (`client_0_ops`, `client_1_ops`, ...) carries that
+client's successful ops in the same second, so which client
+carried a second — and which stalled — plots too; the
+per-client counts sum to `ops`, a recorded client that
+completed nothing reads 0, and a result built before completion
+times were kept by client reads `n/a` there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -2561,14 +2582,33 @@ make test
   client (or with unusable hand-made times) reads null
   in JSON and n/a in Markdown and CSV, not fabricated
   0s, while its total and per-op counts still show.
-  Next: per-client per-second op counts — the per-second
-  views now split failures by client but successful ops
-  only by op, so a second where one client stalled while
-  the rest carried the throughput reads as uniform
-  progress; record successful completion times by client
-  like the per-op times and carry `ops_by_client` next
-  to the per-op counts, n/a/null for a result built
-  before they were kept.
+  Done in 0.115.0: the runner records successful
+  completion times by client (one entry per client, empty
+  for a client that completed nothing; warmup completions
+  are discarded with the rest of warmup), and the shared
+  bucket helper carries the split as `ops_by_client`
+  (client indices as strings) on each JSON `time_series`
+  bucket, one `Client 0 ops`-style column per client that
+  ran or failed in the Markdown table, and
+  `client_0_ops`-style columns after the per-client error
+  columns in the CSV, so existing column positions do not
+  move; the split sums to each second's Ops, a client that
+  failed every attempt still gets its column reading a
+  real 0 (including in error-only seconds past the last
+  successful op), and a result built before completion
+  times were kept by client (or with unusable hand-made
+  times) reads null in JSON and n/a in Markdown and CSV,
+  not fabricated 0s, while its other splits still show.
+  Next: per-op per-second op counts in the reports — the
+  CSV splits each second's successful ops by op
+  (`set_ops` and friends) but the JSON `time_series`
+  buckets and the Markdown latency-over-time table split
+  them only by client, so a second carried by GETs while
+  SETs stalled reads as uniform progress there; carry
+  `ops_by_op` on each bucket and one `SET ops`-style
+  column per op that ran or failed in the table, from
+  the per-op completion times already recorded, n/a/null
+  for a result built before they were kept.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -3103,6 +3143,13 @@ make test
   columns in the CSV, from error completion times recorded
   by client; null/n/a for a result built before they were
   kept by client. Done in 0.114.0.
+  Per-client per-second op counts: `ops_by_client`
+  (client indices as strings) on each JSON `time_series`
+  bucket, per-client ops columns in the Markdown
+  latency-over-time table, and `client_0_ops`-style
+  columns in the CSV, from successful completion times
+  recorded by client; null/n/a for a result built before
+  they were kept by client. Done in 0.115.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

@@ -3,8 +3,8 @@
 import unittest
 
 from kvbench.stats import error_time_series, histogram, percentile, \
-    per_client_error_time_series, per_op_error_time_series, \
-    per_op_time_series, summarize, \
+    per_client_error_time_series, per_client_time_series, \
+    per_op_error_time_series, per_op_time_series, summarize, \
     time_series
 
 
@@ -247,6 +247,59 @@ class TestPerClientErrorTimeSeries(unittest.TestCase):
                     {True: [0.1]}):
             self.assertIsNone(
                 per_client_error_time_series(bad, 2), bad)
+
+
+class TestPerClientTimeSeries(unittest.TestCase):
+    def test_known_times(self):
+        # Client 0 completes in seconds 0 and 2, client 1 in
+        # second 0 only: every client carries a count in every
+        # bucket (a real 0 where it completed nothing — the
+        # stall second 1 for both, keys as strings for JSON),
+        # and the per-client counts sum to the overall
+        # per-second ops.
+        series = per_client_time_series(
+            {0: [0.2, 2.3], 1: [0.9]}, 3)
+        self.assertEqual(
+            [b["ops_by_client"] for b in series],
+            [{"0": 1, "1": 1}, {"0": 0, "1": 0},
+             {"0": 1, "1": 0}])
+        self.assertEqual(
+            [sum(b["ops_by_client"].values()) for b in series],
+            [b["ops"] for b in time_series(
+                [1, 1, 1], [0.2, 0.9, 2.3])])
+
+    def test_recorded_no_ops_reads_empty_or_zero(self):
+        self.assertEqual(
+            per_client_time_series({}, 2),
+            [{"second": 0, "ops_by_client": {}},
+             {"second": 1, "ops_by_client": {}}])
+        self.assertEqual(per_client_time_series({}, 0), [])
+        # A client recorded with no completions (every attempt
+        # failed) reads a real 0.
+        self.assertEqual(
+            per_client_time_series({0: [], 1: []}, 1),
+            [{"second": 0, "ops_by_client": {"0": 0, "1": 0}}])
+
+    def test_unknown_reads_none_not_zero(self):
+        # None = built before completion times were kept by
+        # client.
+        self.assertIsNone(per_client_time_series(None, 3))
+
+    def test_extends_past_given_seconds(self):
+        series = per_client_time_series({1: [4.1]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[4]["ops_by_client"], {"1": 1})
+        self.assertEqual(
+            per_client_time_series({0: [0.1]}, 0),
+            [{"second": 0, "ops_by_client": {"0": 1}}])
+
+    def test_unusable_reads_none(self):
+        for bad in ("soon", 3, [0.1], {0: "soon"},
+                    {0: [0.1, "x"]}, {0: [float("nan")]},
+                    {0: [True]}, {-1: [0.1]}, {"0": [0.1]},
+                    {True: [0.1]}):
+            self.assertIsNone(
+                per_client_time_series(bad, 2), bad)
 
 
 if __name__ == "__main__":

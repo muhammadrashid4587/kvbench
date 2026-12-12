@@ -173,23 +173,27 @@ def _error_ops(results):
     return ops
 
 
-def _error_clients(results):
-    """Clients to carry per-client per-second error counts for.
+def _time_series_clients(results):
+    """Clients to carry per-client per-second counts for.
 
     A client qualifies when it ran in any result (successful
-    latencies under ``latencies_by_client``) or failed in any
-    result (error completion times under
-    ``error_times_by_client``) — so a client that failed every
-    attempt still gets its column, and a client that ran clean
-    still reads its real 0. A result built before error times
-    were kept by client contributes only the clients it ran;
-    its per-client counts read n/a in those columns. Only
-    non-negative integer indices qualify, matching what
-    :func:`kvbench.stats.per_client_error_time_series` accepts.
+    latencies under ``latencies_by_client`` or completion
+    times under ``times_by_client``) or failed in any result
+    (error completion times under ``error_times_by_client``)
+    — so a client that failed every attempt still gets its
+    columns, and a client that ran clean still reads its real
+    0s. The same set carries the error and the op columns, so
+    a client's two splits line up. A result built before
+    times were kept by client contributes only the clients it
+    ran; its per-client counts read n/a in those columns.
+    Only non-negative integer indices qualify, matching what
+    the per-client series helpers in :mod:`kvbench.stats`
+    accept.
     """
     clients = set()
     for result in results:
         for mapping in (result.latencies_by_client,
+                        result.times_by_client,
                         result.error_times_by_client):
             if isinstance(mapping, dict):
                 clients.update(
@@ -199,13 +203,13 @@ def _error_clients(results):
     return sorted(clients)
 
 
-def _time_series_with_errors(result):
-    """Per-second buckets with that second's error counts.
+def _time_series_buckets(result):
+    """Per-second buckets with that second's split counts.
 
     The overall series (second, ops, mean/max latency) plus an
-    ``errors`` count, an ``errors_by_op`` map and an
-    ``errors_by_client`` map (client indices as strings) per
-    bucket,
+    ``errors`` count, an ``errors_by_op`` map, an
+    ``errors_by_client`` map and an ``ops_by_client`` map
+    (client indices as strings) per bucket,
     from the same recorded error completion times the CSV
     export's ``errors`` column uses, so the JSON
     ``time_series``, the Markdown latency-over-time table and
@@ -214,8 +218,12 @@ def _time_series_with_errors(result):
     GETs sailed on no longer reads as uniform failures — and
     the per-client counts name which client failed, so one
     client losing its connection no longer reads as a
-    server-wide failure second; both splits sum to the
-    bucket's ``errors``. Errors landing after the
+    server-wide failure second; both error splits sum to the
+    bucket's ``errors``, and the per-client op counts name
+    which client carried the second — one stalled client
+    while the rest carried the throughput no longer reads as
+    uniform progress — summing to the bucket's ``ops``.
+    Errors landing after the
     last successful op extend the buckets (0 ops, 0.0 mean/max)
     instead of being dropped — including a run where nothing
     succeeded, whose failure seconds still show — so the counts
@@ -223,16 +231,18 @@ def _time_series_with_errors(result):
     failures reads a real 0 and an empty map; a result built
     before error times were kept (or with unusable hand-made
     times) reads None (null in JSON, n/a in Markdown/CSV), not
-    a fabricated 0 — the total, the per-op split and the
-    per-client split are judged separately, so a result that
-    kept total error times but not per-op or per-client ones
-    still shows its totals. Buckets are copies;
+    a fabricated 0 — the total, the per-op split, the
+    per-client error split and the per-client op split are
+    judged separately, so a result that kept some of those
+    times but not others still shows the splits it kept.
+    Buckets are copies;
     the result's own series is untouched.
     """
     series = result.time_series
     counts = result.error_time_series
     per_op = result.per_op_error_time_series
     per_client = result.per_client_error_time_series
+    per_client_ops = result.per_client_time_series
     n = len(series)
     if counts is not None:
         n = max(n, len(counts))
@@ -240,6 +250,8 @@ def _time_series_with_errors(result):
         n = max(n, len(per_op))
     if per_client is not None:
         n = max(n, len(per_client))
+    if per_client_ops is not None:
+        n = max(n, len(per_client_ops))
     buckets = []
     for i in range(n):
         if i < len(series):
@@ -256,6 +268,10 @@ def _time_series_with_errors(result):
             dict(per_client[i]["errors_by_client"])
             if per_client is not None and i < len(per_client)
             else None)
+        bucket["ops_by_client"] = (
+            dict(per_client_ops[i]["ops_by_client"])
+            if per_client_ops is not None
+            and i < len(per_client_ops) else None)
         buckets.append(bucket)
     return buckets
 
@@ -346,15 +362,16 @@ def _result_dict(result, top_n=5):
         # ran are left out.
         "histograms_by_op": result.per_op_histograms,
         # Per-second buckets (second, ops, mean/max latency) each
-        # carrying that second's failed-op count under ``errors``
-        # and its per-operation and per-client splits under
-        # ``errors_by_op`` and ``errors_by_client`` (client
-        # indices as strings) — the same counts the Markdown
-        # latency-over-time table and the CSV export show,
-        # extended past the last successful op when errors land
-        # later; null for a result built before error times
-        # (or per-op/per-client error times) were kept.
-        "time_series": _time_series_with_errors(result),
+        # carrying that second's failed-op count under ``errors``,
+        # its per-operation and per-client error splits under
+        # ``errors_by_op`` and ``errors_by_client`` and its
+        # per-client successful-op split under ``ops_by_client``
+        # (client indices as strings) — the same counts the
+        # Markdown latency-over-time table and the CSV export
+        # show, extended past the last successful op when errors
+        # land later; null for a result built before those times
+        # were kept.
+        "time_series": _time_series_buckets(result),
         # Share of successful ops that hit the hottest 1% of keys
         # (~0.01 under uniform; much higher under zipfian).
         "hot_hit_rate": result.hot_hit_rate,
@@ -570,25 +587,33 @@ def render_csv(results):
     in the same second, so which client failed plots too; the
     per-client counts sum to ``errors``, a recorded client
     that failed nothing reads 0, and a result built before
-    error times were kept by client reads ``n/a`` there. The
+    error times were kept by client reads ``n/a`` there. After
+    those, one column per such client (``client_0_ops``,
+    ``client_1_ops``, ...) carries that client's successful
+    ops in the same second, so which client carried a second
+    — and which stalled — plots too; the per-client counts sum
+    to ``ops``, a recorded client that completed nothing reads
+    0, and a result built before completion times were kept by
+    client reads ``n/a`` there. The
     output is plain CSV with a header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
     """
     ops = [op for op in _CSV_OP_ORDER
            if any(op in result.times_by_op for result in results)]
     error_ops = _error_ops(results)
-    error_clients = _error_clients(results)
+    clients = _time_series_clients(results)
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(list(_CSV_HEADER) +
                     [f"{op.lower()}_ops" for op in ops] + ["errors"] +
                     [f"{op.lower()}_errors" for op in error_ops] +
-                    [f"client_{c}_errors" for c in error_clients])
+                    [f"client_{c}_errors" for c in clients] +
+                    [f"client_{c}_ops" for c in clients])
     for result in results:
         per_op = result.per_op_time_series
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its count.
-        series = _time_series_with_errors(result)
+        series = _time_series_buckets(result)
         for i, bucket in enumerate(series):
             row = [
                 result.name,
@@ -610,7 +635,11 @@ def render_csv(results):
             by_client_errors = bucket["errors_by_client"]
             row += [by_client_errors.get(str(c), 0)
                     if by_client_errors is not None else "n/a"
-                    for c in error_clients]
+                    for c in clients]
+            by_client_ops = bucket["ops_by_client"]
+            row += [by_client_ops.get(str(c), 0)
+                    if by_client_ops is not None else "n/a"
+                    for c in clients]
             writer.writerow(row)
     return buf.getvalue()
 
@@ -2198,28 +2227,35 @@ def _time_series_lines(result):
     per client that ran or failed follows those (``Client 0
     errors`` and so on), carrying that client's share the same
     way, n/a for a result built before error times were kept
-    by client. Seconds past
+    by client, and one column per such client follows those
+    (``Client 0 ops`` and so on), carrying that client's
+    successful ops in the second from the same buckets —
+    summing to the Ops column, a real 0 for a client that
+    completed nothing that second, n/a for a result built
+    before completion times were kept by client. Seconds past
     the last successful op that hold only errors still get
     rows, so an all-failure run shows its failure seconds here
     too.
     """
-    series = _time_series_with_errors(result)
+    series = _time_series_buckets(result)
     if not series:
         return []
     error_ops = _error_ops([result])
-    error_clients = _error_clients([result])
+    clients = _time_series_clients([result])
     lines = [
         f"### Latency over time — {result.name}",
         "",
         "| Second | Ops | Mean (ms) | Max (ms) | Errors |" +
         "".join(f" {op} errors |" for op in error_ops) +
-        "".join(f" Client {c} errors |" for c in error_clients),
+        "".join(f" Client {c} errors |" for c in clients) +
+        "".join(f" Client {c} ops |" for c in clients),
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (len(error_ops) + len(error_clients)),
+        " ---: |" * (len(error_ops) + 2 * len(clients)),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
         by_client = bucket["errors_by_client"]
+        by_client_ops = bucket["ops_by_client"]
         lines.append(
             f"| {bucket['second']} | {bucket['ops']} | "
             f"{bucket['mean_ms']:.3f} | {bucket['max_ms']:.3f} | "
@@ -2232,7 +2268,12 @@ def _time_series_lines(result):
                 " {} |".format(_fmt_error_count(
                     by_client.get(str(c), 0)
                     if by_client is not None else None))
-                for c in error_clients)
+                for c in clients) +
+            "".join(
+                " {} |".format(_fmt_error_count(
+                    by_client_ops.get(str(c), 0)
+                    if by_client_ops is not None else None))
+                for c in clients)
         )
     lines.append("")
     return lines
@@ -3234,7 +3275,11 @@ def render_markdown(results, workload, command_line, comparison=None,
         "`errors_by_op`, and the per-client error columns after "
         "those split it by client (n/a for a result built before "
         "error times were kept by client), the same split the "
-        "buckets carry under `errors_by_client`.",
+        "buckets carry under `errors_by_client`; the per-client "
+        "ops columns after those split the Ops column by client "
+        "(n/a for a result built before completion times were "
+        "kept by client), the same split the buckets carry "
+        "under `ops_by_client`.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",

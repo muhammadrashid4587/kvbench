@@ -552,7 +552,8 @@ def build_parser():
                         help="also write a per-second throughput CSV "
                         "(backend, second, ops, ops/sec, mean/max "
                         "latency, per-op ops, errors, per-op and "
-                        "per-client errors) for plotting, "
+                        "per-client errors, per-client ops) for "
+                        "plotting, "
                         "e.g. timeseries.csv")
     parser.add_argument("--history", action="store_true",
                         help="record this run in the history file "

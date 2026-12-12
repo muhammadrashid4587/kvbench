@@ -19,7 +19,8 @@ from dataclasses import dataclass, field, replace
 from .distribution import ZipfianSampler
 from .stats import attribute_tail, error_time_series, histogram, \
     median, per_client_error_time_series, \
-    per_op_error_time_series, per_op_time_series, \
+    per_client_time_series, per_op_error_time_series, \
+    per_op_time_series, \
     spread_summary, summarize, time_series
 
 
@@ -314,6 +315,19 @@ class BenchmarkResult:
     # client — an empty list for a client that failed nothing,
     # which reads a real 0.
     error_times_by_client: dict = None
+    # Per-client successful-op completion times (s), keyed by
+    # thread index (each thread is one client) — the same times
+    # as ``times_s`` split by client, like ``times_by_op`` splits
+    # them by operation and ``error_times_by_client`` splits the
+    # failures, so the per-second views can name which client
+    # carried a second and which stalled. ``None`` (the default)
+    # means the result was built before completion times were
+    # kept by client: the per-client per-second op counts are
+    # unknown and read n/a, not 0. A run recorded since then
+    # carries one entry per client — an empty list for a client
+    # that completed nothing (e.g. every attempt failed), which
+    # reads a real 0.
+    times_by_client: dict = None
     # Per-key latencies (ns), keyed by the full key string
     # ("kvbench:0", "kvbench:counter:3", ...). Each list holds the
     # same amortized per-op latencies as latencies_ns, split by key,
@@ -637,6 +651,33 @@ class BenchmarkResult:
             self.error_times_by_client, len(self.time_series))
 
     @property
+    def per_client_time_series(self):
+        """Per-second successful-op counts per client.
+
+        One ``{"second", "ops_by_client"}`` dict per second of
+        the overall series (client keys as strings, ready for
+        JSON), extended past its end when a recorded completion
+        lands there, so the counts line up with
+        :attr:`time_series` by index and sum to its ``ops`` per
+        second. ``None`` when this result carries no per-client
+        completion times — built before they were kept, or
+        hand-made unusable — so readers show n/a instead of
+        fabricated 0s; a recorded client that completed nothing
+        reads 0 in every second, including error-only seconds
+        past the last successful op (and every second of an
+        all-failure run), so the series is sized to the
+        error-extended bucket count, not just the successful
+        seconds.
+        """
+        n = len(self.time_series)
+        for series in (self.error_time_series,
+                       self.per_op_error_time_series,
+                       self.per_client_error_time_series):
+            if series is not None:
+                n = max(n, len(series))
+        return per_client_time_series(self.times_by_client, n)
+
+    @property
     def tail_report(self):
         """Tail-latency attribution for this result.
 
@@ -763,6 +804,7 @@ def run_workload(client_factory, workload, name):
     error_times = []
     error_times_by_op = {}
     error_times_by_client = {}
+    times_by_client = {}
     error_sample = ""
     thread_errors = []
     lock = threading.Lock()
@@ -983,6 +1025,12 @@ def run_workload(client_factory, workload, name):
             # client reads a real 0, not n/a.
             error_times_by_client.setdefault(
                 thread_index, []).extend(local_error_times)
+            # Likewise its successful completion times, recorded
+            # even when empty so a client that completed nothing
+            # reads a real 0 ops, not n/a. Warmup times never
+            # reach here: a warmup phase collects none.
+            times_by_client.setdefault(
+                thread_index, []).extend(local_times)
             for op, count in local_errors_by_op.items():
                 errors_by_op[op] = errors_by_op.get(op, 0) + count
             if local_sample and not error_sample:
@@ -1026,6 +1074,7 @@ def run_workload(client_factory, workload, name):
         error_times_s=error_times,
         error_times_by_op=error_times_by_op,
         error_times_by_client=error_times_by_client,
+        times_by_client=times_by_client,
         latencies_by_key=latencies_by_key,
         latencies_by_client=latencies_by_client,
         hot_latencies_ns=hot_latencies,

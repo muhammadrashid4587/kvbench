@@ -383,6 +383,24 @@ class TestDictBaseline(unittest.TestCase):
             [sum(b["errors_by_client"].values())
              for b in result.per_client_error_time_series],
             result.error_time_series)
+        # Successful completion times split by client too: one
+        # entry per client, lengths matching each client's
+        # latencies and summing to the successful op count, and
+        # the per-client per-second counts summing to the
+        # overall series.
+        self.assertEqual(set(result.times_by_client), {0, 1})
+        for client, client_times in result.times_by_client.items():
+            self.assertEqual(
+                len(client_times),
+                len(result.latencies_by_client[client]))
+        self.assertEqual(
+            sum(len(times)
+                for times in result.times_by_client.values()),
+            len(result.latencies_ns))
+        self.assertEqual(
+            [sum(b["ops_by_client"].values())
+             for b in result.per_client_time_series],
+            [b["ops"] for b in result.time_series])
         clean = run_workload(DictClient, workload, "baseline (dict)")
         self.assertEqual(clean.errors, 0)
         self.assertEqual(clean.error_times_s, [])
@@ -390,6 +408,12 @@ class TestDictBaseline(unittest.TestCase):
         self.assertEqual(clean.error_times_by_op, {})
         # ... and an empty list per client (a real 0 each).
         self.assertEqual(clean.error_times_by_client, {0: [], 1: []})
+        # A clean run still records every client's completions.
+        self.assertEqual(set(clean.times_by_client), {0, 1})
+        self.assertEqual(
+            sum(len(times)
+                for times in clean.times_by_client.values()),
+            200)
 
     def test_whole_batch_failure_records_error_times(self):
         class DeadClient:
@@ -425,6 +449,13 @@ class TestDictBaseline(unittest.TestCase):
             [sum(b["errors_by_client"].values())
              for b in result.per_client_error_time_series],
             result.error_time_series)
+        # Nothing completed, but each client is still recorded
+        # (empty, a real 0 ops) rather than unknown.
+        self.assertEqual(result.times_by_client, {0: [], 1: []})
+        self.assertEqual(
+            [b["ops_by_client"]
+             for b in result.per_client_time_series],
+            [{"0": 0, "1": 0}] * len(result.error_time_series))
 
     def test_client_factory_failure_surfaces(self):
         # A client that cannot connect used to die silently inside the
@@ -909,6 +940,12 @@ class TestWarmupMode(unittest.TestCase):
         # finish far faster than the warmup took.
         self.assertLess(result.elapsed_s, 1.0)
         self.assertLess(max(result.times_s), 1.0)
+        # Warmup completions are discarded by client too: only
+        # the measured 200 are recorded.
+        self.assertEqual(
+            sum(len(times)
+                for times in result.times_by_client.values()),
+            200)
 
     def test_warmup_with_duration_mode(self):
         # In duration mode the duration clock starts after warmup

@@ -475,7 +475,6 @@ def per_op_error_time_series(error_times_by_op, n_seconds):
     return buckets
 
 
-
 def per_client_error_time_series(error_times_by_client, n_seconds):
     """Per-second error counts per client (worker thread).
 
@@ -502,12 +501,49 @@ def per_client_error_time_series(error_times_by_client, n_seconds):
     lists/tuples of finite numbers likewise returns ``None``
     rather than a partial count.
     """
-    if not isinstance(error_times_by_client, dict):
+    return _per_client_time_series(
+        error_times_by_client, n_seconds, "errors_by_client")
+
+
+def per_client_time_series(times_by_client, n_seconds):
+    """Per-second successful-op counts per client (worker thread).
+
+    ``times_by_client`` maps a client index (0, 1, ...) to its
+    successful ops' completion times in seconds since the run
+    started — the same times :func:`time_series` buckets overall,
+    split by the client that issued each op, like
+    ``latencies_by_client`` splits the successful latencies and
+    :func:`per_client_error_time_series` splits the failures.
+    Returns a list of ``{"second": int, "ops_by_client":
+    {client: count}}`` dicts, one per second from 0 through at
+    least ``n_seconds - 1``, extended past it when a recorded
+    completion lands there, so the counts line up with the
+    overall series by index and sum to its ``ops`` per second.
+    Client keys are strings (``"0"``, ``"1"``) so the buckets
+    serialize to JSON unchanged. Every client in the mapping
+    carries a count in every bucket (0 in a second where it
+    completed nothing — a stalled client, or one whose attempts
+    all failed), so a recorded client reads a real 0; an empty
+    mapping is a recorded run with no clients named and reads
+    an empty map per second. ``None`` — a result built before
+    completion times were kept by client — returns ``None``:
+    the per-client counts are unknown (n/a), not fabricated 0s.
+    A hand-made value that is not a mapping of non-negative
+    integer client indices to lists/tuples of finite numbers
+    likewise returns ``None`` rather than a partial count.
+    """
+    return _per_client_time_series(
+        times_by_client, n_seconds, "ops_by_client")
+
+
+def _per_client_time_series(times_by_client, n_seconds, key):
+    """Shared bucketing for the per-client op/error series."""
+    if not isinstance(times_by_client, dict):
         return None
     import math
 
     seconds_by_client = {}
-    for client, times in error_times_by_client.items():
+    for client, times in times_by_client.items():
         if isinstance(client, bool) \
                 or not isinstance(client, int) or client < 0 \
                 or not isinstance(times, (list, tuple)):
@@ -526,13 +562,12 @@ def per_client_error_time_series(error_times_by_client, n_seconds):
             n = max(n, max(seconds) + 1)
     clients = sorted(seconds_by_client)
     buckets = [
-        {"second": s,
-         "errors_by_client": {str(c): 0 for c in clients}}
+        {"second": s, key: {str(c): 0 for c in clients}}
         for s in range(n)
     ]
     for client, seconds in seconds_by_client.items():
         for second in seconds:
-            buckets[second]["errors_by_client"][str(client)] += 1
+            buckets[second][key][str(client)] += 1
     return buckets
 
 # Log-spaced bucket upper edges in ms. Latencies above the last edge
