@@ -114,8 +114,8 @@ C. Pure Python 3 standard library, no dependencies.
 - Latency stats (`kvbench/stats.py`): ops/sec, mean, p50, p95, p99,
   plus a log-spaced latency histogram, overall and per operation,
   and a per-second time series
-  (ops, mean and max latency and failed ops per second) to
-  spot stalls and failure seconds.
+  (ops, mean, max and p99 latency and failed ops per second)
+  to spot stalls and failure seconds.
 - A Markdown report writer (`kvbench/report.py`).
 - An SLO gate (`kvbench/slo.py`): `--slo-p99-ms` and
   `--slo-error-rate` cap the measured p99 latency and error rate,
@@ -492,8 +492,9 @@ first),
 `--output` (default report.md), `--json`
 (default: same name as `--output` with a `.json` extension),
 `--csv` (write a per-second throughput CSV alongside the reports:
-one row per backend per second with ops, ops/sec, mean and max
-latency, plus one column per operation type that ran or failed
+one row per backend per second with ops, ops/sec, mean, max
+and p99 latency, plus one column per operation type that ran
+or failed
 (`set_ops`, `get_ops`, `incr_ops`, `del_ops`) carrying that op's
 successful ops in the same second, an `errors` column with that
 second's
@@ -1705,7 +1706,12 @@ per-client latencies, so a spike second names which
 client spiked instead of reading as uniform spikiness
 either; the largest per-client max is also the second's
 overall max, and a client that completed nothing that
-second reads `n/a` there, not 0.000.
+second reads `n/a` there, not 0.000. A final `p99 (ms)`
+column follows those, carrying that second's overall
+nearest-rank p99 latency from the same per-second samples,
+so one outlier and a broadly slow second do not read the
+same from mean/max alone; a second with no ops reads
+0.000 there, like the Mean and Max columns.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -1730,15 +1736,18 @@ under `errors_by_client`, its per-client op split under
 op split under `ops_by_op`, its per-op mean latencies
 under `mean_ms_by_op`, its per-client mean latencies
 under `mean_ms_by_client` (client indices as strings),
-its per-op max latencies under `max_ms_by_op` and its
+its per-op max latencies under `max_ms_by_op`, its
 per-client max latencies under `max_ms_by_client` (client
 indices as strings; null where the table reads `n/a`,
 including an op or client that completed nothing that
-second).
+second) and its overall per-second p99 latency under
+`p99_ms` (nearest-rank, 0.0 in a second with no ops, like
+the mean and max).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
-ops_per_sec,mean_ms,max_ms`, plus one column per operation type
+ops_per_sec,mean_ms,max_ms`, plus a final `p99_ms` column
+(see below) and one column per operation type
 that ran or failed in any result
 (`set_ops,get_ops,incr_ops,del_ops`) carrying that op's
 successful ops in the same second, so per-op throughput over
@@ -1816,7 +1825,13 @@ reproduces `max_ms`, a client that completed nothing
 that second reads `n/a` (not 0.000), and a result built
 before per-client completion times were kept, or whose
 per-client latencies do not line up with them, reads
-`n/a` there.
+`n/a` there. After those, a final `p99_ms` column carries
+that second's overall nearest-rank p99 latency — the same
+value the JSON buckets carry under `p99_ms` and the
+Markdown table's p99 column shows — so one outlier and a
+broadly slow second plot differently; a second with no ops
+reads 0.000 there, like `mean_ms`/`max_ms`, and the column
+is appended last so existing positions do not move.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -2799,13 +2814,22 @@ make test
   (missing, short, long, or samples for a client with
   no times), reads null/n/a in the max split while its
   counts still show.
-  Next: overall per-second p99 latency in the reports
-  — each bucket carries that second's mean and max, so
-  one outlier and a broadly slow second can read the
-  same; carry `p99_ms` on each bucket (from the same
-  per-second samples, nearest-rank like the overall
-  summary) with a Markdown column and a CSV column,
-  appended so existing positions do not move.
+  Done in 0.121.0: overall per-second p99 latency —
+  each JSON `time_series` bucket carries `p99_ms` (that
+  second's nearest-rank p99 from the same per-second
+  samples as its mean/max, 0.0 in a second with no ops,
+  like mean/max — including error-only seconds past the
+  last successful op), a final `p99 (ms)` column at the
+  end of the Markdown table, and a final `p99_ms` column
+  at the end of the CSV, so one outlier and a broadly
+  slow second no longer read the same.
+  Next: per-op per-second p99 latency (`p99_ms_by_op`
+  on each bucket, per-op p99 columns in Markdown and
+  `set_p99_ms`-style columns in the CSV, appended so
+  existing positions do not move), mirroring the per-op
+  mean/max splits — null/n/a for an op that completed
+  nothing that second and for a result whose per-op
+  latencies do not line up with its per-op times.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -3394,7 +3418,12 @@ make test
   that completed nothing that second and for a result
   built before per-client completion times were kept
   or whose per-client latencies do not line up with
-  them. Done in 0.120.0.
+  them. Done in 0.120.0. Overall per-second p99 latency:
+  `p99_ms` on each JSON `time_series` bucket
+  (nearest-rank, 0.0 in a second with no ops, like
+  mean/max), a final p99 column in the Markdown
+  latency-over-time table, and a final `p99_ms` column
+  in the CSV. Done in 0.121.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

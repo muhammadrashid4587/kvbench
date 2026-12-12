@@ -221,8 +221,8 @@ def _time_series_clients(results):
 def _time_series_buckets(result):
     """Per-second buckets with that second's split counts.
 
-    The overall series (second, ops, mean/max latency) plus an
-    ``errors`` count, an ``errors_by_op`` map, an
+    The overall series (second, ops, mean/max/p99 latency)
+    plus an ``errors`` count, an ``errors_by_op`` map, an
     ``errors_by_client`` map, an ``ops_by_client`` map
     (client indices as strings), an ``ops_by_op`` map, a
     ``mean_ms_by_op`` map, a ``mean_ms_by_client`` map
@@ -256,8 +256,12 @@ def _time_series_buckets(result):
     largest per-op max in a second is the bucket's overall
     max, so a spike second no longer reads as uniform
     spikiness — as do the per-client max latencies, which
-    name which client spiked. Errors landing after the
-    last successful op extend the buckets (0 ops, 0.0 mean/max)
+    name which client spiked — and the bucket's overall
+    ``p99_ms`` (that second's nearest-rank p99, from the same
+    samples as its mean/max) tells one outlier apart from a
+    broadly slow second. Errors landing after the
+    last successful op extend the buckets (0 ops, 0.0
+    mean/max/p99)
     instead of being dropped — including a run where nothing
     succeeded, whose failure seconds still show — so the counts
     sum to the run's error total. A recorded run with no
@@ -310,7 +314,8 @@ def _time_series_buckets(result):
             bucket = dict(series[i])
         else:
             bucket = {"second": i, "ops": 0,
-                      "mean_ms": 0.0, "max_ms": 0.0}
+                      "mean_ms": 0.0, "max_ms": 0.0,
+                      "p99_ms": 0.0}
         bucket["errors"] = (counts[i] if counts is not None
                             and i < len(counts) else None)
         bucket["errors_by_op"] = (
@@ -449,8 +454,8 @@ def _result_dict(result, top_n=5):
         # separately from the overall distribution. Ops that never
         # ran are left out.
         "histograms_by_op": result.per_op_histograms,
-        # Per-second buckets (second, ops, mean/max latency) each
-        # carrying that second's failed-op count under ``errors``,
+        # Per-second buckets (second, ops, mean/max/p99 latency),
+        # each carrying that second's failed-op count under ``errors``,
         # its per-operation and per-client error splits under
         # ``errors_by_op`` and ``errors_by_client``, its
         # per-client successful-op split under ``ops_by_client``
@@ -468,7 +473,10 @@ def _result_dict(result, top_n=5):
         # latencies under ``max_ms_by_client`` (client
         # indices as strings, null for a client that
         # completed nothing that second; the largest
-        # per-client max is likewise the overall max) — the
+        # per-client max is likewise the overall max), and
+        # its overall per-second p99 under ``p99_ms``
+        # (nearest-rank, 0.0 in a second with no ops, like
+        # mean/max) — the
         # same
         # counts the
         # Markdown latency-over-time table and the CSV export
@@ -661,8 +669,8 @@ def render_csv(results):
     Results with no time series (built without completion times)
     contribute no rows — unless they carry error completion times,
     in which case their failure seconds still get rows (0 ops,
-    0.000 mean/max) so an all-failure run is not invisible. One
-    column per operation type that ran or failed in any result
+    0.000 mean/max/p99) so an all-failure run is not invisible.
+    One column per operation type that ran or failed in any result
     (``set_ops``, ``get_ops``, ``incr_ops``, ``del_ops``) carries
     that op's successful ops in the same second, so per-op
     throughput over time plots directly too — the same split the
@@ -734,7 +742,13 @@ def render_csv(results):
     that second reads ``n/a`` (not 0.000), and a result
     built before per-client completion times were kept — or
     whose per-client latencies do not line up with them —
-    reads ``n/a`` there.
+    reads ``n/a`` there. A final ``p99_ms`` column, appended
+    after those so existing positions do not move, carries
+    that second's overall nearest-rank p99 latency — the same
+    value the JSON bucket carries under ``p99_ms`` and the
+    Markdown table's p99 column shows — so one outlier and a
+    broadly slow second plot differently; a second with no
+    ops reads 0.000 there, like ``mean_ms``/``max_ms``.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
@@ -754,7 +768,8 @@ def render_csv(results):
                     [f"{op.lower()}_mean_ms" for op in ops] +
                     [f"client_{c}_mean_ms" for c in clients] +
                     [f"{op.lower()}_max_ms" for op in ops] +
-                    [f"client_{c}_max_ms" for c in clients])
+                    [f"client_{c}_max_ms" for c in clients] +
+                    ["p99_ms"])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -806,6 +821,7 @@ def render_csv(results):
                         by_client_max.get(str(c))
                         if by_client_max is not None else None)
                     for c in clients]
+            row.append(f"{bucket['p99_ms']:.3f}")
             writer.writerow(row)
     return buf.getvalue()
 
@@ -2435,7 +2451,11 @@ def _time_series_lines(result):
     client that completed nothing that second reads n/a
     there, not 0.000, as does a result built before
     per-client completion times were kept (or whose
-    per-client latencies do not line up with them);
+    per-client latencies do not line up with them), and a
+    final ``p99 (ms)`` column carries that second's overall
+    nearest-rank p99 latency from the same buckets, so one
+    outlier and a broadly slow second do not read the same;
+    a second with no ops reads 0.000 there, like Mean/Max;
     appended last so existing column positions do not
     move. Seconds
     past
@@ -2459,9 +2479,10 @@ def _time_series_lines(result):
         "".join(f" {op} mean (ms) |" for op in error_ops) +
         "".join(f" Client {c} mean (ms) |" for c in clients) +
         "".join(f" {op} max (ms) |" for op in error_ops) +
-        "".join(f" Client {c} max (ms) |" for c in clients),
+        "".join(f" Client {c} max (ms) |" for c in clients) +
+        " p99 (ms) |",
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (4 * len(error_ops) + 4 * len(clients)),
+        " ---: |" * (4 * len(error_ops) + 4 * len(clients) + 1),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -2514,7 +2535,8 @@ def _time_series_lines(result):
                 " {} |".format(_fmt_latency_ms(
                     by_client_max.get(str(c))
                     if by_client_max is not None else None))
-                for c in clients)
+                for c in clients) +
+            f" {bucket['p99_ms']:.3f} |"
         )
     lines.append("")
     return lines
@@ -3552,7 +3574,12 @@ def render_markdown(results, workload, command_line, comparison=None,
         "were kept or whose per-client latencies do not "
         "line up with them), the same maxima the buckets "
         "carry under `max_ms_by_client` — the largest "
-        "per-client max is likewise the second's Max.",
+        "per-client max is likewise the second's Max — and "
+        "the p99 column after those carries that second's "
+        "overall nearest-rank p99 latency (0.000 in a second "
+        "with no ops, like Mean/Max), the same value the "
+        "buckets carry under `p99_ms`, so one outlier and a "
+        "broadly slow second do not read the same.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",

@@ -499,6 +499,12 @@ class TestDictBaseline(unittest.TestCase):
         # Bucket indices are contiguous from second 0.
         self.assertEqual([b["second"] for b in series],
                          list(range(len(series))))
+        # Each bucket's p99 is a real sample that second, so it
+        # never exceeds that second's max.
+        for bucket in series:
+            self.assertGreaterEqual(bucket["p99_ms"], 0.0)
+            self.assertLessEqual(bucket["p99_ms"],
+                                 bucket["max_ms"])
         with self.assertRaises(ValueError):
             Workload(ops=0, clients=1, keys=10)
         with self.assertRaises(ValueError):

@@ -550,10 +550,10 @@ def build_parser():
                         "(default: same name as --output, .json extension)")
     parser.add_argument("--csv", default=None, metavar="PATH",
                         help="also write a per-second throughput CSV "
-                        "(backend, second, ops, ops/sec, mean/max "
+                        "(backend, second, ops, ops/sec, mean/max/p99 "
                         "latency, per-op ops, errors, per-op and "
                         "per-client errors, per-client ops, per-op mean "
-                        "latency) for "
+                        "latency, per-second p99 latency) for "
                         "plotting, "
                         "e.g. timeseries.csv")
     parser.add_argument("--history", action="store_true",
