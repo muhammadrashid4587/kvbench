@@ -353,7 +353,9 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # latency in each second, a min_ms column with that
 # second's overall min latency, and one column per op
 # (set_min_ms, get_min_ms, incr_min_ms, del_min_ms) carrying
-# that op's min latency in each second
+# that op's min latency in each second, and one column per
+# client (client_0_min_ms, ...) carrying that client's min
+# latency in each second
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -546,8 +548,10 @@ one column per client (`client_0_p50_ms`,
 latency in the same second, a `min_ms` column with
 that second's overall min latency, and one column per op
 (`set_min_ms`, `get_min_ms`, `incr_min_ms`, `del_min_ms`)
-carrying that op's min latency in the same second —
-see below),
+carrying that op's min latency in the same second, and
+one column per client (`client_0_min_ms`,
+`client_1_min_ms`, ...) carrying that client's min
+latency in the same second — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
 default `~/.kvbench/history.jsonl`), `--show-history` (print the
@@ -1816,7 +1820,14 @@ the per-op latencies, so which op's fastest latency
 moved does not read as uniform speed — the smallest
 per-op min is the min column; an op that completed
 nothing that second reads `n/a` there, not 0.000 — a
-min over no ops is undefined.
+min over no ops is undefined. One column per client that
+ran or failed (`Client 0 min (ms)`, `Client 1 min (ms)`,
+...) follows those, carrying that client's min latency
+in the second from the per-client latencies, so which
+client's fastest latency moved does not read as uniform
+speed either — the smallest per-client min is the min
+column; a client that completed nothing that second
+reads `n/a` there, not 0.000.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -1872,7 +1883,10 @@ second's fastest op, 0.0 in a second with no ops, like
 the mean, max, p99, p95 and p50) and its per-op min
 latencies under `min_ms_by_op` (null where the table
 reads `n/a`; the smallest per-op min is the overall
-min).
+min) and its per-client min latencies under
+`min_ms_by_client` (client indices as strings, null
+where the table reads `n/a`; the smallest per-client
+min is likewise the overall min).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -1880,8 +1894,9 @@ ops_per_sec,mean_ms,max_ms`, plus a `p99_ms` column,
 per-op and per-client p99 columns after it, a `p95_ms`
 column, per-op and per-client p95 columns after it, a
 `p50_ms` column, per-op and per-client p50 columns
-after it, a `min_ms` column after those, and per-op
-min columns after that (see below) and one
+after it, a `min_ms` column after those, per-op
+min columns after that, and per-client min columns
+after those (see below) and one
 column per operation type
 that ran or failed in any result
 (`set_ops,get_ops,incr_ops,del_ops`) carrying that op's
@@ -2064,7 +2079,18 @@ smallest per-op min reproduces `min_ms`, an op that
 completed nothing that second reads `n/a` (not 0.000),
 and a result built before per-op completion times were
 kept, or whose per-op latencies do not line up with
-them, reads `n/a` there.
+them, reads `n/a` there. After those, one column per
+client that ran or failed in any result
+(`client_0_min_ms`, `client_1_min_ms`, ...) carries that
+client's min latency in the same second — the same
+split the JSON buckets carry under `min_ms_by_client`
+and the Markdown table's per-client min columns show —
+so which client's fastest latency moved plots too; the
+smallest per-client min reproduces `min_ms`, a client
+that completed nothing that second reads `n/a` (not
+0.000), and a result built before per-client completion
+times were kept, or whose per-client latencies do not
+line up with them, reads `n/a` there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -3180,17 +3206,28 @@ make test
   a result whose per-op latencies do not line up with
   its per-op times, so which op's fastest latency
   moved does not read as uniform speed.
-  Next: per-client per-second min latency
-  (`min_ms_by_client`, client indices as strings, on
-  each bucket, per-client min columns after the per-op
-  min columns in Markdown, and `client_0_min_ms`-style
-  columns after the per-op min columns in the CSV,
-  appended so existing positions do not move),
-  mirroring the per-client p50 — null/n/a for a client
-  that completed nothing that second and for a result
-  whose per-client latencies do not line up with its
-  per-client times, so which client's fastest latency
-  moved does not read as uniform speed.
+  Done in 0.132.0: per-client per-second min latency —
+  `min_ms_by_client` (client indices as strings) on each
+  JSON `time_series` bucket (from the per-client
+  latencies parallel to the per-client completion
+  times; the smallest per-client min is the bucket's
+  overall `min_ms`), per-client min columns after the
+  per-op min columns in the Markdown table, and
+  `client_0_min_ms`-style columns after the per-op min
+  columns in the CSV, appended so existing positions do
+  not move; null/n/a for a client that completed nothing
+  that second and for a result whose per-client
+  latencies do not line up with its per-client times, so
+  which client's fastest latency moved does not read as
+  uniform speed.
+  Next: overall per-second latency spread (`spread_ms`,
+  max minus min, on each bucket, a spread column after
+  the per-client min columns in Markdown, and a final
+  `spread_ms` column in the CSV, appended so existing
+  positions do not move; 0.0 in a second with no ops,
+  like mean/max/p99/p95/p50/min), so a second whose
+  floor and ceiling pulled apart reads apart from one
+  that merely shifted.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -3875,6 +3912,17 @@ make test
   and for a result built before per-op completion times
   were kept or whose per-op latencies do not line up
   with them. Done in 0.131.0.
+  Per-client per-second min latency: `min_ms_by_client`
+  on each JSON `time_series` bucket (client indices as
+  strings), per-client min columns after the per-op min
+  columns in the Markdown latency-over-time table, and
+  `client_0_min_ms`-style columns after the per-op min
+  columns in the CSV, from the per-client latencies
+  parallel to the per-client completion times; null/n/a
+  for a client that completed nothing that second and
+  for a result built before per-client completion times
+  were kept or whose per-client latencies do not line up
+  with them. Done in 0.132.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

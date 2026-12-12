@@ -1051,14 +1051,57 @@ def per_client_p50_time_series(times_by_client,
         "p50_ms_by_client")
 
 
+def per_client_min_time_series(times_by_client,
+                               latencies_by_client, n_seconds):
+    """Per-second min latency (ms) per client (worker thread).
+
+    ``times_by_client`` maps a client index (0, 1, ...) to its
+    successful completion times (seconds since the run started)
+    and ``latencies_by_client`` maps the same client to its
+    latencies in ns, parallel to those times — the same samples
+    :func:`per_client_p50_time_series` takes the 50th
+    percentile of, taking each client's fastest sample in the
+    second instead (like the overall per-second ``min_ms``
+    and the per-op ``min_ms_by_op``). Returns a list of
+    ``{"second": int, "min_ms_by_client": {client: min_ms or
+    None}}`` dicts, one per second from 0 through at least
+    ``n_seconds - 1``, extended past it when a recorded
+    completion lands there, so the minima line up with the
+    overall series and the per-client counts by index: the
+    smallest per-client min in a second is the bucket's
+    overall ``min_ms``, so a second where one client's
+    fastest op slowed while another stayed fast no longer
+    reads as uniform speed, and each client's floor reads
+    apart from its typical op and tail per second too.
+    Client keys are strings (``"0"``, ``"1"``) so the buckets
+    serialize to JSON unchanged. Every client in
+    ``times_by_client`` carries an entry in every bucket —
+    ``None`` in a second where it completed nothing, since a
+    min over no ops is undefined, not 0.000. An empty mapping
+    is a recorded run with no successful ops and reads an
+    empty map per second. ``None`` — a result built before
+    completion times were kept by client, or whose per-client
+    latencies do not line up with its per-client times (a
+    missing/short/long list, samples for a client with no
+    times, or unusable hand-made values) — returns
+    ``None``: the per-client minima are unknown (n/a), not
+    fabricated.
+    """
+    return _per_client_latency_time_series(
+        times_by_client, latencies_by_client, n_seconds,
+        "min_ms_by_client")
+
+
 def _per_client_latency_time_series(times_by_client,
                                     latencies_by_client,
                                     n_seconds, key):
-    """Shared bucketing for the per-client mean/max/p99/p95/p50 series.
+    """Shared bucketing for the per-client mean/max/p99/p95/p50/min
+    series.
 
     ``key`` is ``"mean_ms_by_client"``,
     ``"max_ms_by_client"``, ``"p99_ms_by_client"``,
-    ``"p95_ms_by_client"`` or ``"p50_ms_by_client"``; the
+    ``"p95_ms_by_client"``, ``"p50_ms_by_client"`` or
+    ``"min_ms_by_client"``; the
     validation is identical
     either way, so the splits are known or unknown
     together.
@@ -1089,6 +1132,7 @@ def _per_client_latency_time_series(times_by_client,
     totals = {}   # client -> {second: total ns}
     counts = {}   # client -> {second: ops}
     maxima = {}   # client -> {second: max ns}
+    minima = {}   # client -> {second: min ns}
     samples_by_second = {}  # client -> {second: [ns, ...]}
     n = max(0, n_seconds)
     for client, times in times_by_client.items():
@@ -1100,6 +1144,7 @@ def _per_client_latency_time_series(times_by_client,
         totals[client] = {}
         counts[client] = {}
         maxima[client] = {}
+        minima[client] = {}
         samples_by_second[client] = {}
         for t, latency_ns in zip(times, samples):
             second = max(0, int(t))
@@ -1109,6 +1154,9 @@ def _per_client_latency_time_series(times_by_client,
                 counts[client].get(second, 0) + 1
             if latency_ns > maxima[client].get(second, -1):
                 maxima[client][second] = latency_ns
+            if second not in minima[client] \
+                    or latency_ns < minima[client][second]:
+                minima[client][second] = latency_ns
             samples_by_second[client].setdefault(
                 second, []).append(latency_ns)
             n = max(n, second + 1)
@@ -1122,6 +1170,15 @@ def _per_client_latency_time_series(times_by_client,
                  str(c): (percentile(
                               sorted(samples_by_second[c][s]), pct)
                           / 1_000_000
+                          if counts[c].get(s) else None)
+                 for c in sorted(totals)}}
+            for s in range(n)
+        ]
+    if key == "min_ms_by_client":
+        return [
+            {"second": s,
+             key: {
+                 str(c): (minima[c][s] / 1_000_000
                           if counts[c].get(s) else None)
                  for c in sorted(totals)}}
             for s in range(n)

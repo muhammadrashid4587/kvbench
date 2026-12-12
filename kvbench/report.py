@@ -233,7 +233,8 @@ def _time_series_buckets(result):
     (client indices as strings), a ``p95_ms_by_op`` map, a
     ``p95_ms_by_client`` map (client indices as strings), a
     ``p50_ms_by_op`` map, a ``p50_ms_by_client`` map
-    (client indices as strings) and a ``min_ms_by_op`` map
+    (client indices as strings), a ``min_ms_by_op`` map and
+    a ``min_ms_by_client`` map (client indices as strings)
     per bucket,
     from the same recorded error completion times the CSV
     export's ``errors`` column uses, so the JSON
@@ -286,7 +287,10 @@ def _time_series_buckets(result):
     from the same samples) shows the floor apart from the
     typical op and the tail, as do the per-op min
     latencies, which name which op's fastest latency moved
-    — the smallest per-op min is the bucket's overall min.
+    — the smallest per-op min is the bucket's overall min —
+    and the per-client min latencies, which name which
+    client's fastest latency moved, the smallest of which
+    is likewise the overall min.
     Errors landing
     after the
     last successful op extend the buckets (0 ops, 0.0
@@ -304,7 +308,8 @@ def _time_series_buckets(result):
     max split, the per-op p99 split, the per-client
     p99 split, the per-op p95 split, the per-client
     p95 split, the per-op p50 split, the per-client
-    p50 split and the per-op min split are judged
+    p50 split, the per-op min split and the per-client
+    min split are judged
     separately, so a result
     that
     kept some of those times but not others still shows the
@@ -329,6 +334,7 @@ def _time_series_buckets(result):
     per_op_p50 = result.per_op_p50_time_series
     per_client_p50 = result.per_client_p50_time_series
     per_op_min = result.per_op_min_time_series
+    per_client_min = result.per_client_min_time_series
     n = len(series)
     if counts is not None:
         n = max(n, len(counts))
@@ -362,6 +368,8 @@ def _time_series_buckets(result):
         n = max(n, len(per_client_p50))
     if per_op_min is not None:
         n = max(n, len(per_op_min))
+    if per_client_min is not None:
+        n = max(n, len(per_client_min))
     buckets = []
     for i in range(n):
         if i < len(series):
@@ -476,6 +484,14 @@ def _time_series_buckets(result):
             dict(per_op_min[i]["min_ms_by_op"])
             if per_op_min is not None
             and i < len(per_op_min) else None)
+        # A client absent from the map (it only ever failed,
+        # or another result named it) has no min that second;
+        # readers render that n/a, like a recorded client
+        # that completed nothing, whose entry is None.
+        bucket["min_ms_by_client"] = (
+            dict(per_client_min[i]["min_ms_by_client"])
+            if per_client_min is not None
+            and i < len(per_client_min) else None)
         buckets.append(bucket)
     return buckets
 
@@ -617,6 +633,11 @@ def _result_dict(result, top_n=5):
         # min latencies under ``min_ms_by_op`` (null for an
         # op that completed nothing that second; the
         # smallest per-op min is the bucket's overall min)
+        # and its per-client min latencies under
+        # ``min_ms_by_client`` (client indices as strings,
+        # null for a client that completed nothing that
+        # second; the smallest per-client min is likewise
+        # the overall min)
         # — the
         # same
         # counts the
@@ -972,7 +993,17 @@ def render_csv(results):
     per-op min reproduces ``min_ms``, an op that
     completed nothing that second reads ``n/a`` (not
     0.000), and a result built before per-op completion
-    times were kept — or whose per-op latencies do not
+    before per-op completion times were kept — or whose
+    per-op latencies do not line up with them — reads
+    ``n/a`` there. After those, one column per client
+    that ran or failed in any result
+    (``client_0_min_ms``, ``client_1_min_ms``, ...) carries
+    that client's min latency in the same second, so which
+    client's fastest latency moved plots too; the smallest
+    per-client min reproduces ``min_ms``, a client that
+    completed nothing that second reads ``n/a`` (not
+    0.000), and a result built before per-client completion
+    times were kept — or whose per-client latencies do not
     line up with them — reads ``n/a`` there.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
@@ -1004,7 +1035,8 @@ def render_csv(results):
                     [f"{op.lower()}_p50_ms" for op in ops] +
                     [f"client_{c}_p50_ms" for c in clients] +
                     ["min_ms"] +
-                    [f"{op.lower()}_min_ms" for op in ops])
+                    [f"{op.lower()}_min_ms" for op in ops] +
+                    [f"client_{c}_min_ms" for c in clients])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -1095,6 +1127,11 @@ def render_csv(results):
                         by_op_min.get(op)
                         if by_op_min is not None else None)
                     for op in ops]
+            by_client_min = bucket["min_ms_by_client"]
+            row += [_fmt_latency_ms(
+                        by_client_min.get(str(c))
+                        if by_client_min is not None else None)
+                    for c in clients]
             writer.writerow(row)
     return buf.getvalue()
 
@@ -2809,7 +2846,16 @@ def _time_series_lines(result):
     nothing that second reads n/a there, not 0.000, as
     does a result built before per-op completion times
     were kept (or whose per-op latencies do not line up
-    with them).
+    with them), and one column per client that ran or
+    failed follows those (``Client 0 min (ms)`` and so on),
+    carrying that client's min latency in the second from
+    the same buckets, so which client's fastest latency
+    moved does not read as uniform speed — the smallest
+    per-client min is the min column; a client that
+    completed nothing that second reads n/a there, not
+    0.000, as does a result built before per-client
+    completion times were kept (or whose per-client
+    latencies do not line up with them).
     Seconds
     past
     the last successful op that hold only errors still get
@@ -2843,9 +2889,10 @@ def _time_series_lines(result):
         "".join(f" {op} p50 (ms) |" for op in error_ops) +
         "".join(f" Client {c} p50 (ms) |" for c in clients) +
         " min (ms) |" +
-        "".join(f" {op} min (ms) |" for op in error_ops),
+        "".join(f" {op} min (ms) |" for op in error_ops) +
+        "".join(f" Client {c} min (ms) |" for c in clients),
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (8 * len(error_ops) + 7 * len(clients) + 4),
+        " ---: |" * (8 * len(error_ops) + 8 * len(clients) + 4),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -2863,6 +2910,7 @@ def _time_series_lines(result):
         by_op_p50 = bucket["p50_ms_by_op"]
         by_client_p50 = bucket["p50_ms_by_client"]
         by_op_min = bucket["min_ms_by_op"]
+        by_client_min = bucket["min_ms_by_client"]
         lines.append(
             f"| {bucket['second']} | {bucket['ops']} | "
             f"{bucket['mean_ms']:.3f} | {bucket['max_ms']:.3f} | "
@@ -2944,7 +2992,12 @@ def _time_series_lines(result):
                 " {} |".format(_fmt_latency_ms(
                     by_op_min.get(op)
                     if by_op_min is not None else None))
-                for op in error_ops)
+                for op in error_ops) +
+            "".join(
+                " {} |".format(_fmt_latency_ms(
+                    by_client_min.get(str(c))
+                    if by_client_min is not None else None))
+                for c in clients)
         )
     lines.append("")
     return lines
@@ -4064,7 +4117,16 @@ def render_markdown(results, workload, command_line, comparison=None,
         "whose per-op latencies do not line up with "
         "them), the same minima the buckets carry under "
         "`min_ms_by_op`, so which op's fastest latency "
-        "moved does not read as uniform speed.",
+        "moved does not read as uniform speed, and the "
+        "per-client min columns after those carry each "
+        "client's min latency that second (n/a for a "
+        "client that completed nothing that second, and "
+        "for a result built before per-client completion "
+        "times were kept or whose per-client latencies do "
+        "not line up with them), the same minima the "
+        "buckets carry under `min_ms_by_client`, so which "
+        "client's fastest latency moved does not read as "
+        "uniform speed either.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",
