@@ -97,15 +97,15 @@ class TestTimeSeries(unittest.TestCase):
         self.assertEqual(series[0],
                          {"second": 0, "ops": 2, "mean_ms": 1.5,
                           "max_ms": 2.0, "p99_ms": 2.0,
-                          "p95_ms": 2.0})
+                          "p95_ms": 2.0, "p50_ms": 1.0})
         self.assertEqual(series[1],
                          {"second": 1, "ops": 0, "mean_ms": 0.0,
                           "max_ms": 0.0, "p99_ms": 0.0,
-                          "p95_ms": 0.0})
+                          "p95_ms": 0.0, "p50_ms": 0.0})
         self.assertEqual(series[2],
                          {"second": 2, "ops": 1, "mean_ms": 4.0,
                           "max_ms": 4.0, "p99_ms": 4.0,
-                          "p95_ms": 4.0})
+                          "p95_ms": 4.0, "p50_ms": 4.0})
 
     def test_p99_distinguishes_outlier_from_broadly_slow(self):
         # Second 0: 99 ops at 1 ms and one 100 ms outlier —
@@ -144,6 +144,27 @@ class TestTimeSeries(unittest.TestCase):
         for bucket in series:
             self.assertLessEqual(bucket["p95_ms"],
                                  bucket["p99_ms"])
+
+    def test_p50_typical_op_apart_from_tail(self):
+        # Second 0: 50 ops at 1 ms, 49 at 10 ms and one
+        # 100 ms outlier — nearest-rank p50 is the 50th of
+        # 100 samples (1 ms, the typical op) while p95/p99
+        # are 10 ms, so a heavy tail does not read as the
+        # typical op slowing. Second 2 is broadly slow:
+        # 100 ops at 10 ms, so p50, p95, p99 and max agree.
+        # The empty second 1 reads p50 0.0, like
+        # mean/max/p99/p95.
+        series = time_series(
+            [1_000_000] * 50 + [10_000_000] * 49
+            + [100_000_000] + [10_000_000] * 100,
+            [0.1] * 100 + [2.1] * 100)
+        self.assertEqual([b["p50_ms"] for b in series],
+                         [1.0, 0.0, 10.0])
+        self.assertEqual([b["p95_ms"] for b in series],
+                         [10.0, 0.0, 10.0])
+        for bucket in series:
+            self.assertLessEqual(bucket["p50_ms"],
+                                 bucket["p95_ms"])
 
     def test_empty(self):
         self.assertEqual(time_series([], []), [])

@@ -499,10 +499,13 @@ class TestDictBaseline(unittest.TestCase):
         # Bucket indices are contiguous from second 0.
         self.assertEqual([b["second"] for b in series],
                          list(range(len(series))))
-        # Each bucket's p99/p95 is a real sample that second,
-        # so neither exceeds that second's max, and p95 never
-        # exceeds p99.
+        # Each bucket's p99/p95/p50 is a real sample that
+        # second, so none exceeds that second's max, p95
+        # never exceeds p99, and p50 never exceeds p95.
         for bucket in series:
+            self.assertGreaterEqual(bucket["p50_ms"], 0.0)
+            self.assertLessEqual(bucket["p50_ms"],
+                                 bucket["p95_ms"])
             self.assertGreaterEqual(bucket["p95_ms"], 0.0)
             self.assertLessEqual(bucket["p95_ms"],
                                  bucket["p99_ms"])
