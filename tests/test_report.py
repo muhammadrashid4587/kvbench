@@ -2032,7 +2032,7 @@ class TestReport(unittest.TestCase):
             "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
             "set_ops,get_ops,errors,set_errors,get_errors,"
             "set_mean_ms,get_mean_ms,"
-            "set_max_ms,get_max_ms,p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms\r\n"))
+            "set_max_ms,get_max_ms,p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[1]["set_ops"], "n/a")
@@ -2133,7 +2133,7 @@ class TestReport(unittest.TestCase):
             "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
             "set_ops,get_ops,errors,set_errors,get_errors,"
             "set_mean_ms,get_mean_ms,"
-            "set_max_ms,get_max_ms,p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms\r\n"))
+            "set_max_ms,get_max_ms,p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["set_errors"] for r in rows],
                          ["1", "1", "0"])
@@ -2198,7 +2198,7 @@ class TestReport(unittest.TestCase):
             "set_mean_ms,get_mean_ms,"
             "client_0_mean_ms,client_1_mean_ms,"
             "set_max_ms,get_max_ms,"
-            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms\r\n"))
+            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms,set_min_ms,get_min_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["client_0_errors"] for r in rows],
                          ["1", "1", "0"])
@@ -2267,7 +2267,7 @@ class TestReport(unittest.TestCase):
             "set_mean_ms,get_mean_ms,"
             "client_0_mean_ms,client_1_mean_ms,"
             "set_max_ms,get_max_ms,"
-            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms\r\n"))
+            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms,set_min_ms,get_min_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["client_0_ops"] for r in rows],
                          ["1", "0", "1"])
@@ -2346,7 +2346,7 @@ class TestReport(unittest.TestCase):
         self.assertTrue(text.startswith(
             "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
             "set_ops,errors,set_errors,set_mean_ms,"
-            "set_max_ms,p99_ms,set_p99_ms,p95_ms,set_p95_ms,p50_ms,set_p50_ms,min_ms\r\n"))
+            "set_max_ms,p99_ms,set_p99_ms,p95_ms,set_p95_ms,p50_ms,set_p50_ms,min_ms,set_min_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["second"], r["ops"], r["set_ops"],
@@ -2386,7 +2386,7 @@ class TestReport(unittest.TestCase):
             "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
             "set_ops,get_ops,errors,set_errors,get_errors,"
             "set_mean_ms,get_mean_ms,"
-            "set_max_ms,get_max_ms,p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms\r\n"))
+            "set_max_ms,get_max_ms,p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["set_mean_ms"], r["get_mean_ms"])
@@ -2452,7 +2452,7 @@ class TestReport(unittest.TestCase):
             "set_mean_ms,get_mean_ms,"
             "client_0_mean_ms,client_1_mean_ms,"
             "set_max_ms,get_max_ms,"
-            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms\r\n"))
+            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms,set_min_ms,get_min_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["client_0_mean_ms"], r["client_1_mean_ms"])
@@ -2518,7 +2518,7 @@ class TestReport(unittest.TestCase):
             "set_mean_ms,get_mean_ms,"
             "client_0_mean_ms,client_1_mean_ms,"
             "set_max_ms,get_max_ms,"
-            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms\r\n"))
+            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms,set_min_ms,get_min_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["set_max_ms"], r["get_max_ms"])
@@ -2595,7 +2595,7 @@ class TestReport(unittest.TestCase):
             "set_mean_ms,get_mean_ms,"
             "client_0_mean_ms,client_1_mean_ms,"
             "set_max_ms,get_max_ms,"
-            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms\r\n"))
+            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms,set_min_ms,get_min_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["client_0_max_ms"], r["client_1_max_ms"])
@@ -2648,7 +2648,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms"), header)
+            "p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["set_p99_ms"], r["get_p99_ms"]) for r in rows],
@@ -2701,7 +2701,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms"), header)
+            "p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["set_p95_ms"], r["get_p95_ms"]) for r in rows],
@@ -2754,7 +2754,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "p50_ms,set_p50_ms,get_p50_ms,min_ms"), header)
+            "p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["set_p50_ms"], r["get_p50_ms"]) for r in rows],
@@ -3075,8 +3075,9 @@ class TestReport(unittest.TestCase):
         # 0.500, p50 1.000), second 1 is a stall (min
         # 0.000, like mean/max/p99/p95/p50), second 2 has
         # 100 ops at 10 ms (min, p50, p95, p99 and max all
-        # 10.000). The min column is appended last, after
-        # any per-op/per-client p50 columns.
+        # 10.000). The min column is appended after any
+        # per-op/per-client p50 columns, before any
+        # per-op min columns.
         result = BenchmarkResult(
             name="cinder", ops=200, elapsed_s=2.5, errors=0,
             latencies_ns=([500_000] + [1_000_000] * 49
@@ -3118,8 +3119,9 @@ class TestReport(unittest.TestCase):
                       "0.000 | 0.000 | 0.000 | 0.000 |", text)
 
     def test_csv_min_per_second(self):
-        # The min_ms column is appended last, after the
-        # per-client p50 columns, so existing positions do
+        # The min_ms column is appended after the
+        # per-client p50 columns (before any per-op min
+        # columns), so existing positions do
         # not move: second 0's fastest op (0.500) reads
         # apart from its p50 (1.000), the stall second
         # reads 0.000 like mean/max/p99/p95/p50, and the
@@ -3160,6 +3162,136 @@ class TestReport(unittest.TestCase):
             io.StringIO(render_csv([dead]))))
         self.assertEqual([r["min_ms"] for r in rows],
                          ["0.000", "0.000"])
+
+    def test_time_series_per_op_min_in_reports(self):
+        # Per-op per-second min splits each second's floor
+        # by op in JSON and Markdown alike: second 0 SETs
+        # are one 0.5 ms op, 49 at 1 ms, 49 at 10 ms plus
+        # one 100 ms outlier (min 0.500, p50 1.000) while
+        # GETs are 100 at 10 ms (floor slow too, min
+        # 10.000), neither in the stall second 1 (n/a, not
+        # 0.000), only SET (4 ms) in second 2. The per-op
+        # min columns follow the overall min column, and
+        # the smallest per-op min is the overall min.
+        result = BenchmarkResult(
+            name="cinder", ops=201, elapsed_s=2.5, errors=0,
+            latencies_ns=([500_000] + [1_000_000] * 49
+                          + [10_000_000] * 49
+                          + [100_000_000]
+                          + [10_000_000] * 100 + [4_000_000]),
+            times_s=[0.1] * 200 + [2.3],
+            times_by_op={"SET": [0.1] * 100 + [2.3],
+                         "GET": [0.5] * 100},
+            latencies_by_op={
+                "SET": [500_000] + [1_000_000] * 49
+                       + [10_000_000] * 49
+                       + [100_000_000, 4_000_000],
+                "GET": [10_000_000] * 100},
+            error_times_s=[], error_times_by_op={},
+        )
+        parsed = json.loads(render_json([result], _workload(),
+                                        "kvbench"))
+        series = parsed["results"][0]["time_series"]
+        self.assertEqual(
+            [b["min_ms_by_op"] for b in series],
+            [{"SET": 0.5, "GET": 10.0},
+             {"SET": None, "GET": None},
+             {"SET": 4.0, "GET": None}])
+        for bucket in series:
+            present = [v for v in bucket["min_ms_by_op"].values()
+                       if v is not None]
+            if present:
+                self.assertEqual(min(present), bucket["min_ms"])
+            for op, minimum in bucket["min_ms_by_op"].items():
+                if minimum is not None:
+                    self.assertLessEqual(
+                        minimum, bucket["p50_ms_by_op"][op])
+        text = render_markdown([result], _workload(), "kvbench")
+        self.assertIn("min (ms) | SET min (ms) | "
+                      "GET min (ms) |", text)
+        self.assertIn("| 0.500 | 0.500 | 10.000 |", text)
+        self.assertIn("| 0.000 | n/a | n/a |", text)
+        self.assertIn("| 4.000 | 4.000 | n/a |", text)
+
+    def test_time_series_per_op_min_unknown_and_all_failure(self):
+        old = BenchmarkResult(
+            name="cinder", ops=2, elapsed_s=0.5, errors=1,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            latencies_by_op={"SET": [1_000_000]},
+            error_times_s=[0.2],
+            error_times_by_op={"SET": [0.2]},
+        )
+        misaligned = BenchmarkResult(
+            name="cinder", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            times_by_op={"SET": [0.1, 0.2]},
+            latencies_by_op={"SET": [1_000_000]},
+            error_times_s=[], error_times_by_op={},
+        )
+        for result in (old, misaligned):
+            parsed = json.loads(render_json(
+                [result], _workload(), "kvbench"))
+            bucket = parsed["results"][0]["time_series"][0]
+            self.assertIsNone(bucket["min_ms_by_op"])
+            text = render_markdown([result], _workload(),
+                                   "kvbench")
+            self.assertIn("SET min (ms) |", text)
+            rows = list(csv.DictReader(
+                io.StringIO(render_csv([result]))))
+            self.assertEqual(rows[0]["set_min_ms"], "n/a")
+        dead = BenchmarkResult(
+            name="cinder", ops=3, elapsed_s=3.5, errors=2,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            times_by_op={"GET": [0.1]},
+            latencies_by_op={"GET": [1_000_000]},
+            error_times_s=[2.2, 2.9],
+            error_times_by_op={"SET": [2.2, 2.9]},
+        )
+        parsed = json.loads(render_json([dead], _workload(),
+                                        "kvbench"))
+        series = parsed["results"][0]["time_series"]
+        self.assertEqual(series[0]["min_ms_by_op"],
+                         {"GET": 1.0})
+        self.assertEqual(series[2]["min_ms_by_op"],
+                         {"GET": None})
+        text = render_markdown([dead], _workload(), "kvbench")
+        self.assertIn("SET min (ms) | GET min (ms) |", text)
+        self.assertIn("| 0.000 | n/a | n/a |", text)
+
+    def test_csv_per_op_min_per_second(self):
+        # The set_min_ms/get_min_ms columns are appended
+        # after min_ms, so existing positions do not move:
+        # second 0's SET floor (0.500) reads apart from
+        # GET's (10.000) and the smallest is min_ms, the
+        # stall second reads n/a per op (not 0.000), and
+        # second 2 reads only SET.
+        result = BenchmarkResult(
+            name="cinder", ops=201, elapsed_s=2.5, errors=0,
+            latencies_ns=([500_000] + [1_000_000] * 49
+                          + [10_000_000] * 49
+                          + [100_000_000]
+                          + [10_000_000] * 100 + [4_000_000]),
+            times_s=[0.1] * 200 + [2.3],
+            times_by_op={"SET": [0.1] * 100 + [2.3],
+                         "GET": [0.5] * 100},
+            latencies_by_op={
+                "SET": [500_000] + [1_000_000] * 49
+                       + [10_000_000] * 49
+                       + [100_000_000, 4_000_000],
+                "GET": [10_000_000] * 100},
+            error_times_s=[], error_times_by_op={},
+        )
+        text = render_csv([result])
+        header = text.splitlines()[0]
+        self.assertTrue(header.endswith(
+            "min_ms,set_min_ms,get_min_ms"), header)
+        rows = list(csv.DictReader(io.StringIO(text)))
+        self.assertEqual([r["set_min_ms"] for r in rows],
+                         ["0.500", "n/a", "4.000"])
+        self.assertEqual([r["get_min_ms"] for r in rows],
+                         ["10.000", "n/a", "n/a"])
+        self.assertEqual([r["min_ms"] for r in rows],
+                         ["0.500", "0.000", "4.000"])
 
     def test_write_csv_round_trip(self):
         import os

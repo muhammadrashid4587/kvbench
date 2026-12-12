@@ -567,13 +567,48 @@ def per_op_p50_time_series(times_by_op, latencies_by_op, n_seconds):
         times_by_op, latencies_by_op, n_seconds, "p50_ms_by_op")
 
 
+def per_op_min_time_series(times_by_op, latencies_by_op, n_seconds):
+    """Per-second min latency (ms) per operation type.
+
+    ``times_by_op`` maps an op name to its successful completion
+    times (seconds since the run started) and ``latencies_by_op``
+    maps the same op to its latencies in ns, parallel to those
+    times — the same samples :func:`per_op_p50_time_series`
+    takes the 50th percentile of, taking each op's fastest
+    sample in the second instead (like the overall per-second
+    ``min_ms``). Returns a list of ``{"second": int,
+    "min_ms_by_op": {op: min_ms or None}}`` dicts, one per
+    second from 0 through at least ``n_seconds - 1``, extended
+    past it when a recorded completion lands there, so the
+    minima line up with the overall series and the per-op
+    counts by index: the smallest per-op min in a second is
+    the bucket's overall ``min_ms``, so a second where SETs'
+    fastest op slowed while GETs stayed fast no longer reads
+    as uniform speed, and each op's floor reads apart from
+    its typical op and tail per second too. Every op in
+    ``times_by_op`` carries an entry in every bucket —
+    ``None`` in a second where it completed nothing, since a
+    min over no ops is undefined, not 0.000. An empty mapping
+    is a recorded run with no successful ops and reads an
+    empty map per second. ``None`` — a result built before
+    completion times were kept by op, or whose per-op
+    latencies do not line up with its per-op times (a
+    missing/short/long list, samples for an op with no
+    times, or unusable hand-made values) — returns ``None``:
+    the per-op minima are unknown (n/a), not fabricated.
+    """
+    return _per_op_latency_time_series(
+        times_by_op, latencies_by_op, n_seconds, "min_ms_by_op")
+
+
 def _per_op_latency_time_series(times_by_op, latencies_by_op,
                                 n_seconds, key):
-    """Shared bucketing for the per-op mean/max/p99/p95/p50 series.
+    """Shared bucketing for the per-op mean/max/p99/p95/p50/min series.
 
     ``key`` is ``"mean_ms_by_op"``, ``"max_ms_by_op"``,
-    ``"p99_ms_by_op"``, ``"p95_ms_by_op"`` or
-    ``"p50_ms_by_op"``; the validation is identical either
+    ``"p99_ms_by_op"``, ``"p95_ms_by_op"``,
+    ``"p50_ms_by_op"`` or ``"min_ms_by_op"``; the validation
+    is identical either
     way, so the splits are known or unknown together.
     """
     if not isinstance(times_by_op, dict) \
@@ -589,7 +624,7 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
 
     # Latencies for an op with no completion times cannot be
     # placed in a second; that is misalignment, not a
-    # mean/max/p99/p95/p50.
+    # mean/max/p99/p95/p50/min.
     for op, samples in latencies_by_op.items():
         if op not in ("SET", "GET", "INCR", "DEL") \
                 or not _numbers(samples) \
@@ -599,6 +634,7 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
     totals = {}   # op -> {second: total ns}
     counts = {}   # op -> {second: ops}
     maxima = {}   # op -> {second: max ns}
+    minima = {}   # op -> {second: min ns}
     samples_by_second = {}  # op -> {second: [ns, ...]}
     n = max(0, n_seconds)
     for op, times in times_by_op.items():
@@ -611,6 +647,7 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
         totals[op] = {}
         counts[op] = {}
         maxima[op] = {}
+        minima[op] = {}
         samples_by_second[op] = {}
         for t, latency_ns in zip(times, samples):
             second = max(0, int(t))
@@ -618,6 +655,9 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
             counts[op][second] = counts[op].get(second, 0) + 1
             if latency_ns > maxima[op].get(second, -1):
                 maxima[op][second] = latency_ns
+            if second not in minima[op] \
+                    or latency_ns < minima[op][second]:
+                minima[op][second] = latency_ns
             samples_by_second[op].setdefault(
                 second, []).append(latency_ns)
             n = max(n, second + 1)
@@ -630,6 +670,15 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
                  op: (percentile(
                           sorted(samples_by_second[op][s]), pct)
                       / 1_000_000
+                      if counts[op].get(s) else None)
+                 for op in totals}}
+            for s in range(n)
+        ]
+    if key == "min_ms_by_op":
+        return [
+            {"second": s,
+             key: {
+                 op: (minima[op][s] / 1_000_000
                       if counts[op].get(s) else None)
                  for op in totals}}
             for s in range(n)
@@ -1031,7 +1080,7 @@ def _per_client_latency_time_series(times_by_client,
 
     # Latencies for a client with no completion times cannot be
     # placed in a second; that is misalignment, not a
-    # mean/max/p99/p95/p50.
+    # mean/max/p99/p95/p50/min.
     for client, samples in latencies_by_client.items():
         if not _client(client) or not _numbers(samples) \
                 or any(v < 0 for v in samples) \
