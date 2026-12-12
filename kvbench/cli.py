@@ -554,6 +554,7 @@ def build_parser():
                         "latency, per-op ops, errors, per-op and "
                         "per-client errors, per-client ops, per-op mean "
                         "latency, per-second p99 latency, per-op "
+                        "per-second p99 latency, per-client "
                         "per-second p99 latency) for "
                         "plotting, "
                         "e.g. timeseries.csv")
