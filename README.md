@@ -1697,7 +1697,15 @@ second from the per-op latencies, so a spike second names
 which op spiked instead of reading as uniform spikiness;
 the largest per-op max is the second's overall max, and
 an op that completed nothing that second reads `n/a`
-there, not 0.000 — a max over no ops is undefined.
+there, not 0.000 — a max over no ops is undefined. One
+column per client that ran or failed (`Client 0 max
+(ms)`, `Client 1 max (ms)`, ...) follows those, carrying
+that client's max latency in the second from the
+per-client latencies, so a spike second names which
+client spiked instead of reading as uniform spikiness
+either; the largest per-client max is also the second's
+overall max, and a client that completed nothing that
+second reads `n/a` there, not 0.000.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -1709,11 +1717,11 @@ others keeps the splits it kept with `n/a` in the rest, the
 per-client and per-op ops columns included (a recorded
 client or op that completed nothing — every attempt failed,
 or an error-only second past the last successful op —
-reads a real 0 there, and `n/a` in its mean (and, for an
-op, max) column; a result whose per-op or per-client
+reads a real 0 there, and `n/a` in its mean and max
+columns; a result whose per-op or per-client
 latencies do not line up with its per-op or per-client
-times reads `n/a` in that mean split (and the per-op max
-split) too, while its counts still show).
+times reads `n/a` in that mean and max split too, while
+its counts still show).
 The JSON report carries the same series per result under
 `time_series`, each bucket carrying its count under `errors`, its
 per-op split under `errors_by_op`, its per-client error split
@@ -1721,10 +1729,12 @@ under `errors_by_client`, its per-client op split under
 `ops_by_client` (client indices as strings), its per-op
 op split under `ops_by_op`, its per-op mean latencies
 under `mean_ms_by_op`, its per-client mean latencies
-under `mean_ms_by_client` (client indices as strings) and
-its per-op max latencies under `max_ms_by_op` (null where
-the table reads `n/a`, including an op or client that
-completed nothing that second).
+under `mean_ms_by_client` (client indices as strings),
+its per-op max latencies under `max_ms_by_op` and its
+per-client max latencies under `max_ms_by_client` (client
+indices as strings; null where the table reads `n/a`,
+including an op or client that completed nothing that
+second).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -1795,7 +1805,18 @@ plots too; the largest per-op max reproduces `max_ms`,
 an op that completed nothing that second reads `n/a`
 (not 0.000), and a result built before per-op completion
 times were kept, or whose per-op latencies do not line
-up with them, reads `n/a` there.
+up with them, reads `n/a` there. After those, one column
+per client that ran or failed in any result
+(`client_0_max_ms`, `client_1_max_ms`, ...) carries that
+client's max latency in the same second — the same split
+the JSON buckets carry under `max_ms_by_client` and the
+Markdown table's per-client max columns show — so which
+client spiked plots too; the largest per-client max
+reproduces `max_ms`, a client that completed nothing
+that second reads `n/a` (not 0.000), and a result built
+before per-client completion times were kept, or whose
+per-client latencies do not line up with them, reads
+`n/a` there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -2758,20 +2779,33 @@ make test
   its per-op times (missing, short, long, or samples
   for an op with no times), reads null/n/a in the max
   split while its counts still show.
-  Next: per-client per-second max latency in the
-  reports — the buckets split each second's max
-  latency by op, but not by client, so a spike second
-  does not name which client spiked; carry
+  Done in 0.120.0: the shared bucket helper carries
+  each client's per-second max latency as
   `max_ms_by_client` (client indices as strings) on
-  each bucket (from the per-client latencies, parallel
-  to the per-client completion times; the largest
-  per-client max reproduces the bucket's overall max)
-  with `Client 0 max (ms)`-style Markdown columns and
-  `client_0_max_ms`-style CSV columns, n/a/null for a
-  result built before per-client times were kept or
-  whose per-client latencies do not line up with its
-  per-client times, and n/a (not 0.000) for a recorded
-  client that completed nothing in that second.
+  each JSON `time_series` bucket, one `Client 0 max
+  (ms)`-style column per client that ran or failed at
+  the end of the Markdown table (so existing column
+  positions do not move), and `client_0_max_ms`-style
+  columns at the end of the CSV, from the per-client
+  latencies parallel to the per-client completion
+  times; the largest per-client max reproduces the
+  bucket's overall max, a recorded client that
+  completed nothing in a second reads null/n/a there
+  (not 0.000 — including a client that failed every
+  attempt, and error-only seconds past the last
+  successful op), and a result built before per-client
+  completion times were kept, or whose per-client
+  latencies do not line up with its per-client times
+  (missing, short, long, or samples for a client with
+  no times), reads null/n/a in the max split while its
+  counts still show.
+  Next: overall per-second p99 latency in the reports
+  — each bucket carries that second's mean and max, so
+  one outlier and a broadly slow second can read the
+  same; carry `p99_ms` on each bucket (from the same
+  per-second samples, nearest-rank like the overall
+  summary) with a Markdown column and a CSV column,
+  appended so existing positions do not move.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -3350,7 +3384,17 @@ make test
   that second and for a result built before per-op
   completion times were kept or whose per-op
   latencies do not line up with them. Done in
-  0.119.0.
+  0.119.0. Per-client per-second max latency:
+  `max_ms_by_client` (client indices as strings) on
+  each JSON `time_series` bucket, per-client max
+  columns in the Markdown latency-over-time table,
+  and `client_0_max_ms`-style columns in the CSV,
+  from the per-client latencies parallel to the
+  per-client completion times; null/n/a for a client
+  that completed nothing that second and for a result
+  built before per-client completion times were kept
+  or whose per-client latencies do not line up with
+  them. Done in 0.120.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

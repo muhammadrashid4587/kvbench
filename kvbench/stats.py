@@ -697,6 +697,56 @@ def per_client_mean_time_series(times_by_client,
     hand-made values) — returns ``None``: the per-client means
     are unknown (n/a), not fabricated.
     """
+    return _per_client_latency_time_series(
+        times_by_client, latencies_by_client, n_seconds,
+        "mean_ms_by_client")
+
+
+def per_client_max_time_series(times_by_client,
+                               latencies_by_client, n_seconds):
+    """Per-second max latency (ms) per client (worker thread).
+
+    ``times_by_client`` maps a client index (0, 1, ...) to its
+    successful completion times (seconds since the run started)
+    and ``latencies_by_client`` maps the same client to its
+    latencies in ns, parallel to those times — the same samples
+    :func:`per_client_mean_time_series` averages, taking each
+    client's slowest sample in the second instead, like
+    :func:`per_op_max_time_series` does per op. Returns a list
+    of ``{"second": int, "max_ms_by_client": {client: max_ms
+    or None}}`` dicts, one per second from 0 through at least
+    ``n_seconds - 1``, extended past it when a recorded
+    completion lands there, so the maxima line up with the
+    overall series and the per-client counts by index: the
+    largest per-client max in a second is the bucket's overall
+    ``max_ms``, so a spike second names which client spiked.
+    Client keys are strings (``"0"``, ``"1"``) so the buckets
+    serialize to JSON unchanged. Every client in
+    ``times_by_client`` carries an entry in every bucket —
+    ``None`` in a second where it completed nothing, since a
+    max over no ops is undefined, not 0.000. An empty mapping
+    is a recorded run with no successful ops and reads an
+    empty map per second. ``None`` — a result built before
+    completion times were kept by client, or whose per-client
+    latencies do not line up with its per-client times (a
+    missing/short/long list, samples for a client with no
+    times, or unusable hand-made values) — returns ``None``:
+    the per-client maxima are unknown (n/a), not fabricated.
+    """
+    return _per_client_latency_time_series(
+        times_by_client, latencies_by_client, n_seconds,
+        "max_ms_by_client")
+
+
+def _per_client_latency_time_series(times_by_client,
+                                    latencies_by_client,
+                                    n_seconds, key):
+    """Shared bucketing for the per-client mean/max series.
+
+    ``key`` is ``"mean_ms_by_client"`` or
+    ``"max_ms_by_client"``; the validation is identical either
+    way, so the two splits are known or unknown together.
+    """
     if not isinstance(times_by_client, dict) \
             or not isinstance(latencies_by_client, dict):
         return None
@@ -713,7 +763,7 @@ def per_client_mean_time_series(times_by_client,
             for v in values)
 
     # Latencies for a client with no completion times cannot be
-    # placed in a second; that is misalignment, not a mean.
+    # placed in a second; that is misalignment, not a mean/max.
     for client, samples in latencies_by_client.items():
         if not _client(client) or not _numbers(samples) \
                 or any(v < 0 for v in samples) \
@@ -721,6 +771,7 @@ def per_client_mean_time_series(times_by_client,
             return None
     totals = {}   # client -> {second: total ns}
     counts = {}   # client -> {second: ops}
+    maxima = {}   # client -> {second: max ns}
     n = max(0, n_seconds)
     for client, times in times_by_client.items():
         if not _client(client) or not _numbers(times):
@@ -730,16 +781,28 @@ def per_client_mean_time_series(times_by_client,
             return None
         totals[client] = {}
         counts[client] = {}
+        maxima[client] = {}
         for t, latency_ns in zip(times, samples):
             second = max(0, int(t))
             totals[client][second] = \
                 totals[client].get(second, 0) + latency_ns
             counts[client][second] = \
                 counts[client].get(second, 0) + 1
+            if latency_ns > maxima[client].get(second, -1):
+                maxima[client][second] = latency_ns
             n = max(n, second + 1)
+    if key == "max_ms_by_client":
+        return [
+            {"second": s,
+             key: {
+                 str(c): (maxima[c][s] / 1_000_000
+                          if counts[c].get(s) else None)
+                 for c in sorted(totals)}}
+            for s in range(n)
+        ]
     return [
         {"second": s,
-         "mean_ms_by_client": {
+         key: {
              str(c): (totals[c][s] / counts[c][s] / 1_000_000
                       if counts[c].get(s) else None)
              for c in sorted(totals)}}

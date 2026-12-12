@@ -1115,6 +1115,130 @@ class TestReport(unittest.TestCase):
             "| 2 | 0 | 0.000 | 0.000 | 2 | 2 | 0 | 0 | 0 | "
             "n/a | n/a | n/a | n/a |", text)
 
+    def test_time_series_per_client_max_in_reports(self):
+        # Per-client per-second max latency splits each
+        # second's overall max by client in JSON and Markdown
+        # alike: client 0 (1 ms and 5 ms) and client 1 (3 ms)
+        # in second 0 (client 0 max 5.000, not its 3.000
+        # mean), neither in the stall second 1 (n/a, not
+        # 0.000), only client 0 (4 ms) in second 2. The
+        # client max columns follow the op max columns, and
+        # the largest per-client max is the second's Max.
+        result = BenchmarkResult(
+            name="cinder", ops=7, elapsed_s=2.5, errors=3,
+            latencies_ns=[1_000_000, 5_000_000, 3_000_000,
+                          4_000_000],
+            times_s=[0.2, 0.4, 0.9, 2.3],
+            times_by_op={"SET": [0.2, 0.4, 2.3], "GET": [0.9]},
+            latencies_by_op={"SET": [1_000_000, 5_000_000,
+                                     4_000_000],
+                             "GET": [3_000_000]},
+            times_by_client={0: [0.2, 0.4, 2.3], 1: [0.9]},
+            latencies_by_client={0: [1_000_000, 5_000_000,
+                                     4_000_000],
+                                 1: [3_000_000]},
+            error_times_s=[0.5, 1.1, 1.8],
+            error_times_by_op={"SET": [0.5, 1.1], "GET": [1.8]},
+            error_times_by_client={0: [0.5, 1.1], 1: [1.8]},
+        )
+        parsed = json.loads(render_json([result], _workload(),
+                                        "kvbench"))
+        series = parsed["results"][0]["time_series"]
+        self.assertEqual(
+            [b["max_ms_by_client"] for b in series],
+            [{"0": 5.0, "1": 3.0},
+             {"0": None, "1": None},
+             {"0": 4.0, "1": None}])
+        for bucket in series:
+            if bucket["ops"]:
+                self.assertAlmostEqual(
+                    max(v for v in
+                        bucket["max_ms_by_client"].values()
+                        if v is not None),
+                    bucket["max_ms"])
+        text = render_markdown([result], _workload(), "kvbench")
+        self.assertIn("SET max (ms) | GET max (ms) | "
+                      "Client 0 max (ms) | "
+                      "Client 1 max (ms) |", text)
+        self.assertIn(
+            "| 0 | 3 | 3.000 | 5.000 | 1 | 1 | 0 | 1 | 0 | "
+            "2 | 1 | 2 | 1 | 3.000 | 3.000 | 3.000 | 3.000 | "
+            "5.000 | 3.000 | 5.000 | 3.000 |", text)
+        self.assertIn(
+            "| 1 | 0 | 0.000 | 0.000 | 2 | 1 | 1 | 1 | 1 | "
+            "0 | 0 | 0 | 0 | n/a | n/a | n/a | n/a | "
+            "n/a | n/a | n/a | n/a |", text)
+        self.assertIn(
+            "| 2 | 1 | 4.000 | 4.000 | 0 | 0 | 0 | 0 | 0 | "
+            "1 | 0 | 1 | 0 | 4.000 | n/a | 4.000 | n/a | "
+            "4.000 | n/a | 4.000 | n/a |", text)
+
+    def test_time_series_per_client_max_unknown_misaligned(self):
+        # A result built before per-client completion times
+        # were kept, and one whose per-client latencies do not
+        # line up with its per-client times, read null/n/a for
+        # the maxima while their other splits still show.
+        old = BenchmarkResult(
+            name="cinder", ops=2, elapsed_s=0.5, errors=1,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            latencies_by_client={0: [1_000_000]},
+            error_times_s=[0.2],
+            error_times_by_client={0: [0.2]},
+        )
+        misaligned = BenchmarkResult(
+            name="cinder", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            times_by_client={0: [0.1, 0.2]},
+            latencies_by_client={0: [1_000_000]},
+            error_times_s=[], error_times_by_client={},
+        )
+        for result in (old, misaligned):
+            parsed = json.loads(render_json(
+                [result], _workload(), "kvbench"))
+            bucket = parsed["results"][0]["time_series"][0]
+            self.assertIsNone(bucket["max_ms_by_client"])
+            text = render_markdown([result], _workload(),
+                                   "kvbench")
+            self.assertIn("Client 0 max (ms) |", text)
+            self.assertIn("| n/a |", text)
+        # The misaligned result still shows its op counts.
+        parsed = json.loads(render_json(
+            [misaligned], _workload(), "kvbench"))
+        self.assertEqual(
+            parsed["results"][0]["time_series"][0]
+            ["ops_by_client"], {"0": 2})
+
+    def test_time_series_per_client_max_all_failure_client(self):
+        # A client that failed every attempt still gets its
+        # max column, reading n/a (no completions, no max) in
+        # its failure seconds — including past the last
+        # successful op, where the client that did run reads
+        # n/a too.
+        result = BenchmarkResult(
+            name="cinder", ops=3, elapsed_s=3.5, errors=2,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            times_by_client={1: [0.1]},
+            latencies_by_client={1: [1_000_000]},
+            error_times_s=[2.2, 2.9],
+            error_times_by_client={0: [2.2, 2.9]},
+        )
+        parsed = json.loads(render_json([result], _workload(),
+                                        "kvbench"))
+        series = parsed["results"][0]["time_series"]
+        self.assertEqual(series[0]["max_ms_by_client"],
+                         {"1": 1.0})
+        self.assertEqual(series[2]["max_ms_by_client"],
+                         {"1": None})
+        text = render_markdown([result], _workload(), "kvbench")
+        self.assertIn("Client 0 max (ms) | "
+                      "Client 1 max (ms) |", text)
+        self.assertIn(
+            "| 0 | 1 | 1.000 | 1.000 | 0 | 0 | 0 | 0 | 1 | "
+            "n/a | 1.000 | n/a | 1.000 |", text)
+        self.assertIn(
+            "| 2 | 0 | 0.000 | 0.000 | 2 | 2 | 0 | 0 | 0 | "
+            "n/a | n/a | n/a | n/a |", text)
+
     def test_time_series_empty_without_times(self):
         # Results built without times (e.g. older callers) render no
         # time-series section and an empty series in JSON.
@@ -1383,7 +1507,8 @@ class TestReport(unittest.TestCase):
             "client_0_ops,client_1_ops,"
             "set_mean_ms,get_mean_ms,"
             "client_0_mean_ms,client_1_mean_ms,"
-            "set_max_ms,get_max_ms\r\n"))
+            "set_max_ms,get_max_ms,"
+            "client_0_max_ms,client_1_max_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["client_0_errors"] for r in rows],
                          ["1", "1", "0"])
@@ -1451,7 +1576,8 @@ class TestReport(unittest.TestCase):
             "client_0_ops,client_1_ops,"
             "set_mean_ms,get_mean_ms,"
             "client_0_mean_ms,client_1_mean_ms,"
-            "set_max_ms,get_max_ms\r\n"))
+            "set_max_ms,get_max_ms,"
+            "client_0_max_ms,client_1_max_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["client_0_ops"] for r in rows],
                          ["1", "0", "1"])
@@ -1635,7 +1761,8 @@ class TestReport(unittest.TestCase):
             "client_0_ops,client_1_ops,"
             "set_mean_ms,get_mean_ms,"
             "client_0_mean_ms,client_1_mean_ms,"
-            "set_max_ms,get_max_ms\r\n"))
+            "set_max_ms,get_max_ms,"
+            "client_0_max_ms,client_1_max_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["client_0_mean_ms"], r["client_1_mean_ms"])
@@ -1700,7 +1827,8 @@ class TestReport(unittest.TestCase):
             "client_0_ops,client_1_ops,"
             "set_mean_ms,get_mean_ms,"
             "client_0_mean_ms,client_1_mean_ms,"
-            "set_max_ms,get_max_ms\r\n"))
+            "set_max_ms,get_max_ms,"
+            "client_0_max_ms,client_1_max_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["set_max_ms"], r["get_max_ms"])
@@ -1729,6 +1857,83 @@ class TestReport(unittest.TestCase):
         rows = list(csv.DictReader(
             io.StringIO(render_csv([dead]))))
         self.assertEqual([r["set_max_ms"] for r in rows],
+                         ["n/a", "n/a"])
+
+    def test_csv_per_client_max_per_second(self):
+        # The client_*_max_ms columns carry each client's max
+        # latency in the second, after the per-op max columns
+        # so existing positions do not move: the largest
+        # per-client max reproduces max_ms, a client that
+        # completed nothing reads n/a (not 0.000), and a
+        # backend built before per-client times — or with
+        # latencies that do not line up with them — reads n/a
+        # there.
+        result = BenchmarkResult(
+            name="cinder", ops=4, elapsed_s=2.5, errors=0,
+            latencies_ns=[1_000_000, 5_000_000, 3_000_000,
+                          4_000_000],
+            times_s=[0.2, 0.4, 0.9, 2.3],
+            times_by_op={"SET": [0.2, 0.4, 2.3], "GET": [0.9]},
+            latencies_by_op={"SET": [1_000_000, 5_000_000,
+                                     4_000_000],
+                             "GET": [3_000_000]},
+            times_by_client={0: [0.2, 0.4, 2.3], 1: [0.9]},
+            latencies_by_client={0: [1_000_000, 5_000_000,
+                                     4_000_000],
+                                 1: [3_000_000]},
+            error_times_s=[], error_times_by_op={},
+            error_times_by_client={0: [], 1: []},
+        )
+        old = BenchmarkResult(
+            name="baseline (dict)", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[500_000], times_s=[0.1],
+            latencies_by_client={0: [500_000]},
+            error_times_by_client={0: [0.1]},
+        )
+        misaligned = BenchmarkResult(
+            name="misaligned", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[500_000], times_s=[0.1],
+            times_by_client={0: [0.1, 0.2]},
+            latencies_by_client={0: [500_000]},
+        )
+        text = render_csv([result, old, misaligned])
+        self.assertTrue(text.startswith(
+            "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
+            "set_ops,get_ops,errors,set_errors,get_errors,"
+            "client_0_errors,client_1_errors,"
+            "client_0_ops,client_1_ops,"
+            "set_mean_ms,get_mean_ms,"
+            "client_0_mean_ms,client_1_mean_ms,"
+            "set_max_ms,get_max_ms,"
+            "client_0_max_ms,client_1_max_ms\r\n"))
+        rows = list(csv.DictReader(io.StringIO(text)))
+        self.assertEqual(
+            [(r["client_0_max_ms"], r["client_1_max_ms"])
+             for r in rows[:3]],
+            [("5.000", "3.000"), ("n/a", "n/a"),
+             ("4.000", "n/a")])
+        for row in rows[:3]:
+            if int(row["ops"]):
+                self.assertAlmostEqual(
+                    max(float(row[f"client_{c}_max_ms"])
+                        for c in (0, 1)
+                        if int(row[f"client_{c}_ops"])),
+                    float(row["max_ms"]))
+        self.assertEqual(
+            [(r["client_0_max_ms"], r["client_1_max_ms"])
+             for r in rows[3:]],
+            [("n/a", "n/a"), ("n/a", "n/a")])
+        # A client that failed every attempt reads n/a in its
+        # failure seconds, not 0.000.
+        dead = BenchmarkResult(
+            name="dead", ops=2, elapsed_s=1.5, errors=2,
+            times_by_client={},
+            error_times_s=[0.3, 1.4],
+            error_times_by_client={0: [0.3, 1.4]},
+        )
+        rows = list(csv.DictReader(
+            io.StringIO(render_csv([dead]))))
+        self.assertEqual([r["client_0_max_ms"] for r in rows],
                          ["n/a", "n/a"])
 
     def test_write_csv_round_trip(self):

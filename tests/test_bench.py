@@ -595,6 +595,29 @@ class TestDictBaseline(unittest.TestCase):
                     if count)
                 self.assertAlmostEqual(
                     weighted / bucket["ops"], bucket["mean_ms"])
+        # The per-client per-second maxima line up too: the
+        # largest per-client max that second is the overall
+        # max, and a client that completed nothing that
+        # second has no max.
+        per_client_max = result.per_client_max_time_series
+        self.assertEqual(len(per_client_max),
+                         len(result.time_series))
+        for bucket, count_bucket, max_bucket in zip(
+                result.time_series, per_client, per_client_max):
+            self.assertEqual(
+                set(max_bucket["max_ms_by_client"]),
+                set(count_bucket["ops_by_client"]))
+            for client, count in \
+                    count_bucket["ops_by_client"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        max_bucket["max_ms_by_client"][client])
+            if bucket["ops"]:
+                self.assertAlmostEqual(
+                    max(v for v in
+                        max_bucket["max_ms_by_client"].values()
+                        if v is not None),
+                    bucket["max_ms"])
 
     def test_per_op_time_series_read_only_mix(self):
         # A read-only mix records GET times only: no SET column data.
