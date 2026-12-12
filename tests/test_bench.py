@@ -574,6 +574,23 @@ class TestDictBaseline(unittest.TestCase):
                         max_bucket["max_ms_by_op"].values()
                         if v is not None),
                     bucket["max_ms"])
+        # The per-op per-second p99s line up with the counts
+        # too: an op that completed nothing that second has
+        # no p99, and a p99 never exceeds that op's max.
+        per_op_p99 = result.per_op_p99_time_series
+        self.assertEqual(len(per_op_p99), len(result.time_series))
+        for count_bucket, max_bucket, p99_bucket in zip(
+                per_op, per_op_max, per_op_p99):
+            self.assertEqual(set(p99_bucket["p99_ms_by_op"]),
+                             set(count_bucket["ops_by_op"]))
+            for op, count in count_bucket["ops_by_op"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        p99_bucket["p99_ms_by_op"][op])
+                else:
+                    self.assertLessEqual(
+                        p99_bucket["p99_ms_by_op"][op],
+                        max_bucket["max_ms_by_op"][op])
         # The per-client per-second means line up the same way:
         # weighting each client's mean by its count that second
         # reproduces the overall mean, and a client that

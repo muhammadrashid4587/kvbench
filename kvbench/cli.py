@@ -553,7 +553,8 @@ def build_parser():
                         "(backend, second, ops, ops/sec, mean/max/p99 "
                         "latency, per-op ops, errors, per-op and "
                         "per-client errors, per-client ops, per-op mean "
-                        "latency, per-second p99 latency) for "
+                        "latency, per-second p99 latency, per-op "
+                        "per-second p99 latency) for "
                         "plotting, "
                         "e.g. timeseries.csv")
     parser.add_argument("--history", action="store_true",

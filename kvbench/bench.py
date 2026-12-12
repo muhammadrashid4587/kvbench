@@ -22,7 +22,8 @@ from .stats import attribute_tail, error_time_series, histogram, \
     per_client_max_time_series, \
     per_client_mean_time_series, per_client_time_series, \
     per_op_error_time_series, per_op_max_time_series, \
-    per_op_mean_time_series, per_op_time_series, \
+    per_op_mean_time_series, per_op_p99_time_series, \
+    per_op_time_series, \
     spread_summary, summarize, time_series
 
 
@@ -665,6 +666,33 @@ class BenchmarkResult:
             if series is not None:
                 n = max(n, len(series))
         return per_op_max_time_series(
+            self.times_by_op, self.latencies_by_op, n)
+
+    @property
+    def per_op_p99_time_series(self):
+        """Per-second p99 latency (ms) per operation type.
+
+        One ``{"second", "p99_ms_by_op"}`` dict per second of
+        the overall series, so the p99s line up with
+        :attr:`time_series` and :attr:`per_op_time_series` by
+        index — a second where SETs were broadly slow while
+        GETs had one outlier no longer reads the same from
+        mean/max alone. ``None`` when this result carries no
+        per-op completion times, or its per-op latencies do
+        not line up with them, so readers show n/a instead of
+        fabricated p99s; a recorded op that completed nothing
+        in a second reads ``None`` there (a p99 over no ops
+        is undefined, not 0.000), including error-only seconds
+        past the last successful op, so the series is sized
+        to the error-extended bucket count.
+        """
+        n = len(self.time_series)
+        for series in (self.error_time_series,
+                       self.per_op_error_time_series,
+                       self.per_client_error_time_series):
+            if series is not None:
+                n = max(n, len(series))
+        return per_op_p99_time_series(
             self.times_by_op, self.latencies_by_op, n)
 
     @property
