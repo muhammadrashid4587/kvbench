@@ -1146,16 +1146,57 @@ def per_client_min_time_series(times_by_client,
         "min_ms_by_client")
 
 
+def per_client_spread_time_series(times_by_client,
+                                  latencies_by_client,
+                                  n_seconds):
+    """Per-second latency spread (ms) per client (worker thread).
+
+    ``times_by_client`` maps a client index (0, 1, ...) to its
+    successful completion times (seconds since the run started)
+    and ``latencies_by_client`` maps the same client to its
+    latencies in ns, parallel to those times — the same samples
+    :func:`per_client_min_time_series` takes the fastest of and
+    :func:`per_client_max_time_series` takes the slowest of,
+    taking each client's max minus min in the second instead
+    (like the overall per-second ``spread_ms`` and the per-op
+    ``spread_ms_by_op``). Returns a list of ``{"second": int,
+    "spread_ms_by_client": {client: spread_ms or None}}``
+    dicts, one per second from 0 through at least
+    ``n_seconds - 1``, extended past it when a recorded
+    completion lands there, so the spreads line up with the
+    overall series and the per-client counts by index: a
+    second where one client's floor and ceiling pulled apart
+    while another stayed tight no longer reads as uniform
+    widening, and each client's spread is its per-client max
+    minus its per-client min that second (a single op reads
+    0.0). Client keys are strings (``"0"``, ``"1"``) so the
+    buckets serialize to JSON unchanged. Every client in
+    ``times_by_client`` carries an entry in every bucket —
+    ``None`` in a second where it completed nothing, since a
+    spread over no ops is undefined, not 0.000. An empty
+    mapping is a recorded run with no successful ops and
+    reads an empty map per second. ``None`` — a result built
+    before completion times were kept by client, or whose
+    per-client latencies do not line up with its per-client
+    times (a missing/short/long list, samples for a client
+    with no times, or unusable hand-made values) — returns
+    ``None``: the per-client spreads are unknown (n/a), not
+    fabricated.
+    """
+    return _per_client_latency_time_series(
+        times_by_client, latencies_by_client, n_seconds,
+        "spread_ms_by_client")
+
+
 def _per_client_latency_time_series(times_by_client,
                                     latencies_by_client,
                                     n_seconds, key):
-    """Shared bucketing for the per-client mean/max/p99/p95/p50/min
-    series.
+    """Shared bucketing for the per-client latency series.
 
     ``key`` is ``"mean_ms_by_client"``,
     ``"max_ms_by_client"``, ``"p99_ms_by_client"``,
-    ``"p95_ms_by_client"``, ``"p50_ms_by_client"`` or
-    ``"min_ms_by_client"``; the
+    ``"p95_ms_by_client"``, ``"p50_ms_by_client"``,
+    ``"min_ms_by_client"`` or ``"spread_ms_by_client"``; the
     validation is identical
     either way, so the splits are known or unknown
     together.
@@ -1177,7 +1218,7 @@ def _per_client_latency_time_series(times_by_client,
 
     # Latencies for a client with no completion times cannot be
     # placed in a second; that is misalignment, not a
-    # mean/max/p99/p95/p50/min.
+    # mean/max/p99/p95/p50/min/spread.
     for client, samples in latencies_by_client.items():
         if not _client(client) or not _numbers(samples) \
                 or any(v < 0 for v in samples) \
@@ -1223,6 +1264,16 @@ def _per_client_latency_time_series(times_by_client,
              key: {
                  str(c): (percentile(
                               sorted(samples_by_second[c][s]), pct)
+                          / 1_000_000
+                          if counts[c].get(s) else None)
+                 for c in sorted(totals)}}
+            for s in range(n)
+        ]
+    if key == "spread_ms_by_client":
+        return [
+            {"second": s,
+             key: {
+                 str(c): ((maxima[c][s] - minima[c][s])
                           / 1_000_000
                           if counts[c].get(s) else None)
                  for c in sorted(totals)}}

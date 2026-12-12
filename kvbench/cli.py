@@ -566,7 +566,8 @@ def build_parser():
                         "per-second min latency, per-client "
                         "per-second min latency, per-second "
                         "latency spread, per-op per-second "
-                        "latency spread) "
+                        "latency spread, per-client "
+                        "per-second latency spread) "
                         "for "
                         "plotting, "
                         "e.g. timeseries.csv")

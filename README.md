@@ -359,6 +359,8 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # second's overall latency spread (max minus min), and one
 # column per op (set_spread_ms, get_spread_ms,
 # incr_spread_ms, del_spread_ms) carrying that op's latency
+# spread in each second, and one column per client
+# (client_0_spread_ms, ...) carrying that client's latency
 # spread in each second
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
@@ -557,10 +559,12 @@ one column per client (`client_0_min_ms`,
 `client_1_min_ms`, ...) carrying that client's min
 latency in the same second, a `spread_ms` column
 with that second's overall latency spread (max minus
-min), and one column per op (`set_spread_ms`,
+min), one column per op (`set_spread_ms`,
 `get_spread_ms`, `incr_spread_ms`, `del_spread_ms`)
-carrying that op's latency spread in the same second —
-see below),
+carrying that op's latency spread in the same second, and
+one column per client (`client_0_spread_ms`,
+`client_1_spread_ms`, ...) carrying that client's latency
+spread in the same second — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
 default `~/.kvbench/history.jsonl`), `--show-history` (print the
@@ -1850,7 +1854,15 @@ from the per-op latencies, so which op's floor and
 ceiling pulled apart does not read as uniform widening
 — each per-op spread is that op's max minus min; an op
 that completed nothing that second reads `n/a` there,
-not 0.000 — a spread over no ops is undefined.
+not 0.000 — a spread over no ops is undefined. One
+column per client that ran or failed (`Client 0 spread
+(ms)`, `Client 1 spread (ms)`, ...) follows those,
+carrying that client's latency spread in the second
+from the per-client latencies, so which client's floor
+and ceiling pulled apart does not read as uniform
+widening — each per-client spread is that client's max
+minus min; a client that completed nothing that second
+reads `n/a` there, not 0.000.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -1915,6 +1927,9 @@ second's max minus min, 0.0 in a second with no ops,
 like the mean, max, p99, p95, p50 and min) and its
 per-op latency spreads under `spread_ms_by_op` (null
 where the table reads `n/a`; each is that op's max
+minus min) and its per-client latency spreads under
+`spread_ms_by_client` (client indices as strings, null
+where the table reads `n/a`; each is that client's max
 minus min).
 
 With `--csv PATH` the same per-second series is also written as a
@@ -1925,8 +1940,9 @@ column, per-op and per-client p95 columns after it, a
 `p50_ms` column, per-op and per-client p50 columns
 after it, a `min_ms` column after those, per-op
 min columns after that, per-client min columns
-after those, a `spread_ms` column after those, and
-per-op spread columns after that (see below) and one
+after those, a `spread_ms` column after those,
+per-op spread columns after that, and per-client
+spread columns after those (see below) and one
 column per operation type
 that ran or failed in any result
 (`set_ops,get_ops,incr_ops,del_ops`) carrying that op's
@@ -2142,7 +2158,18 @@ that op's max minus min, an op that completed nothing
 that second reads `n/a` (not 0.000), and a result built
 before per-op completion times were kept, or whose
 per-op latencies do not line up with them, reads `n/a`
-there.
+there. After those, one column per client that ran or
+failed in any result (`client_0_spread_ms`,
+`client_1_spread_ms`, ...) carries that client's
+latency spread in the same second — the same split the
+JSON buckets carry under `spread_ms_by_client` and the
+Markdown table's per-client spread columns show — so
+which client's floor and ceiling pulled apart plots
+too; each per-client spread is that client's max minus
+min, a client that completed nothing that second reads
+`n/a` (not 0.000), and a result built before per-client
+completion times were kept, or whose per-client
+latencies do not line up with them, reads `n/a` there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -3297,18 +3324,29 @@ make test
   up with its per-op times, so which op's floor and
   ceiling pulled apart does not read as uniform
   widening.
-  Next: per-client per-second latency spread
-  (`spread_ms_by_client`, client indices as strings, on
-  each bucket, per-client spread columns after the
-  per-op spread columns in Markdown, and
+  Done in 0.135.0: per-client per-second latency
+  spread — `spread_ms_by_client` (client indices as
+  strings) on each JSON `time_series` bucket (from the
+  per-client latencies parallel to the per-client
+  completion times; each is that client's max minus min
+  that second), per-client spread columns after the
+  per-op spread columns in the Markdown table, and
   `client_0_spread_ms`-style columns after the per-op
   spread columns in the CSV, appended so existing
-  positions do not move), mirroring the per-client
-  min — null/n/a for a client that completed nothing
-  that second and for a result whose per-client
-  latencies do not line up with its per-client times,
-  so which client's floor and ceiling pulled apart does
-  not read as uniform widening.
+  positions do not move; null/n/a for a client that
+  completed nothing that second and for a result whose
+  per-client latencies do not line up with its
+  per-client times, so which client's floor and ceiling
+  pulled apart does not read as uniform widening.
+  Next: overall per-second latency standard deviation
+  (`stddev_ms` on each bucket, from the same per-second
+  samples as mean/max/p99/p95/p50/min/spread, 0.0 in a
+  second with no ops, a final `stddev (ms)` column in
+  Markdown and a final `stddev_ms` column in the CSV,
+  appended so existing positions do not move), so a
+  second whose samples scatter around the mean reads
+  apart from one with a single outlier stretching the
+  spread.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -4020,7 +4058,18 @@ make test
   completed nothing that second and for a result built
   before per-op completion times were kept or whose
   per-op latencies do not line up with them. Done in
-  0.134.0.
+  0.134.0. Per-client per-second latency spread:
+  `spread_ms_by_client` on each JSON `time_series`
+  bucket (client indices as strings), per-client spread
+  columns after the per-op spread columns in the
+  Markdown latency-over-time table, and
+  `client_0_spread_ms`-style columns after the per-op
+  spread columns in the CSV, from the per-client
+  latencies parallel to the per-client completion
+  times; null/n/a for a client that completed nothing
+  that second and for a result built before per-client
+  completion times were kept or whose per-client
+  latencies do not line up with them. Done in 0.135.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both
