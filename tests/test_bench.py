@@ -527,6 +527,27 @@ class TestDictBaseline(unittest.TestCase):
             self.assertEqual(
                 sum(per_op_bucket["ops_by_op"].values()),
                 bucket["ops"])
+        # The per-op per-second means line up with the counts:
+        # weighting each op's mean by its count that second
+        # reproduces the overall mean, and an op that completed
+        # nothing that second has no mean.
+        per_op_mean = result.per_op_mean_time_series
+        self.assertEqual(len(per_op_mean), len(result.time_series))
+        for bucket, count_bucket, mean_bucket in zip(
+                result.time_series, per_op, per_op_mean):
+            self.assertEqual(set(mean_bucket["mean_ms_by_op"]),
+                             set(count_bucket["ops_by_op"]))
+            for op, count in count_bucket["ops_by_op"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        mean_bucket["mean_ms_by_op"][op])
+            if bucket["ops"]:
+                weighted = sum(
+                    mean_bucket["mean_ms_by_op"][op] * count
+                    for op, count
+                    in count_bucket["ops_by_op"].items() if count)
+                self.assertAlmostEqual(
+                    weighted / bucket["ops"], bucket["mean_ms"])
 
     def test_per_op_time_series_read_only_mix(self):
         # A read-only mix records GET times only: no SET column data.

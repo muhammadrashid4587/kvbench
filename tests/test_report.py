@@ -770,6 +770,118 @@ class TestReport(unittest.TestCase):
             "| 2 | 0 | 0.000 | 0.000 | 2 | 2 | 0 | 0 | 0 |",
             text)
 
+    def test_time_series_per_op_mean_in_reports(self):
+        # Per-op per-second mean latency splits each second's
+        # overall mean by op in JSON and Markdown alike: SET
+        # (1 ms) and GET (3 ms) in second 0, neither in the
+        # stall second 1 (n/a, not 0.000), only SET (4 ms) in
+        # second 2. The mean columns follow the op columns, and
+        # weighting each mean by its count reproduces the
+        # second's overall mean.
+        result = BenchmarkResult(
+            name="cinder", ops=6, elapsed_s=2.5, errors=3,
+            latencies_ns=[1_000_000, 3_000_000, 4_000_000],
+            times_s=[0.2, 0.9, 2.3],
+            times_by_op={"SET": [0.2, 2.3], "GET": [0.9]},
+            latencies_by_op={"SET": [1_000_000, 4_000_000],
+                             "GET": [3_000_000]},
+            error_times_s=[0.5, 1.1, 1.8],
+            error_times_by_op={"SET": [0.5, 1.1], "GET": [1.8]},
+        )
+        parsed = json.loads(render_json([result], _workload(),
+                                        "kvbench"))
+        series = parsed["results"][0]["time_series"]
+        self.assertEqual(
+            [b["mean_ms_by_op"] for b in series],
+            [{"SET": 1.0, "GET": 3.0},
+             {"SET": None, "GET": None},
+             {"SET": 4.0, "GET": None}])
+        for bucket in series:
+            if bucket["ops"]:
+                weighted = sum(
+                    bucket["mean_ms_by_op"][op]
+                    * bucket["ops_by_op"][op]
+                    for op in bucket["ops_by_op"]
+                    if bucket["ops_by_op"][op])
+                self.assertAlmostEqual(
+                    weighted / bucket["ops"], bucket["mean_ms"])
+        text = render_markdown([result], _workload(), "kvbench")
+        self.assertIn("SET ops | GET ops | "
+                      "SET mean (ms) | GET mean (ms) |", text)
+        self.assertIn(
+            "| 0 | 2 | 2.000 | 3.000 | 1 | 1 | 0 | 1 | 1 | "
+            "1.000 | 3.000 |", text)
+        self.assertIn(
+            "| 1 | 0 | 0.000 | 0.000 | 2 | 1 | 1 | 0 | 0 | "
+            "n/a | n/a |", text)
+        self.assertIn(
+            "| 2 | 1 | 4.000 | 4.000 | 0 | 0 | 0 | 1 | 0 | "
+            "4.000 | n/a |", text)
+
+    def test_time_series_per_op_mean_unknown_and_misaligned(self):
+        # A result built before per-op completion times were
+        # kept, and one whose per-op latencies do not line up
+        # with its per-op times, read null/n/a for the means
+        # while their other splits still show.
+        old = BenchmarkResult(
+            name="cinder", ops=2, elapsed_s=0.5, errors=1,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            latencies_by_op={"SET": [1_000_000]},
+            error_times_s=[0.2],
+            error_times_by_op={"SET": [0.2]},
+        )
+        misaligned = BenchmarkResult(
+            name="cinder", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            times_by_op={"SET": [0.1, 0.2]},
+            latencies_by_op={"SET": [1_000_000]},
+            error_times_s=[], error_times_by_op={},
+        )
+        for result in (old, misaligned):
+            parsed = json.loads(render_json(
+                [result], _workload(), "kvbench"))
+            bucket = parsed["results"][0]["time_series"][0]
+            self.assertIsNone(bucket["mean_ms_by_op"])
+            text = render_markdown([result], _workload(),
+                                   "kvbench")
+            self.assertIn("SET mean (ms) |", text)
+            self.assertIn("| n/a |", text)
+        # The misaligned result still shows its op counts.
+        parsed = json.loads(render_json(
+            [misaligned], _workload(), "kvbench"))
+        self.assertEqual(
+            parsed["results"][0]["time_series"][0]["ops_by_op"],
+            {"SET": 2})
+
+    def test_time_series_per_op_mean_all_failure_op(self):
+        # An op that failed every attempt still gets its mean
+        # column, reading n/a (no completions, no mean) in its
+        # failure seconds — including past the last successful
+        # op, where the op that did run reads n/a too.
+        result = BenchmarkResult(
+            name="cinder", ops=3, elapsed_s=3.5, errors=2,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            times_by_op={"GET": [0.1]},
+            latencies_by_op={"GET": [1_000_000]},
+            error_times_s=[2.2, 2.9],
+            error_times_by_op={"SET": [2.2, 2.9]},
+        )
+        parsed = json.loads(render_json([result], _workload(),
+                                        "kvbench"))
+        series = parsed["results"][0]["time_series"]
+        self.assertEqual(series[0]["mean_ms_by_op"],
+                         {"GET": 1.0})
+        self.assertEqual(series[2]["mean_ms_by_op"],
+                         {"GET": None})
+        text = render_markdown([result], _workload(), "kvbench")
+        self.assertIn("SET mean (ms) | GET mean (ms) |", text)
+        self.assertIn(
+            "| 0 | 1 | 1.000 | 1.000 | 0 | 0 | 0 | 0 | 1 | "
+            "n/a | 1.000 |", text)
+        self.assertIn(
+            "| 2 | 0 | 0.000 | 0.000 | 2 | 2 | 0 | 0 | 0 | "
+            "n/a | n/a |", text)
+
     def test_time_series_empty_without_times(self):
         # Results built without times (e.g. older callers) render no
         # time-series section and an empty series in JSON.
@@ -871,7 +983,8 @@ class TestReport(unittest.TestCase):
         text = render_csv([with_times, without_times])
         self.assertTrue(text.startswith(
             "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
-            "set_ops,get_ops,errors,set_errors,get_errors\r\n"))
+            "set_ops,get_ops,errors,set_errors,get_errors,"
+            "set_mean_ms,get_mean_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[1]["set_ops"], "n/a")
@@ -970,7 +1083,8 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         self.assertTrue(text.startswith(
             "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
-            "set_ops,get_ops,errors,set_errors,get_errors\r\n"))
+            "set_ops,get_ops,errors,set_errors,get_errors,"
+            "set_mean_ms,get_mean_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["set_errors"] for r in rows],
                          ["1", "1", "0"])
@@ -1031,7 +1145,8 @@ class TestReport(unittest.TestCase):
             "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
             "set_ops,get_ops,errors,set_errors,get_errors,"
             "client_0_errors,client_1_errors,"
-            "client_0_ops,client_1_ops\r\n"))
+            "client_0_ops,client_1_ops,"
+            "set_mean_ms,get_mean_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["client_0_errors"] for r in rows],
                          ["1", "1", "0"])
@@ -1096,7 +1211,8 @@ class TestReport(unittest.TestCase):
             "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
             "set_ops,get_ops,errors,set_errors,get_errors,"
             "client_0_errors,client_1_errors,"
-            "client_0_ops,client_1_ops\r\n"))
+            "client_0_ops,client_1_ops,"
+            "set_mean_ms,get_mean_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["client_0_ops"] for r in rows],
                          ["1", "0", "1"])
@@ -1174,12 +1290,66 @@ class TestReport(unittest.TestCase):
         text = render_csv([dead])
         self.assertTrue(text.startswith(
             "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
-            "set_ops,errors,set_errors\r\n"))
+            "set_ops,errors,set_errors,set_mean_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["second"], r["ops"], r["set_ops"],
               r["set_errors"]) for r in rows],
             [("0", "0", "0", "1"), ("1", "0", "0", "1")])
+
+    def test_csv_per_op_mean_per_second(self):
+        # The set_mean_ms-style columns carry each op's mean
+        # latency in the second, after the client columns so
+        # existing positions do not move: weighting by the
+        # *_ops counts reproduces mean_ms, an op that completed
+        # nothing reads n/a (not 0.000), and a backend built
+        # before per-op times — or with latencies that do not
+        # line up with them — reads n/a there.
+        result = BenchmarkResult(
+            name="cinder", ops=3, elapsed_s=2.5, errors=0,
+            latencies_ns=[1_000_000, 3_000_000, 4_000_000],
+            times_s=[0.2, 0.9, 2.3],
+            times_by_op={"SET": [0.2, 2.3], "GET": [0.9]},
+            latencies_by_op={"SET": [1_000_000, 4_000_000],
+                             "GET": [3_000_000]},
+            error_times_s=[], error_times_by_op={},
+        )
+        old = BenchmarkResult(
+            name="baseline (dict)", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[500_000], times_s=[0.1],
+            error_times_by_op={"SET": [0.1]},
+        )
+        misaligned = BenchmarkResult(
+            name="misaligned", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[500_000], times_s=[0.1],
+            times_by_op={"SET": [0.1, 0.2]},
+            latencies_by_op={"SET": [500_000]},
+        )
+        text = render_csv([result, old, misaligned])
+        self.assertTrue(text.startswith(
+            "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
+            "set_ops,get_ops,errors,set_errors,get_errors,"
+            "set_mean_ms,get_mean_ms\r\n"))
+        rows = list(csv.DictReader(io.StringIO(text)))
+        self.assertEqual(
+            [(r["set_mean_ms"], r["get_mean_ms"])
+             for r in rows[:3]],
+            [("1.000", "3.000"), ("n/a", "n/a"),
+             ("4.000", "n/a")])
+        for row in rows[:3]:
+            if int(row["ops"]):
+                weighted = sum(
+                    float(row[f"{op}_mean_ms"])
+                    * int(row[f"{op}_ops"])
+                    for op in ("set", "get")
+                    if int(row[f"{op}_ops"]))
+                self.assertAlmostEqual(
+                    weighted / int(row["ops"]),
+                    float(row["mean_ms"]))
+        self.assertEqual(
+            [(r["set_mean_ms"], r["get_mean_ms"])
+             for r in rows[3:]],
+            [("n/a", "n/a"), ("n/a", "n/a")])
 
     def test_write_csv_round_trip(self):
         import os

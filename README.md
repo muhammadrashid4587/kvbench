@@ -332,7 +332,9 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # those failures by operation, one column per client
 # (client_0_errors, ...) splitting them by client, and one
 # column per client (client_0_ops, ...) splitting the second's
-# successful ops by client
+# successful ops by client, and one column per op
+# (set_mean_ms, get_mean_ms, incr_mean_ms, del_mean_ms) carrying
+# that op's mean latency in each second
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -498,9 +500,12 @@ second's
 failed ops, and one column per op (`set_errors`, `get_errors`,
 `incr_errors`, `del_errors`) splitting those failures by
 operation, one column per client (`client_0_errors`,
-`client_1_errors`, ...) splitting them by client, and one
+`client_1_errors`, ...) splitting them by client, one
 column per client (`client_0_ops`, `client_1_ops`, ...)
-splitting the second's successful ops by client — see below),
+splitting the second's successful ops by client, and one
+column per op (`set_mean_ms`, `get_mean_ms`, `incr_mean_ms`,
+`del_mean_ms`) carrying that op's mean latency in the same
+second — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
 default `~/.kvbench/history.jsonl`), `--show-history` (print the
@@ -1668,6 +1673,15 @@ those, splitting that second's successful ops by operation from
 the per-op completion times the runner records, so a second
 carried by GETs while SETs stalled does not read as uniform
 progress either; the per-op counts also sum to the Ops column.
+One column per such op (`SET mean (ms)`, `GET mean (ms)`,
+`INCR mean (ms)`, `DEL mean (ms)`) follows those, carrying
+that op's mean latency in the second from the per-op
+latencies, parallel to the per-op completion times, so a
+second where SETs slowed while GETs stayed fast does not read
+as uniform slowness; weighting each op's mean by its count
+reproduces the second's overall mean, and an op that
+completed nothing that second reads `n/a` there, not 0.000 —
+a mean over no ops is undefined.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -1679,14 +1693,18 @@ others keeps the splits it kept with `n/a` in the rest, the
 per-client and per-op ops columns included (a recorded
 client or op that completed nothing — every attempt failed,
 or an error-only second past the last successful op —
-reads a real 0 there).
+reads a real 0 there, and `n/a` in its mean column; a result
+whose per-op latencies do not line up with its per-op times
+reads `n/a` in the mean columns too, while its counts still
+show).
 The JSON report carries the same series per result under
 `time_series`, each bucket carrying its count under `errors`, its
 per-op split under `errors_by_op`, its per-client error split
 under `errors_by_client`, its per-client op split under
-`ops_by_client` (client indices as strings) and its per-op
-op split under `ops_by_op` (null where the table reads
-`n/a`).
+`ops_by_client` (client indices as strings), its per-op
+op split under `ops_by_op` and its per-op mean latencies
+under `mean_ms_by_op` (null where the table reads `n/a`,
+including an op that completed nothing that second).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -1726,6 +1744,17 @@ carried a second — and which stalled — plots too; the
 per-client counts sum to `ops`, a recorded client that
 completed nothing reads 0, and a result built before completion
 times were kept by client reads `n/a` there.
+After those, one column per op that ran or failed in any
+result (`set_mean_ms`, `get_mean_ms`, `incr_mean_ms`,
+`del_mean_ms`) carries that op's mean latency in the same
+second — the same split the JSON buckets carry under
+`mean_ms_by_op` and the Markdown table's per-op mean columns
+show — so which op slowed plots too; weighting each op's
+mean by its `*_ops` count reproduces `mean_ms`, an op that
+completed nothing that second reads `n/a` (not 0.000), and a
+result built before per-op completion times were kept, or
+whose per-op latencies do not line up with them, reads `n/a`
+there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -2631,19 +2660,38 @@ make test
   seconds past the last successful op) and read n/a for a
   result built before per-op completion times were kept,
   where they previously read a fabricated 0.
-  Next: per-op per-second mean latency in the reports —
-  the buckets split each second's ops and errors by op
-  and by client but carry only the overall mean/max
-  latency, so a second where SETs slowed while GETs
-  stayed fast reads as uniform slowness; carry
-  `mean_ms_by_op` on each bucket (from the per-op
-  latencies, parallel to the per-op completion times)
-  with `SET mean (ms)`-style Markdown columns and
-  `set_mean_ms`-style CSV columns, n/a/null for a result
-  built before per-op times were kept or whose per-op
-  latencies do not line up with its per-op times, and
-  n/a (not 0.000) for a recorded op that completed
-  nothing in that second.
+  Done in 0.117.0: the shared bucket helper carries
+  each op's per-second mean latency as `mean_ms_by_op`
+  on each JSON `time_series` bucket, one `SET mean
+  (ms)`-style column per op that ran or failed at the
+  end of the Markdown table (so existing column
+  positions do not move), and `set_mean_ms`-style
+  columns at the end of the CSV, from the per-op
+  latencies parallel to the per-op completion times;
+  weighting each op's mean by its `ops_by_op` count
+  reproduces the bucket's overall mean, a recorded op
+  that completed nothing in a second reads null/n/a
+  there (not 0.000 — including an op that failed every
+  attempt, and error-only seconds past the last
+  successful op), and a result built before per-op
+  completion times were kept, or whose per-op latencies
+  do not line up with its per-op times (missing, short,
+  long, or samples for an op with no times), reads
+  null/n/a in the mean split while its counts still
+  show.
+  Next: per-client per-second mean latency in the
+  reports — the buckets now split each second's mean
+  latency by op but not by client, so a second where
+  one client slowed while the rest stayed fast still
+  reads as uniform slowness; carry `mean_ms_by_client`
+  on each bucket (from the per-client latencies,
+  parallel to the per-client completion times) with
+  `Client 0 mean (ms)`-style Markdown columns and
+  `client_0_mean_ms`-style CSV columns, n/a/null for a
+  result built before per-client times were kept or
+  whose per-client latencies do not line up with its
+  per-client times, and n/a (not 0.000) for a recorded
+  client that completed nothing in that second.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -3193,7 +3241,16 @@ make test
   buckets (every op that ran or failed, a real 0 for one
   that completed nothing); null/n/a for a result built
   before completion times were kept by op. Done in
-  0.116.0.
+  0.116.0. Per-operation per-second mean latency:
+  `mean_ms_by_op` on each JSON `time_series` bucket,
+  per-op mean columns in the Markdown
+  latency-over-time table, and `set_mean_ms`-style
+  columns in the CSV, from the per-op latencies
+  parallel to the per-op completion times; null/n/a
+  for an op that completed nothing that second and
+  for a result built before per-op completion times
+  were kept or whose per-op latencies do not line up
+  with them. Done in 0.117.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

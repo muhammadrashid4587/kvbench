@@ -383,6 +383,77 @@ def per_op_time_series(times_by_op, n_seconds):
     return _per_op_time_series(times_by_op, n_seconds, "ops_by_op")
 
 
+def per_op_mean_time_series(times_by_op, latencies_by_op, n_seconds):
+    """Per-second mean latency (ms) per operation type.
+
+    ``times_by_op`` maps an op name to its successful completion
+    times (seconds since the run started) and ``latencies_by_op``
+    maps the same op to its latencies in ns, parallel to those
+    times — the same samples :func:`per_op_time_series` counts,
+    averaged instead of counted. Returns a list of ``{"second":
+    int, "mean_ms_by_op": {op: mean_ms or None}}`` dicts, one per
+    second from 0 through at least ``n_seconds - 1``, extended
+    past it when a recorded completion lands there, so the means
+    line up with the overall series and the per-op counts by
+    index: weighting each op's mean by its ``ops_by_op`` count
+    reproduces the bucket's overall ``mean_ms``. Every op in
+    ``times_by_op`` carries an entry in every bucket — ``None``
+    in a second where it completed nothing, since a mean over
+    no ops is undefined, not 0.000. An empty mapping is a
+    recorded run with no successful ops and reads an empty map
+    per second. ``None`` — a result built before completion
+    times were kept by op, or whose per-op latencies do not
+    line up with its per-op times (a missing/short/long list,
+    samples for an op with no times, or unusable hand-made
+    values) — returns ``None``: the per-op means are unknown
+    (n/a), not fabricated.
+    """
+    if not isinstance(times_by_op, dict) \
+            or not isinstance(latencies_by_op, dict):
+        return None
+    import math
+
+    def _numbers(values):
+        return isinstance(values, (list, tuple)) and all(
+            not isinstance(v, bool)
+            and isinstance(v, (int, float)) and math.isfinite(v)
+            for v in values)
+
+    # Latencies for an op with no completion times cannot be
+    # placed in a second; that is misalignment, not a mean.
+    for op, samples in latencies_by_op.items():
+        if op not in ("SET", "GET", "INCR", "DEL") \
+                or not _numbers(samples) \
+                or any(v < 0 for v in samples) \
+                or (samples and op not in times_by_op):
+            return None
+    totals = {}   # op -> {second: total ns}
+    counts = {}   # op -> {second: ops}
+    n = max(0, n_seconds)
+    for op, times in times_by_op.items():
+        if op not in ("SET", "GET", "INCR", "DEL") \
+                or not _numbers(times):
+            return None
+        samples = latencies_by_op.get(op, [])
+        if len(samples) != len(times):
+            return None
+        totals[op] = {}
+        counts[op] = {}
+        for t, latency_ns in zip(times, samples):
+            second = max(0, int(t))
+            totals[op][second] = totals[op].get(second, 0) + latency_ns
+            counts[op][second] = counts[op].get(second, 0) + 1
+            n = max(n, second + 1)
+    return [
+        {"second": s,
+         "mean_ms_by_op": {
+             op: (totals[op][s] / counts[op][s] / 1_000_000
+                  if counts[op].get(s) else None)
+             for op in totals}}
+        for s in range(n)
+    ]
+
+
 def error_time_series(error_times_s, n_seconds):
     """Per-second error counts from error completion times.
 
