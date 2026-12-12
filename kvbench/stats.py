@@ -529,14 +529,48 @@ def per_op_p95_time_series(times_by_op, latencies_by_op, n_seconds):
         times_by_op, latencies_by_op, n_seconds, "p95_ms_by_op")
 
 
+def per_op_p50_time_series(times_by_op, latencies_by_op, n_seconds):
+    """Per-second p50 latency (ms) per operation type.
+
+    ``times_by_op`` maps an op name to its successful completion
+    times (seconds since the run started) and ``latencies_by_op``
+    maps the same op to its latencies in ns, parallel to those
+    times — the same samples :func:`per_op_p95_time_series`
+    takes the 95th percentile of, taking each op's nearest-rank
+    50th percentile in the second instead (like the overall
+    per-second ``p50_ms`` and the overall summary's p50).
+    Returns a list of ``{"second": int, "p50_ms_by_op": {op:
+    p50_ms or None}}`` dicts, one per second from 0 through at
+    least ``n_seconds - 1``, extended past it when a recorded
+    completion lands there, so the p50s line up with the
+    overall series and the per-op counts by index: a second
+    where SETs' typical op slowed while GETs only spiked in
+    the tail no longer reads the same from mean/max/p99/p95
+    alone, and each op's typical latency reads apart from its
+    tail per second too. Every op in ``times_by_op`` carries
+    an entry in every bucket — ``None`` in a second where it
+    completed nothing, since a p50 over no ops is undefined,
+    not 0.000. An empty mapping is a recorded run with no
+    successful ops and reads an empty map per second.
+    ``None`` — a result built before completion times were
+    kept by op, or whose per-op latencies do not line up with
+    its per-op times (a missing/short/long list, samples for
+    an op with no times, or unusable hand-made values) —
+    returns ``None``: the per-op p50s are unknown (n/a), not
+    fabricated.
+    """
+    return _per_op_latency_time_series(
+        times_by_op, latencies_by_op, n_seconds, "p50_ms_by_op")
+
+
 def _per_op_latency_time_series(times_by_op, latencies_by_op,
                                 n_seconds, key):
-    """Shared bucketing for the per-op mean/max/p99/p95 series.
+    """Shared bucketing for the per-op mean/max/p99/p95/p50 series.
 
     ``key`` is ``"mean_ms_by_op"``, ``"max_ms_by_op"``,
-    ``"p99_ms_by_op"`` or ``"p95_ms_by_op"``; the validation
-    is identical either way, so the splits are known or
-    unknown together.
+    ``"p99_ms_by_op"``, ``"p95_ms_by_op"`` or
+    ``"p50_ms_by_op"``; the validation is identical either
+    way, so the splits are known or unknown together.
     """
     if not isinstance(times_by_op, dict) \
             or not isinstance(latencies_by_op, dict):
@@ -550,7 +584,8 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
             for v in values)
 
     # Latencies for an op with no completion times cannot be
-    # placed in a second; that is misalignment, not a mean/max/p99/p95.
+    # placed in a second; that is misalignment, not a
+    # mean/max/p99/p95/p50.
     for op, samples in latencies_by_op.items():
         if op not in ("SET", "GET", "INCR", "DEL") \
                 or not _numbers(samples) \
@@ -582,8 +617,9 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
             samples_by_second[op].setdefault(
                 second, []).append(latency_ns)
             n = max(n, second + 1)
-    if key in ("p99_ms_by_op", "p95_ms_by_op"):
-        pct = 99 if key == "p99_ms_by_op" else 95
+    if key in ("p99_ms_by_op", "p95_ms_by_op", "p50_ms_by_op"):
+        pct = {"p99_ms_by_op": 99, "p95_ms_by_op": 95,
+               "p50_ms_by_op": 50}[key]
         return [
             {"second": s,
              key: {

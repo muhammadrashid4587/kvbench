@@ -114,8 +114,8 @@ C. Pure Python 3 standard library, no dependencies.
 - Latency stats (`kvbench/stats.py`): ops/sec, mean, p50, p95, p99,
   plus a log-spaced latency histogram, overall and per operation,
   and a per-second time series
-  (ops, mean, max, p99 and p95 latency and failed ops per
-  second)
+  (ops, mean, max, p99, p95 and p50 latency and failed ops
+  per second)
   to spot stalls and failure seconds.
 - A Markdown report writer (`kvbench/report.py`).
 - An SLO gate (`kvbench/slo.py`): `--slo-p99-ms` and
@@ -1772,7 +1772,14 @@ that second's overall nearest-rank p50 latency from the
 same per-second samples, so the typical op reads apart
 from the tail per second too; a second with no ops
 reads 0.000 there, like the Mean, Max, p99 and p95
-columns.
+columns. One column per op that ran or failed (`SET p50
+(ms)`, `GET p50 (ms)`, `INCR p50 (ms)`, `DEL p50 (ms)`)
+follows that, carrying that op's nearest-rank p50
+latency in the second from the per-op latencies, so
+which op's typical latency moved does not read as
+uniform slowness; an op that completed nothing that
+second reads `n/a` there, not 0.000 — a p50 over no ops
+is undefined.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -1785,9 +1792,10 @@ per-client and per-op ops columns included (a recorded
 client or op that completed nothing — every attempt failed,
 or an error-only second past the last successful op —
 reads a real 0 there, and `n/a` in its mean, max,
-p99 and p95 columns; a result whose per-op or per-client
-latencies do not line up with its per-op or per-client
-times reads `n/a` in that mean, max, p99 and p95 split too, while
+p99, p95 and p50 columns; a result whose per-op or
+per-client latencies do not line up with its per-op or
+per-client times reads `n/a` in that mean, max, p99,
+p95 and p50 split too, while
 its counts still show).
 The JSON report carries the same series per result under
 `time_series`, each bucket carrying its count under `errors`, its
@@ -1817,14 +1825,17 @@ mean, max and p99), its per-op p95 latencies under
 nearest-rank; null where the table reads `n/a`) and its
 overall per-second p50 latency under `p50_ms`
 (nearest-rank, 0.0 in a second with no ops, like the
-mean, max, p99 and p95).
+mean, max, p99 and p95) and its per-op p50 latencies
+under `p50_ms_by_op` (nearest-rank; null where the
+table reads `n/a`).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
 ops_per_sec,mean_ms,max_ms`, plus a `p99_ms` column,
 per-op and per-client p99 columns after it, a `p95_ms`
-column, per-op and per-client p95 columns after it and
-a final `p50_ms` column (see below) and one
+column, per-op and per-client p95 columns after it, a
+`p50_ms` column and per-op p50 columns after it (see
+below) and one
 column per operation type
 that ran or failed in any result
 (`set_ops,get_ops,incr_ops,del_ops`) carrying that op's
@@ -1959,7 +1970,7 @@ percentile too; a client that completed nothing that
 second reads `n/a` (not 0.000), and a result built
 before per-client completion times were kept, or whose
 per-client latencies do not line up with them, reads
-`n/a` there. After those, a final `p50_ms` column
+`n/a` there. After those, a `p50_ms` column
 carries that second's overall nearest-rank p50 latency
 — the same value the JSON buckets carry under `p50_ms`
 and the Markdown table's p50 column shows — so the
@@ -1967,7 +1978,17 @@ typical op plots apart from the tail per second too; a
 second with no ops reads 0.000 there, like
 `mean_ms`/`max_ms`/`p99_ms`/`p95_ms`, and the column is
 appended after the per-client p95 columns so existing
-positions do not move.
+positions do not move. After that, one column per op
+that ran or failed in any result (`set_p50_ms`,
+`get_p50_ms`, `incr_p50_ms`, `del_p50_ms`) carries that
+op's nearest-rank p50 latency in the same second — the
+same split the JSON buckets carry under `p50_ms_by_op`
+and the Markdown table's per-op p50 columns show — so
+which op's typical latency moved plots too; an op that
+completed nothing that second reads `n/a` (not 0.000),
+and a result built before per-op completion times were
+kept, or whose per-op latencies do not line up with
+them, reads `n/a` there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -3039,14 +3060,26 @@ make test
   and a final `p50_ms` column at the end of the CSV, so
   the typical op reads apart from the tail per second
   too.
-  Next: per-op per-second p50 latency (`p50_ms_by_op`
-  on each bucket, per-op p50 columns after the overall
-  p50 in Markdown and `set_p50_ms`-style columns after
-  `p50_ms` in the CSV, appended so existing positions
-  do not move), mirroring the per-op p95 — null/n/a for
-  an op that completed nothing that second and for a
+  Done in 0.128.0: per-op per-second p50 latency —
+  `p50_ms_by_op` on each JSON `time_series` bucket
+  (nearest-rank, from the per-op latencies parallel to
+  the per-op completion times), per-op p50 columns after
+  the overall p50 in the Markdown table, and
+  `set_p50_ms`-style columns after `p50_ms` in the CSV,
+  appended so existing positions do not move; null/n/a
+  for an op that completed nothing that second and for a
   result whose per-op latencies do not line up with its
   per-op times.
+  Next: per-client per-second p50 latency
+  (`p50_ms_by_client`, client indices as strings, on
+  each bucket, per-client p50 columns after the per-op
+  p50 columns in Markdown and `client_0_p50_ms`-style
+  columns after the per-op p50 columns in the CSV,
+  appended so existing positions do not move),
+  mirroring the per-client p95 — null/n/a for a client
+  that completed nothing that second and for a result
+  whose per-client latencies do not line up with its
+  per-client times.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -3694,7 +3727,16 @@ make test
   second with no ops, like mean/max/p99/p95), a final
   p50 column in the Markdown latency-over-time table,
   and a final `p50_ms` column in the CSV. Done in
-  0.127.0.
+  0.127.0. Per-operation per-second p50 latency:
+  `p50_ms_by_op` on each JSON `time_series` bucket
+  (nearest-rank), per-op p50 columns after the overall
+  p50 in the Markdown latency-over-time table, and
+  `set_p50_ms`-style columns after `p50_ms` in the CSV,
+  from the per-op latencies parallel to the per-op
+  completion times; null/n/a for an op that completed
+  nothing that second and for a result built before
+  per-op completion times were kept or whose per-op
+  latencies do not line up with them. Done in 0.128.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both
