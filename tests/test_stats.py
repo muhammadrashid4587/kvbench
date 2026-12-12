@@ -8,7 +8,8 @@ from kvbench.stats import error_time_series, histogram, percentile, \
     per_client_mean_time_series, per_client_p99_time_series, \
     per_client_time_series, \
     per_op_error_time_series, per_op_max_time_series, \
-    per_op_mean_time_series, per_op_p99_time_series, \
+    per_op_mean_time_series, per_op_p95_time_series, \
+    per_op_p99_time_series, \
     per_op_time_series, summarize, \
     time_series
 
@@ -436,6 +437,61 @@ class TestPerOpP99TimeSeries(unittest.TestCase):
             self.assertIsNone(
                 per_op_p99_time_series(times, latencies, 2),
                 (times, latencies))
+
+
+class TestPerOpP95TimeSeries(unittest.TestCase):
+    def test_known_times_and_latencies(self):
+        # SETs in second 0: 96 at 1 ms, 3 at 10 ms and one
+        # 100 ms outlier (p95 1.0, p99 10.0, max 100.0);
+        # GETs in second 0: 100 at 10 ms (broadly slow,
+        # p95 10.0); a 4 ms SET in second 2. An op that
+        # completed nothing in a second reads None, not 0.0,
+        # and each per-op p95 never exceeds that op's p99.
+        times = {"SET": [0.1] * 100 + [2.3], "GET": [0.5] * 100}
+        latencies = {
+            "SET": [1_000_000] * 96 + [10_000_000] * 3
+                   + [100_000_000, 4_000_000],
+            "GET": [10_000_000] * 100}
+        series = per_op_p95_time_series(times, latencies, 3)
+        self.assertEqual(
+            [b["p95_ms_by_op"] for b in series],
+            [{"SET": 1.0, "GET": 10.0},
+             {"SET": None, "GET": None},
+             {"SET": 4.0, "GET": None}])
+        p99s = per_op_p99_time_series(times, latencies, 3)
+        for bucket, p99_bucket in zip(series, p99s):
+            for op, p95 in bucket["p95_ms_by_op"].items():
+                if p95 is not None:
+                    self.assertLessEqual(
+                        p95, p99_bucket["p99_ms_by_op"][op])
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(per_op_p95_time_series({}, {}, 2),
+                         [{"second": 0, "p95_ms_by_op": {}},
+                          {"second": 1, "p95_ms_by_op": {}}])
+        self.assertEqual(per_op_p95_time_series({}, {}, 0), [])
+        self.assertEqual(
+            per_op_p95_time_series({"SET": []}, {}, 1),
+            [{"second": 0, "p95_ms_by_op": {"SET": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        self.assertIsNone(per_op_p95_time_series(
+            None, {"SET": [1_000_000]}, 3))
+        self.assertIsNone(per_op_p95_time_series(
+            {"SET": [0.1]}, None, 3))
+        for latencies in ({}, {"SET": []},
+                          {"SET": [1_000_000, 2_000_000]},
+                          {"SET": [1_000_000], "GET": [1_000_000]},
+                          {"SET": [-1]}, {"BOGUS": [1]}):
+            self.assertIsNone(per_op_p95_time_series(
+                {"SET": [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_op_p95_time_series(
+            {"DEL": [4.1]}, {"DEL": [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["p95_ms_by_op"], {"DEL": None})
+        self.assertEqual(series[4]["p95_ms_by_op"], {"DEL": 2.0})
 
 class TestErrorTimeSeries(unittest.TestCase):
     def test_known_times(self):

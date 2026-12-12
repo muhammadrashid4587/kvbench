@@ -228,8 +228,8 @@ def _time_series_buckets(result):
     ``mean_ms_by_op`` map, a ``mean_ms_by_client`` map
     (client indices as strings), a ``max_ms_by_op`` map, a
     ``max_ms_by_client`` map (client indices as strings), a
-    ``p99_ms_by_op`` map and a ``p99_ms_by_client`` map
-    (client indices as strings)
+    ``p99_ms_by_op`` map, a ``p99_ms_by_client`` map
+    (client indices as strings) and a ``p95_ms_by_op`` map
     per bucket,
     from the same recorded error completion times the CSV
     export's ``errors`` column uses, so the JSON
@@ -267,7 +267,9 @@ def _time_series_buckets(result):
     name which client was broadly slow — and the bucket's
     overall ``p95_ms`` (that second's nearest-rank p95, from
     the same samples) shows the shape between the mean and
-    the p99. Errors landing
+    the p99, as do the per-op p95 latencies, which name
+    which op was broadly slow rather than merely spiking
+    once, at the 95th percentile too. Errors landing
     after the
     last successful op extend the buckets (0 ops, 0.0
     mean/max/p99/p95)
@@ -281,8 +283,8 @@ def _time_series_buckets(result):
     per-client error split, the per-client op split, the
     per-op op split, the per-op mean split, the per-client
     mean split, the per-op max split, the per-client
-    max split, the per-op p99 split and the per-client
-    p99 split are judged
+    max split, the per-op p99 split, the per-client
+    p99 split and the per-op p95 split are judged
     separately, so a result
     that
     kept some of those times but not others still shows the
@@ -302,6 +304,7 @@ def _time_series_buckets(result):
     per_client_max = result.per_client_max_time_series
     per_op_p99 = result.per_op_p99_time_series
     per_client_p99 = result.per_client_p99_time_series
+    per_op_p95 = result.per_op_p95_time_series
     n = len(series)
     if counts is not None:
         n = max(n, len(counts))
@@ -325,6 +328,8 @@ def _time_series_buckets(result):
         n = max(n, len(per_op_p99))
     if per_client_p99 is not None:
         n = max(n, len(per_client_p99))
+    if per_op_p95 is not None:
+        n = max(n, len(per_op_p95))
     buckets = []
     for i in range(n):
         if i < len(series):
@@ -398,6 +403,14 @@ def _time_series_buckets(result):
             dict(per_client_p99[i]["p99_ms_by_client"])
             if per_client_p99 is not None
             and i < len(per_client_p99) else None)
+        # An op absent from the map (it only ever failed, or
+        # another result named it) has no p95 that second;
+        # readers render that n/a, like a recorded op that
+        # completed nothing, whose entry is None.
+        bucket["p95_ms_by_op"] = (
+            dict(per_op_p95[i]["p95_ms_by_op"])
+            if per_op_p95 is not None
+            and i < len(per_op_p95) else None)
         buckets.append(bucket)
     return buckets
 
@@ -517,7 +530,9 @@ def _result_dict(result, top_n=5):
         # that completed nothing that second), and its
         # overall per-second p95 under ``p95_ms``
         # (nearest-rank, 0.0 in a second with no ops, like
-        # mean/max/p99) — the
+        # mean/max/p99) and its per-operation p95 latencies
+        # under ``p95_ms_by_op`` (nearest-rank, null for an
+        # op that completed nothing that second) — the
         # same
         # counts the
         # Markdown latency-over-time table and the CSV export
@@ -807,14 +822,23 @@ def render_csv(results):
     (not 0.000), and a result built before per-client
     completion times were kept — or whose per-client
     latencies do not line up with them — reads ``n/a``
-    there. A final ``p95_ms`` column, appended after those
+    there. A ``p95_ms`` column, appended after those
     so existing positions do not move, carries that
     second's overall nearest-rank p95 latency — the same
     value the JSON bucket carries under ``p95_ms`` and the
     Markdown table's p95 column shows — so the shape
     between the mean and the p99 plots per second too; a
     second with no ops reads 0.000 there, like
-    ``mean_ms``/``max_ms``/``p99_ms``.
+    ``mean_ms``/``max_ms``/``p99_ms``. After that, one
+    column per op that ran or failed in any result
+    (``set_p95_ms``, ``get_p95_ms``, ...) carries that
+    op's nearest-rank p95 latency in the same second,
+    so which op was broadly slow plots at the 95th
+    percentile too; an op that completed nothing that
+    second reads ``n/a`` (not 0.000), and a result built
+    before per-op completion times were kept — or whose
+    per-op latencies do not line up with them — reads
+    ``n/a`` there.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
@@ -838,7 +862,8 @@ def render_csv(results):
                     ["p99_ms"] +
                     [f"{op.lower()}_p99_ms" for op in ops] +
                     [f"client_{c}_p99_ms" for c in clients] +
-                    ["p95_ms"])
+                    ["p95_ms"] +
+                    [f"{op.lower()}_p95_ms" for op in ops])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -902,6 +927,11 @@ def render_csv(results):
                         if by_client_p99 is not None else None)
                     for c in clients]
             row.append(f"{bucket['p95_ms']:.3f}")
+            by_op_p95 = bucket["p95_ms_by_op"]
+            row += [_fmt_latency_ms(
+                        by_op_p95.get(op)
+                        if by_op_p95 is not None else None)
+                    for op in ops]
             writer.writerow(row)
     return buf.getvalue()
 
@@ -2558,7 +2588,16 @@ def _time_series_lines(result):
     the shape between the mean and the p99 reads per
     second too; a second with no ops reads 0.000 there,
     like Mean/Max/p99; appended after the per-client p99
-    columns so existing column positions do not move.
+    columns so existing column positions do not move, and
+    one column per op that ran or failed follows it
+    (``SET p95 (ms)`` and so on), carrying that op's
+    nearest-rank p95 latency in the second from the same
+    buckets, so which op was broadly slow does not read
+    as uniform slowness at the 95th percentile either;
+    an op that completed nothing that second reads n/a
+    there, not 0.000, as does a result built before
+    per-op completion times were kept (or whose per-op
+    latencies do not line up with them).
     Seconds
     past
     the last successful op that hold only errors still get
@@ -2585,9 +2624,10 @@ def _time_series_lines(result):
         " p99 (ms) |" +
         "".join(f" {op} p99 (ms) |" for op in error_ops) +
         "".join(f" Client {c} p99 (ms) |" for c in clients) +
-        " p95 (ms) |",
+        " p95 (ms) |" +
+        "".join(f" {op} p95 (ms) |" for op in error_ops),
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (5 * len(error_ops) + 5 * len(clients) + 2),
+        " ---: |" * (6 * len(error_ops) + 5 * len(clients) + 2),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -2600,6 +2640,7 @@ def _time_series_lines(result):
         by_client_max = bucket["max_ms_by_client"]
         by_op_p99 = bucket["p99_ms_by_op"]
         by_client_p99 = bucket["p99_ms_by_client"]
+        by_op_p95 = bucket["p95_ms_by_op"]
         lines.append(
             f"| {bucket['second']} | {bucket['ops']} | "
             f"{bucket['mean_ms']:.3f} | {bucket['max_ms']:.3f} | "
@@ -2654,7 +2695,12 @@ def _time_series_lines(result):
                     by_client_p99.get(str(c))
                     if by_client_p99 is not None else None))
                 for c in clients) +
-            f" {bucket['p95_ms']:.3f} |"
+            f" {bucket['p95_ms']:.3f} |" +
+            "".join(
+                " {} |".format(_fmt_latency_ms(
+                    by_op_p95.get(op)
+                    if by_op_p95 is not None else None))
+                for op in error_ops)
         )
     lines.append("")
     return lines
@@ -3719,7 +3765,16 @@ def render_markdown(results, workload, command_line, comparison=None,
         "latency (0.000 in a second with no ops, like "
         "Mean/Max/p99), the same value the buckets carry "
         "under `p95_ms`, so the shape between the mean "
-        "and the p99 reads per second too.",
+        "and the p99 reads per second too, and the "
+        "per-op p95 columns after that carry each op's "
+        "nearest-rank p95 latency that second (n/a for an op "
+        "that completed nothing that second, and for a result "
+        "built before per-op completion times were kept or "
+        "whose per-op latencies do not line up with them), "
+        "the same p95s the buckets carry under "
+        "`p95_ms_by_op`, so which op was broadly slow does "
+        "not read as uniform slowness at the 95th "
+        "percentile either.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",
