@@ -332,12 +332,15 @@ def time_series(latencies_ns, times_s):
     ``times_s`` holds one completion time per latency, in seconds
     since the run started. Returns a list of ``{"second": int,
     "ops": int, "mean_ms": float, "max_ms": float,
-    "p99_ms": float}`` dicts, one per second from 0 through the
-    last second that holds a sample. The p99 is that second's
-    nearest-rank 99th percentile, like the overall summary's, so
-    one outlier and a broadly slow second do not read the same
-    from mean/max alone. Seconds with no ops are kept (ops 0,
-    mean/max/p99 0.0): a stall shows up as an empty second
+    "p99_ms": float, "p95_ms": float}`` dicts, one per second
+    from 0 through the last second that holds a sample. The
+    p99 and p95 are that second's nearest-rank 99th and 95th
+    percentiles, like the overall summary's, so one outlier
+    and a broadly slow second do not read the same from
+    mean/max alone, and the shape between the mean and the
+    p99 reads per second too. Seconds with no ops are kept
+    (ops 0, mean/max/p99/p95 0.0): a stall shows up as an
+    empty second
     instead of disappearing from the series.
     """
     if not latencies_ns:
@@ -346,7 +349,7 @@ def time_series(latencies_ns, times_s):
         raise ValueError("latencies and times must have the same length")
     last_second = max(0, int(max(times_s)))
     buckets = [{"second": s, "ops": 0, "mean_ms": 0.0,
-                "max_ms": 0.0, "p99_ms": 0.0}
+                "max_ms": 0.0, "p99_ms": 0.0, "p95_ms": 0.0}
                for s in range(last_second + 1)]
     totals_ns = [0] * (last_second + 1)
     samples_ns = [[] for _ in range(last_second + 1)]
@@ -363,7 +366,10 @@ def time_series(latencies_ns, times_s):
             buckets, totals_ns, samples_ns):
         if bucket["ops"]:
             bucket["mean_ms"] = total_ns / bucket["ops"] / 1_000_000
-            bucket["p99_ms"] = (percentile(sorted(samples), 99)
+            ordered = sorted(samples)
+            bucket["p99_ms"] = (percentile(ordered, 99)
+                                / 1_000_000)
+            bucket["p95_ms"] = (percentile(ordered, 95)
                                 / 1_000_000)
     return buckets
 
