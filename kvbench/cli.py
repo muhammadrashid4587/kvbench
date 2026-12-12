@@ -551,7 +551,7 @@ def build_parser():
     parser.add_argument("--csv", default=None, metavar="PATH",
                         help="also write a per-second throughput CSV "
                         "(backend, second, ops, ops/sec, "
-                        "mean/max/p99/p95/p50 latency, per-op ops, "
+                        "mean/max/p99/p95/p50/min latency, per-op ops, "
                         "errors, per-op and per-client errors, "
                         "per-client ops, per-op mean latency, "
                         "per-second p99 latency, per-op "
@@ -561,7 +561,8 @@ def build_parser():
                         "latency, per-client per-second p95 "
                         "latency, per-second p50 latency, "
                         "per-op per-second p50 latency, "
-                        "per-client per-second p50 latency) "
+                        "per-client per-second p50 latency, "
+                        "per-second min latency) "
                         "for "
                         "plotting, "
                         "e.g. timeseries.csv")

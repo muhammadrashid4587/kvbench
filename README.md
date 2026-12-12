@@ -114,8 +114,8 @@ C. Pure Python 3 standard library, no dependencies.
 - Latency stats (`kvbench/stats.py`): ops/sec, mean, p50, p95, p99,
   plus a log-spaced latency histogram, overall and per operation,
   and a per-second time series
-  (ops, mean, max, p99, p95 and p50 latency and failed ops
-  per second)
+  (ops, mean, max, p99, p95, p50 and min latency and failed
+  ops per second)
   to spot stalls and failure seconds.
 - A Markdown report writer (`kvbench/report.py`).
 - An SLO gate (`kvbench/slo.py`): `--slo-p99-ms` and
@@ -350,7 +350,8 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # (set_p50_ms, get_p50_ms, incr_p50_ms, del_p50_ms) carrying
 # that op's p50 latency in each second, and one column per
 # client (client_0_p50_ms, ...) carrying that client's p50
-# latency in each second
+# latency in each second, and a min_ms column with that
+# second's overall min latency
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -540,7 +541,8 @@ second's overall p50 latency, one column per op
 carrying that op's p50 latency in the same second, and
 one column per client (`client_0_p50_ms`,
 `client_1_p50_ms`, ...) carrying that client's p50
-latency in the same second — see below),
+latency in the same second, and a `min_ms` column with
+that second's overall min latency — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
 default `~/.kvbench/history.jsonl`), `--show-history` (print the
@@ -1796,7 +1798,12 @@ those, carrying that client's nearest-rank p50 latency
 in the second from the per-client latencies, so which
 client's typical latency moved does not read as uniform
 slowness either; a client that completed nothing that
-second reads `n/a` there, not 0.000.
+second reads `n/a` there, not 0.000. A `min (ms)`
+column follows those, carrying that second's overall
+min latency from the same per-second samples, so the
+fastest op reads apart from the typical op and the
+tail per second too; a second with no ops reads 0.000
+there, like the Mean, Max, p99, p95 and p50 columns.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -1846,15 +1853,19 @@ mean, max, p99 and p95) and its per-op p50 latencies
 under `p50_ms_by_op` (nearest-rank; null where the
 table reads `n/a`) and its per-client p50 latencies
 under `p50_ms_by_client` (client indices as strings,
-nearest-rank; null where the table reads `n/a`).
+nearest-rank; null where the table reads `n/a`) and its
+overall per-second min latency under `min_ms` (that
+second's fastest op, 0.0 in a second with no ops, like
+the mean, max, p99, p95 and p50).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
 ops_per_sec,mean_ms,max_ms`, plus a `p99_ms` column,
 per-op and per-client p99 columns after it, a `p95_ms`
 column, per-op and per-client p95 columns after it, a
-`p50_ms` column and per-op and per-client p50 columns
-after it (see below) and one
+`p50_ms` column, per-op and per-client p50 columns
+after it, and a `min_ms` column after those (see
+below) and one
 column per operation type
 that ran or failed in any result
 (`set_ops,get_ops,incr_ops,del_ops`) carrying that op's
@@ -2018,7 +2029,15 @@ moved plots too; a client that completed nothing that
 second reads `n/a` (not 0.000), and a result built
 before per-client completion times were kept, or whose
 per-client latencies do not line up with them, reads
-`n/a` there.
+`n/a` there. After those, a `min_ms` column carries
+that second's overall min latency — the same value
+the JSON buckets carry under `min_ms` and the
+Markdown table's min column shows — so the fastest
+op plots apart from the typical op and the tail per
+second too; a second with no ops reads 0.000 there,
+like `mean_ms`/`max_ms`/`p99_ms`/`p95_ms`/`p50_ms`, and
+the column is appended after the per-client p50
+columns so existing positions do not move.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -3111,13 +3130,26 @@ make test
   not move; null/n/a for a client that completed nothing
   that second and for a result whose per-client
   latencies do not line up with its per-client times.
-  Next: overall per-second min latency (`min_ms` on each
-  bucket, a final `min (ms)` column in Markdown and a
-  final `min_ms` column in the CSV, appended so existing
-  positions do not move), mirroring the overall p50 —
-  0.0/0.000 in a second with no ops, like
-  mean/max/p99/p95/p50, so the fastest op in a second
-  reads apart from the typical op and the tail.
+  Done in 0.130.0: overall per-second min latency —
+  each JSON `time_series` bucket carries `min_ms` (that
+  second's fastest op from the same per-second samples
+  as its mean/max/p99/p95/p50, 0.0 in a second with no
+  ops, like mean/max/p99/p95/p50 — including error-only
+  seconds past the last successful op), a final
+  `min (ms)` column at the end of the Markdown table,
+  and a final `min_ms` column at the end of the CSV,
+  appended so existing positions do not move, so the
+  fastest op in a second reads apart from the typical
+  op and the tail.
+  Next: per-op per-second min latency (`min_ms_by_op`
+  on each bucket, per-op min columns after the overall
+  min in Markdown, and `set_min_ms`-style columns after
+  `min_ms` in the CSV, appended so existing positions
+  do not move), mirroring the per-op p50 — null/n/a
+  for an op that completed nothing that second and for
+  a result whose per-op latencies do not line up with
+  its per-op times, so which op's fastest latency
+  moved does not read as uniform speed.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -3786,7 +3818,12 @@ make test
   nothing that second and for a result built before
   per-client completion times were kept or whose
   per-client latencies do not line up with them. Done in
-  0.129.0.
+  0.129.0. Overall per-second min latency: `min_ms` on
+  each JSON `time_series` bucket (that second's fastest
+  op, 0.0 in a second with no ops, like
+  mean/max/p99/p95/p50), a final min column in the
+  Markdown latency-over-time table, and a final
+  `min_ms` column in the CSV. Done in 0.130.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both
