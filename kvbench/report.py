@@ -234,9 +234,9 @@ def _time_series_buckets(result):
     (client indices as strings), a ``p95_ms_by_op`` map, a
     ``p95_ms_by_client`` map (client indices as strings), a
     ``p50_ms_by_op`` map, a ``p50_ms_by_client`` map
-    (client indices as strings), a ``min_ms_by_op`` map and
-    a ``min_ms_by_client`` map (client indices as strings)
-    per bucket,
+    (client indices as strings), a ``min_ms_by_op`` map, a
+    ``min_ms_by_client`` map (client indices as strings) and
+    a ``spread_ms_by_op`` map per bucket,
     from the same recorded error completion times the CSV
     export's ``errors`` column uses, so the JSON
     ``time_series``, the Markdown latency-over-time table and
@@ -296,7 +296,10 @@ def _time_series_buckets(result):
     same samples; 0.0 in a second with no ops, like
     mean/max/p99/p95/p50/min) shows how far that second's
     floor and ceiling pulled apart, apart from a second
-    that merely shifted. A bucket built before spread was
+    that merely shifted, as do the per-op spreads, which
+    name which op's floor and ceiling pulled apart — each
+    is that op's max minus min that second. A bucket built
+    before spread was
     kept derives it from its max and min, which are the
     same samples.
     Errors landing
@@ -316,8 +319,8 @@ def _time_series_buckets(result):
     max split, the per-op p99 split, the per-client
     p99 split, the per-op p95 split, the per-client
     p95 split, the per-op p50 split, the per-client
-    p50 split, the per-op min split and the per-client
-    min split are judged
+    p50 split, the per-op min split, the per-client
+    min split and the per-op spread split are judged
     separately, so a result
     that
     kept some of those times but not others still shows the
@@ -343,6 +346,7 @@ def _time_series_buckets(result):
     per_client_p50 = result.per_client_p50_time_series
     per_op_min = result.per_op_min_time_series
     per_client_min = result.per_client_min_time_series
+    per_op_spread = result.per_op_spread_time_series
     n = len(series)
     if counts is not None:
         n = max(n, len(counts))
@@ -378,6 +382,8 @@ def _time_series_buckets(result):
         n = max(n, len(per_op_min))
     if per_client_min is not None:
         n = max(n, len(per_client_min))
+    if per_op_spread is not None:
+        n = max(n, len(per_op_spread))
     buckets = []
     for i in range(n):
         if i < len(series):
@@ -501,6 +507,14 @@ def _time_series_buckets(result):
             dict(per_client_min[i]["min_ms_by_client"])
             if per_client_min is not None
             and i < len(per_client_min) else None)
+        # An op absent from the map (it only ever failed, or
+        # another result named it) has no spread that second;
+        # readers render that n/a, like a recorded op that
+        # completed nothing, whose entry is None.
+        bucket["spread_ms_by_op"] = (
+            dict(per_op_spread[i]["spread_ms_by_op"])
+            if per_op_spread is not None
+            and i < len(per_op_spread) else None)
         # A bucket built before spread was kept still
         # carries that second's max and min from the same
         # samples, so its spread is exactly their
@@ -656,7 +670,10 @@ def _result_dict(result, top_n=5):
         # the overall min), and its overall per-second
         # latency spread under ``spread_ms`` (that second's
         # max minus min, 0.0 in a second with no ops, like
-        # mean/max/p99/p95/p50/min)
+        # mean/max/p99/p95/p50/min) and its per-operation
+        # latency spreads under ``spread_ms_by_op`` (that
+        # op's max minus min, null for an op that completed
+        # nothing that second)
         # — the
         # same
         # counts the
@@ -1033,6 +1050,15 @@ def render_csv(results):
     apart from one that merely shifted; a second with no
     ops reads 0.000 there, like
     ``mean_ms``/``max_ms``/``p99_ms``/``p95_ms``/``p50_ms``/``min_ms``.
+    After that, one column per op that ran or failed in
+    any result (``set_spread_ms``, ``get_spread_ms``, ...)
+    carries that op's latency spread (max minus min) in
+    the same second, so which op's floor and ceiling
+    pulled apart plots too; an op that completed nothing
+    that second reads ``n/a`` (not 0.000), and a result
+    built before per-op completion times were kept — or
+    whose per-op latencies do not line up with them —
+    reads ``n/a`` there.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
@@ -1065,7 +1091,8 @@ def render_csv(results):
                     ["min_ms"] +
                     [f"{op.lower()}_min_ms" for op in ops] +
                     [f"client_{c}_min_ms" for c in clients] +
-                    ["spread_ms"])
+                    ["spread_ms"] +
+                    [f"{op.lower()}_spread_ms" for op in ops])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -1162,6 +1189,11 @@ def render_csv(results):
                         if by_client_min is not None else None)
                     for c in clients]
             row.append(f"{bucket['spread_ms']:.3f}")
+            by_op_spread = bucket["spread_ms_by_op"]
+            row += [_fmt_latency_ms(
+                        by_op_spread.get(op)
+                        if by_op_spread is not None else None)
+                    for op in ops]
             writer.writerow(row)
     return buf.getvalue()
 
@@ -2893,7 +2925,16 @@ def _time_series_lines(result):
     with no ops reads 0.000 there, like
     Mean/Max/p99/p95/p50/min; appended after the
     per-client min columns so existing column positions
-    do not move.
+    do not move, and one column per op that ran or failed
+    follows it (``SET spread (ms)`` and so on), carrying
+    that op's latency spread in the second from the same
+    buckets, so which op's floor and ceiling pulled apart
+    does not read as uniform widening — each per-op spread
+    is that op's max minus min; an op that completed
+    nothing that second reads n/a there, not 0.000, as
+    does a result built before per-op completion times
+    were kept (or whose per-op latencies do not line up
+    with them).
     Seconds
     past
     the last successful op that hold only errors still get
@@ -2929,9 +2970,10 @@ def _time_series_lines(result):
         " min (ms) |" +
         "".join(f" {op} min (ms) |" for op in error_ops) +
         "".join(f" Client {c} min (ms) |" for c in clients) +
-        " spread (ms) |",
+        " spread (ms) |" +
+        "".join(f" {op} spread (ms) |" for op in error_ops),
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (8 * len(error_ops) + 8 * len(clients) + 5),
+        " ---: |" * (9 * len(error_ops) + 8 * len(clients) + 5),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -2950,6 +2992,7 @@ def _time_series_lines(result):
         by_client_p50 = bucket["p50_ms_by_client"]
         by_op_min = bucket["min_ms_by_op"]
         by_client_min = bucket["min_ms_by_client"]
+        by_op_spread = bucket["spread_ms_by_op"]
         lines.append(
             f"| {bucket['second']} | {bucket['ops']} | "
             f"{bucket['mean_ms']:.3f} | {bucket['max_ms']:.3f} | "
@@ -3037,7 +3080,12 @@ def _time_series_lines(result):
                     by_client_min.get(str(c))
                     if by_client_min is not None else None))
                 for c in clients) +
-            f" {bucket['spread_ms']:.3f} |"
+            f" {bucket['spread_ms']:.3f} |" +
+            "".join(
+                " {} |".format(_fmt_latency_ms(
+                    by_op_spread.get(op)
+                    if by_op_spread is not None else None))
+                for op in error_ops)
         )
     lines.append("")
     return lines
@@ -4172,7 +4220,16 @@ def render_markdown(results, workload, command_line, comparison=None,
         "ops, like Mean/Max/p99/p95/p50/min), the same "
         "value the buckets carry under `spread_ms`, so a "
         "second whose floor and ceiling pulled apart "
-        "reads apart from one that merely shifted.",
+        "reads apart from one that merely shifted, and "
+        "the per-op spread columns after that carry each "
+        "op's latency spread that second (n/a for an op "
+        "that completed nothing that second, and for a "
+        "result built before per-op completion times were "
+        "kept or whose per-op latencies do not line up "
+        "with them), the same spreads the buckets carry "
+        "under `spread_ms_by_op`, so which op's floor and "
+        "ceiling pulled apart does not read as uniform "
+        "widening.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",

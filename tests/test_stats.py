@@ -14,7 +14,7 @@ from kvbench.stats import error_time_series, histogram, percentile, \
     per_op_mean_time_series, per_op_min_time_series, \
     per_op_p50_time_series, \
     per_op_p95_time_series, per_op_p99_time_series, \
-    per_op_time_series, summarize, \
+    per_op_spread_time_series, per_op_time_series, summarize, \
     time_series
 
 
@@ -672,6 +672,70 @@ class TestPerOpMinTimeSeries(unittest.TestCase):
         self.assertEqual(len(series), 5)
         self.assertEqual(series[0]["min_ms_by_op"], {"DEL": None})
         self.assertEqual(series[4]["min_ms_by_op"], {"DEL": 2.0})
+
+
+class TestPerOpSpreadTimeSeries(unittest.TestCase):
+    def test_known_times_and_latencies(self):
+        # SETs in second 0: one 0.5 ms op, 49 at 1 ms, 49
+        # at 10 ms and one 100 ms outlier (spread 99.5);
+        # GETs in second 0: 100 at 10 ms (tight, spread
+        # 0.0 despite the high floor); a lone 4 ms SET in
+        # second 2 (spread 0.0). An op that completed
+        # nothing in a second reads None, not 0.0, and each
+        # per-op spread is that op's max minus its min.
+        times = {"SET": [0.1] * 100 + [2.3], "GET": [0.5] * 100}
+        latencies = {
+            "SET": [500_000] + [1_000_000] * 49
+                   + [10_000_000] * 49
+                   + [100_000_000, 4_000_000],
+            "GET": [10_000_000] * 100}
+        series = per_op_spread_time_series(times, latencies, 3)
+        self.assertEqual(
+            [b["spread_ms_by_op"] for b in series],
+            [{"SET": 99.5, "GET": 0.0},
+             {"SET": None, "GET": None},
+             {"SET": 0.0, "GET": None}])
+        maxima = per_op_max_time_series(times, latencies, 3)
+        minima = per_op_min_time_series(times, latencies, 3)
+        for bucket, max_bucket, min_bucket in zip(
+                series, maxima, minima):
+            for op, spread in bucket["spread_ms_by_op"].items():
+                if spread is not None:
+                    self.assertEqual(
+                        spread,
+                        max_bucket["max_ms_by_op"][op]
+                        - min_bucket["min_ms_by_op"][op])
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(
+            per_op_spread_time_series({}, {}, 2),
+            [{"second": 0, "spread_ms_by_op": {}},
+             {"second": 1, "spread_ms_by_op": {}}])
+        self.assertEqual(per_op_spread_time_series({}, {}, 0), [])
+        self.assertEqual(
+            per_op_spread_time_series({"SET": []}, {}, 1),
+            [{"second": 0, "spread_ms_by_op": {"SET": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        self.assertIsNone(per_op_spread_time_series(
+            None, {"SET": [1_000_000]}, 3))
+        self.assertIsNone(per_op_spread_time_series(
+            {"SET": [0.1]}, None, 3))
+        for latencies in ({}, {"SET": []},
+                          {"SET": [1_000_000, 2_000_000]},
+                          {"SET": [1_000_000], "GET": [1_000_000]},
+                          {"SET": [-1]}, {"BOGUS": [1]}):
+            self.assertIsNone(per_op_spread_time_series(
+                {"SET": [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_op_spread_time_series(
+            {"DEL": [4.1]}, {"DEL": [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["spread_ms_by_op"],
+                         {"DEL": None})
+        self.assertEqual(series[4]["spread_ms_by_op"],
+                         {"DEL": 0.0})
 
 
 class TestErrorTimeSeries(unittest.TestCase):
