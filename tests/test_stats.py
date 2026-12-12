@@ -3,7 +3,8 @@
 import unittest
 
 from kvbench.stats import error_time_series, histogram, percentile, \
-    per_client_error_time_series, per_client_time_series, \
+    per_client_error_time_series, \
+    per_client_mean_time_series, per_client_time_series, \
     per_op_error_time_series, per_op_mean_time_series, \
     per_op_time_series, summarize, \
     time_series
@@ -412,6 +413,100 @@ class TestPerClientTimeSeries(unittest.TestCase):
                     {True: [0.1]}):
             self.assertIsNone(
                 per_client_time_series(bad, 2), bad)
+
+
+class TestPerClientMeanTimeSeries(unittest.TestCase):
+    def test_known_times_and_latencies(self):
+        # Client 0: 1 ms and 3 ms in second 0 (mean 2.0), 4 ms
+        # in second 2; client 1 only in second 0. A client that
+        # completed nothing in a second reads None, not 0.0
+        # (keys as strings for JSON), and weighting each mean
+        # by its op count reproduces the overall per-second
+        # mean.
+        series = per_client_mean_time_series(
+            {0: [0.2, 0.9, 2.3], 1: [0.5]},
+            {0: [1_000_000, 3_000_000, 4_000_000],
+             1: [2_000_000]}, 3)
+        self.assertEqual(
+            [b["mean_ms_by_client"] for b in series],
+            [{"0": 2.0, "1": 2.0},
+             {"0": None, "1": None},
+             {"0": 4.0, "1": None}])
+        counts = per_client_time_series(
+            {0: [0.2, 0.9, 2.3], 1: [0.5]}, 3)
+        overall = time_series(
+            [1_000_000, 2_000_000, 3_000_000, 4_000_000],
+            [0.2, 0.5, 0.9, 2.3])
+        for bucket, count_bucket, overall_bucket in zip(
+                series, counts, overall):
+            if overall_bucket["ops"]:
+                weighted = sum(
+                    bucket["mean_ms_by_client"][c]
+                    * count_bucket["ops_by_client"][c]
+                    for c in count_bucket["ops_by_client"]
+                    if count_bucket["ops_by_client"][c])
+                self.assertAlmostEqual(
+                    weighted / overall_bucket["ops"],
+                    overall_bucket["mean_ms"])
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(
+            per_client_mean_time_series({}, {}, 2),
+            [{"second": 0, "mean_ms_by_client": {}},
+             {"second": 1, "mean_ms_by_client": {}}])
+        self.assertEqual(per_client_mean_time_series({}, {}, 0),
+                         [])
+        # A client recorded with no completions (every attempt
+        # failed) has no mean, with or without an empty
+        # latencies list.
+        self.assertEqual(
+            per_client_mean_time_series({0: []}, {}, 1),
+            [{"second": 0, "mean_ms_by_client": {"0": None}}])
+        self.assertEqual(
+            per_client_mean_time_series({0: []}, {0: []}, 1),
+            [{"second": 0, "mean_ms_by_client": {"0": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        # None = built before completion times were kept by
+        # client.
+        self.assertIsNone(per_client_mean_time_series(
+            None, {0: [1_000_000]}, 3))
+        self.assertIsNone(per_client_mean_time_series(
+            {0: [0.1]}, None, 3))
+        # Latencies that do not line up with the times: missing,
+        # short, long, or samples for a client with no times.
+        for latencies in ({}, {0: []},
+                          {0: [1_000_000, 2_000_000]},
+                          {0: [1_000_000], 1: [1_000_000]}):
+            self.assertIsNone(per_client_mean_time_series(
+                {0: [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_client_mean_time_series(
+            {1: [4.1]}, {1: [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["mean_ms_by_client"],
+                         {"1": None})
+        self.assertEqual(series[4]["mean_ms_by_client"],
+                         {"1": 2.0})
+
+    def test_unusable_reads_none(self):
+        for times, latencies in (
+                ("soon", {}), ({0: "soon"}, {0: [1]}),
+                ({0: [0.1, "x"]}, {0: [1, 2]}),
+                ({0: [float("nan")]}, {0: [1]}),
+                ({0: [True]}, {0: [1]}),
+                ({-1: [0.1]}, {-1: [1]}),
+                ({"0": [0.1]}, {"0": [1]}),
+                ({True: [0.1]}, {True: [1]}),
+                ({0: [0.1]}, {0: ["x"]}),
+                ({0: [0.1]}, {0: [float("inf")]}),
+                ({0: [0.1]}, {0: [-1]}),
+                ({0: [0.1]}, {0: [True]}),
+                ({0: [0.1]}, {-1: [1]})):
+            self.assertIsNone(
+                per_client_mean_time_series(times, latencies, 2),
+                (times, latencies))
 
 
 if __name__ == "__main__":

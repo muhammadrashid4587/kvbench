@@ -548,6 +548,33 @@ class TestDictBaseline(unittest.TestCase):
                     in count_bucket["ops_by_op"].items() if count)
                 self.assertAlmostEqual(
                     weighted / bucket["ops"], bucket["mean_ms"])
+        # The per-client per-second means line up the same way:
+        # weighting each client's mean by its count that second
+        # reproduces the overall mean, and a client that
+        # completed nothing that second has no mean.
+        per_client = result.per_client_time_series
+        per_client_mean = result.per_client_mean_time_series
+        self.assertEqual(len(per_client_mean),
+                         len(result.time_series))
+        for bucket, count_bucket, mean_bucket in zip(
+                result.time_series, per_client, per_client_mean):
+            self.assertEqual(
+                set(mean_bucket["mean_ms_by_client"]),
+                set(count_bucket["ops_by_client"]))
+            for client, count in \
+                    count_bucket["ops_by_client"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        mean_bucket["mean_ms_by_client"][client])
+            if bucket["ops"]:
+                weighted = sum(
+                    mean_bucket["mean_ms_by_client"][client]
+                    * count
+                    for client, count
+                    in count_bucket["ops_by_client"].items()
+                    if count)
+                self.assertAlmostEqual(
+                    weighted / bucket["ops"], bucket["mean_ms"])
 
     def test_per_op_time_series_read_only_mix(self):
         # A read-only mix records GET times only: no SET column data.

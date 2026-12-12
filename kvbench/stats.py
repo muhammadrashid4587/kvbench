@@ -612,6 +612,86 @@ def per_client_time_series(times_by_client, n_seconds):
         times_by_client, n_seconds, "ops_by_client")
 
 
+def per_client_mean_time_series(times_by_client,
+                                latencies_by_client, n_seconds):
+    """Per-second mean latency (ms) per client (worker thread).
+
+    ``times_by_client`` maps a client index (0, 1, ...) to its
+    successful completion times (seconds since the run started)
+    and ``latencies_by_client`` maps the same client to its
+    latencies in ns, parallel to those times — the same samples
+    :func:`per_client_time_series` counts, averaged instead of
+    counted, like :func:`per_op_mean_time_series` averages the
+    per-op samples. Returns a list of ``{"second": int,
+    "mean_ms_by_client": {client: mean_ms or None}}`` dicts, one
+    per second from 0 through at least ``n_seconds - 1``,
+    extended past it when a recorded completion lands there, so
+    the means line up with the overall series and the per-client
+    counts by index: weighting each client's mean by its
+    ``ops_by_client`` count reproduces the bucket's overall
+    ``mean_ms``. Client keys are strings (``"0"``, ``"1"``) so
+    the buckets serialize to JSON unchanged. Every client in
+    ``times_by_client`` carries an entry in every bucket —
+    ``None`` in a second where it completed nothing, since a
+    mean over no ops is undefined, not 0.000. An empty mapping
+    is a recorded run with no successful ops and reads an empty
+    map per second. ``None`` — a result built before completion
+    times were kept by client, or whose per-client latencies do
+    not line up with its per-client times (a missing/short/long
+    list, samples for a client with no times, or unusable
+    hand-made values) — returns ``None``: the per-client means
+    are unknown (n/a), not fabricated.
+    """
+    if not isinstance(times_by_client, dict) \
+            or not isinstance(latencies_by_client, dict):
+        return None
+    import math
+
+    def _client(client):
+        return not isinstance(client, bool) \
+            and isinstance(client, int) and client >= 0
+
+    def _numbers(values):
+        return isinstance(values, (list, tuple)) and all(
+            not isinstance(v, bool)
+            and isinstance(v, (int, float)) and math.isfinite(v)
+            for v in values)
+
+    # Latencies for a client with no completion times cannot be
+    # placed in a second; that is misalignment, not a mean.
+    for client, samples in latencies_by_client.items():
+        if not _client(client) or not _numbers(samples) \
+                or any(v < 0 for v in samples) \
+                or (samples and client not in times_by_client):
+            return None
+    totals = {}   # client -> {second: total ns}
+    counts = {}   # client -> {second: ops}
+    n = max(0, n_seconds)
+    for client, times in times_by_client.items():
+        if not _client(client) or not _numbers(times):
+            return None
+        samples = latencies_by_client.get(client, [])
+        if len(samples) != len(times):
+            return None
+        totals[client] = {}
+        counts[client] = {}
+        for t, latency_ns in zip(times, samples):
+            second = max(0, int(t))
+            totals[client][second] = \
+                totals[client].get(second, 0) + latency_ns
+            counts[client][second] = \
+                counts[client].get(second, 0) + 1
+            n = max(n, second + 1)
+    return [
+        {"second": s,
+         "mean_ms_by_client": {
+             str(c): (totals[c][s] / counts[c][s] / 1_000_000
+                      if counts[c].get(s) else None)
+             for c in sorted(totals)}}
+        for s in range(n)
+    ]
+
+
 def _per_client_time_series(times_by_client, n_seconds, key):
     """Shared bucketing for the per-client op/error series."""
     if not isinstance(times_by_client, dict):
