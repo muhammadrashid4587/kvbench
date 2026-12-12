@@ -101,17 +101,17 @@ class TestTimeSeries(unittest.TestCase):
                          {"second": 0, "ops": 2, "mean_ms": 1.5,
                           "max_ms": 2.0, "p99_ms": 2.0,
                           "p95_ms": 2.0, "p50_ms": 1.0,
-                          "min_ms": 1.0})
+                          "min_ms": 1.0, "spread_ms": 1.0})
         self.assertEqual(series[1],
                          {"second": 1, "ops": 0, "mean_ms": 0.0,
                           "max_ms": 0.0, "p99_ms": 0.0,
                           "p95_ms": 0.0, "p50_ms": 0.0,
-                          "min_ms": 0.0})
+                          "min_ms": 0.0, "spread_ms": 0.0})
         self.assertEqual(series[2],
                          {"second": 2, "ops": 1, "mean_ms": 4.0,
                           "max_ms": 4.0, "p99_ms": 4.0,
                           "p95_ms": 4.0, "p50_ms": 4.0,
-                          "min_ms": 4.0})
+                          "min_ms": 4.0, "spread_ms": 0.0})
 
     def test_p99_distinguishes_outlier_from_broadly_slow(self):
         # Second 0: 99 ops at 1 ms and one 100 ms outlier —
@@ -192,6 +192,27 @@ class TestTimeSeries(unittest.TestCase):
             if bucket["ops"]:
                 self.assertLessEqual(bucket["min_ms"],
                                      bucket["p50_ms"])
+
+    def test_spread_max_minus_min_per_second(self):
+        # Second 0: one 0.5 ms op, 49 at 1 ms, 49 at
+        # 10 ms and one 100 ms outlier — spread is max
+        # minus min (99.5 ms), so floor and ceiling pulled
+        # apart reads apart from a shifted second. Second 2
+        # is broadly slow: 100 ops at 10 ms, so spread is
+        # 0.0 despite the high min/p50/max. The empty
+        # second 1 reads spread 0.0, like
+        # mean/max/p99/p95/p50/min.
+        series = time_series(
+            [500_000] + [1_000_000] * 49 + [10_000_000] * 49
+            + [100_000_000] + [10_000_000] * 100,
+            [0.1] * 100 + [2.1] * 100)
+        self.assertEqual([b["spread_ms"] for b in series],
+                         [99.5, 0.0, 0.0])
+        for bucket in series:
+            self.assertEqual(
+                bucket["spread_ms"],
+                bucket["max_ms"] - bucket["min_ms"]
+                if bucket["ops"] else 0.0)
 
     def test_empty(self):
         self.assertEqual(time_series([], []), [])
