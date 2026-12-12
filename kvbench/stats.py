@@ -362,25 +362,25 @@ def per_op_time_series(times_by_op, n_seconds):
     """Per-second op counts per operation type.
 
     ``times_by_op`` maps an op name ("SET", "GET", "INCR", "DEL") to
-    its completion times in seconds since the run started — the same
-    times :func:`time_series` buckets overall. Returns a list of
-    ``{"second": int, "ops_by_op": {op: count}}`` dicts, one per
-    second from 0 through ``n_seconds - 1``, so the counts line up
-    with the overall series by index. Ops that ran no op in a second
-    count 0 there; an op with no times at all is left out of every
-    bucket's map.
+    its successful completion times in seconds since the run
+    started — the same times :func:`time_series` buckets overall,
+    split by operation like :func:`per_op_error_time_series` splits
+    the failures. Returns a list of ``{"second": int, "ops_by_op":
+    {op: count}}`` dicts, one per second from 0 through at least
+    ``n_seconds - 1``, extended past it when a recorded completion
+    lands there, so the counts line up with the overall series by
+    index and sum to its ``ops`` per second. Every op in the
+    mapping carries a count in every bucket (0 in a second where
+    it completed nothing — a stalled op, or one whose attempts all
+    failed), so a recorded op reads a real 0; an empty mapping is
+    a recorded run with no successful ops and reads an empty map
+    per second. ``None`` — a result built before completion times
+    were kept by op — returns ``None``: the per-op counts are
+    unknown (n/a), not fabricated 0s. A hand-made value that is
+    not a mapping of known ops to lists/tuples of finite numbers
+    likewise returns ``None`` rather than a partial count.
     """
-    buckets = [{"second": s, "ops_by_op": {}}
-               for s in range(max(0, n_seconds))]
-    for op, times in times_by_op.items():
-        if not times:
-            continue
-        for t in times:
-            second = max(0, int(t))
-            if second < len(buckets):
-                by_op = buckets[second]["ops_by_op"]
-                by_op[op] = by_op.get(op, 0) + 1
-    return buckets
+    return _per_op_time_series(times_by_op, n_seconds, "ops_by_op")
 
 
 def error_time_series(error_times_s, n_seconds):
@@ -443,12 +443,18 @@ def per_op_error_time_series(error_times_by_op, n_seconds):
     finite numbers likewise returns ``None`` rather than a
     partial count.
     """
-    if not isinstance(error_times_by_op, dict):
+    return _per_op_time_series(
+        error_times_by_op, n_seconds, "errors_by_op")
+
+
+def _per_op_time_series(times_by_op, n_seconds, key):
+    """Shared bucketing for the per-op op/error series."""
+    if not isinstance(times_by_op, dict):
         return None
     import math
 
     seconds_by_op = {}
-    for op, times in error_times_by_op.items():
+    for op, times in times_by_op.items():
         if op not in ("SET", "GET", "INCR", "DEL") \
                 or not isinstance(times, (list, tuple)):
             return None
@@ -465,13 +471,12 @@ def per_op_error_time_series(error_times_by_op, n_seconds):
         if seconds:
             n = max(n, max(seconds) + 1)
     buckets = [
-        {"second": s,
-         "errors_by_op": {op: 0 for op in seconds_by_op}}
+        {"second": s, key: {op: 0 for op in seconds_by_op}}
         for s in range(n)
     ]
     for op, seconds in seconds_by_op.items():
         for second in seconds:
-            buckets[second]["errors_by_op"][op] += 1
+            buckets[second][key][op] += 1
     return buckets
 
 

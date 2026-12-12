@@ -401,6 +401,18 @@ class TestDictBaseline(unittest.TestCase):
             [sum(b["ops_by_client"].values())
              for b in result.per_client_time_series],
             [b["ops"] for b in result.time_series])
+        # Successful completion times split by op too: SETs all
+        # failed, so only the ops that completed are named, and
+        # the per-op per-second counts sum to the overall series.
+        self.assertNotIn("SET", result.times_by_op)
+        self.assertEqual(
+            sum(len(times)
+                for times in result.times_by_op.values()),
+            len(result.latencies_ns))
+        self.assertEqual(
+            [sum(b["ops_by_op"].values())
+             for b in result.per_op_time_series],
+            [b["ops"] for b in result.time_series])
         clean = run_workload(DictClient, workload, "baseline (dict)")
         self.assertEqual(clean.errors, 0)
         self.assertEqual(clean.error_times_s, [])
@@ -456,6 +468,14 @@ class TestDictBaseline(unittest.TestCase):
             [b["ops_by_client"]
              for b in result.per_client_time_series],
             [{"0": 0, "1": 0}] * len(result.error_time_series))
+        # By op too: an empty map (recorded, a real 0 for every
+        # op that failed), not None (unknown), sized to the
+        # failure seconds.
+        self.assertEqual(result.times_by_op, {})
+        self.assertEqual(
+            [b["ops_by_op"]
+             for b in result.per_op_time_series],
+            [{}] * len(result.error_time_series))
 
     def test_client_factory_failure_surfaces(self):
         # A client that cannot connect used to die silently inside the

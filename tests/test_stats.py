@@ -107,24 +107,49 @@ class TestTimeSeries(unittest.TestCase):
 
 class TestPerOpTimeSeries(unittest.TestCase):
     def test_known_times(self):
-        # SETs in seconds 0 and 2, GETs in second 0 only: second 1
-        # is empty for both, and an op that never ran is left out.
+        # SETs in seconds 0 and 2, GETs in second 0 only: every
+        # op carries a count in every bucket (a real 0 where it
+        # completed nothing — the stall second 1 for both), and
+        # the per-op counts sum to the overall per-second ops.
         series = per_op_time_series(
             {"SET": [0.2, 0.9, 2.3], "GET": [0.5]}, 3)
-        self.assertEqual(len(series), 3)
-        self.assertEqual(series[0],
-                         {"second": 0, "ops_by_op": {"SET": 2, "GET": 1}})
-        self.assertEqual(series[1],
-                         {"second": 1, "ops_by_op": {}})
-        self.assertEqual(series[2],
-                         {"second": 2, "ops_by_op": {"SET": 1}})
+        self.assertEqual(
+            [b["ops_by_op"] for b in series],
+            [{"SET": 2, "GET": 1}, {"SET": 0, "GET": 0},
+             {"SET": 1, "GET": 0}])
+        self.assertEqual(
+            [sum(b["ops_by_op"].values()) for b in series],
+            [b["ops"] for b in time_series(
+                [1, 1, 1, 1], [0.2, 0.5, 0.9, 2.3])])
 
-    def test_empty(self):
+    def test_recorded_no_ops_reads_empty_or_zero(self):
         self.assertEqual(per_op_time_series({}, 2),
                          [{"second": 0, "ops_by_op": {}},
                           {"second": 1, "ops_by_op": {}}])
+        self.assertEqual(per_op_time_series({}, 0), [])
+        # An op recorded with no completions (every attempt
+        # failed) reads a real 0.
         self.assertEqual(per_op_time_series({"SET": []}, 1),
-                         [{"second": 0, "ops_by_op": {}}])
+                         [{"second": 0, "ops_by_op": {"SET": 0}}])
+
+    def test_unknown_reads_none_not_zero(self):
+        # None = built before completion times were kept by op.
+        self.assertIsNone(per_op_time_series(None, 3))
+
+    def test_extends_past_given_seconds(self):
+        series = per_op_time_series({"DEL": [4.1]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[4]["ops_by_op"], {"DEL": 1})
+        self.assertEqual(
+            per_op_time_series({"DEL": [0.1]}, 0),
+            [{"second": 0, "ops_by_op": {"DEL": 1}}])
+
+    def test_unusable_reads_none(self):
+        for bad in ("soon", 3, [0.1], {"SET": "soon"},
+                    {"SET": [0.1, "x"]}, {"SET": [float("nan")]},
+                    {"SET": [True]}, {"BOGUS": [0.1]},
+                    {1: [0.1]}):
+            self.assertIsNone(per_op_time_series(bad, 2), bad)
 
 
 class TestErrorTimeSeries(unittest.TestCase):

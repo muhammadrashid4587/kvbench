@@ -271,7 +271,13 @@ class BenchmarkResult:
     # "INCR", "DEL"). Parallel to latencies_by_op: one entry per
     # successful op of that type, in the same order as that op's
     # latencies, so the per-second series can be split by op.
-    times_by_op: dict = field(default_factory=dict)
+    # ``None`` (the default) means the result was built before
+    # completion times were kept by op: the per-op per-second op
+    # counts are unknown and read n/a, not 0. A run recorded since
+    # then carries a dict — empty when nothing succeeded (every
+    # attempt failed), which reads a real 0 for every op that ran
+    # or failed.
+    times_by_op: dict = None
     # Per-op latencies (ns), keyed by op name ("SET", "GET", "INCR",
     # "DEL").
     # Each list holds the same amortized per-op latencies as
@@ -584,18 +590,27 @@ class BenchmarkResult:
 
     @property
     def per_op_time_series(self):
-        """Per-second op counts per operation type.
+        """Per-second successful-op counts per operation type.
 
         One ``{"second", "ops_by_op"}`` dict per second of the
         overall series, so the counts line up with
-        :attr:`time_series` by index. Results built without per-op
-        completion times (e.g. older callers) have no series rather
-        than an error.
+        :attr:`time_series` by index and sum to its ``ops`` per
+        second. ``None`` when this result carries no per-op
+        completion times — built before they were kept, or
+        hand-made unusable — so readers show n/a instead of
+        fabricated 0s; a recorded op that completed nothing reads
+        0 in every second, including error-only seconds past the
+        last successful op (and every second of an all-failure
+        run), so the series is sized to the error-extended bucket
+        count, not just the successful seconds.
         """
-        if not self.times_s or not self.times_by_op:
-            return []
-        return per_op_time_series(self.times_by_op,
-                                  len(self.time_series))
+        n = len(self.time_series)
+        for series in (self.error_time_series,
+                       self.per_op_error_time_series,
+                       self.per_client_error_time_series):
+            if series is not None:
+                n = max(n, len(series))
+        return per_op_time_series(self.times_by_op, n)
 
     @property
     def error_time_series(self):
