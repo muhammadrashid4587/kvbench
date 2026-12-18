@@ -1492,6 +1492,45 @@ def per_client_p75_time_series(times_by_client,
         "p75_ms_by_client")
 
 
+def per_client_p25_time_series(times_by_client,
+                               latencies_by_client, n_seconds):
+    """Per-second p25 latency (ms) per client (worker thread).
+
+    ``times_by_client`` maps a client index (0, 1, ...) to its
+    successful completion times (seconds since the run started)
+    and ``latencies_by_client`` maps the same client to its
+    latencies in ns, parallel to those times — the same samples
+    :func:`per_client_p75_time_series` takes the 75th
+    percentile of, taking each client's nearest-rank 25th
+    percentile in the second instead (like the overall
+    per-second ``p25_ms`` and the per-op ``p25_ms_by_op``).
+    Returns a list of ``{"second": int,
+    "p25_ms_by_client": {client: p25_ms or None}}`` dicts, one
+    per second from 0 through at least ``n_seconds - 1``,
+    extended past it when a recorded completion lands there,
+    so the p25s line up with the overall series and the
+    per-client counts by index: a second where one client's
+    shape between the min and the p50 moved while another
+    stayed put no longer reads as uniform, and each client's
+    p25 sits between its min and its p50 that second. Client
+    keys are strings (``"0"``, ``"1"``) so the buckets
+    serialize to JSON unchanged. Every client in
+    ``times_by_client`` carries an entry in every bucket —
+    ``None`` in a second where it completed nothing, since a
+    p25 over no ops is undefined, not 0.000. An empty mapping
+    is a recorded run with no successful ops and reads an
+    empty map per second. ``None`` — a result built before
+    completion times were kept by client, or whose per-client
+    latencies do not line up with its per-client times (a
+    missing/short/long list, samples for a client with no
+    times, or unusable hand-made values) — returns ``None``:
+    the per-client p25s are unknown (n/a), not fabricated.
+    """
+    return _per_client_latency_time_series(
+        times_by_client, latencies_by_client, n_seconds,
+        "p25_ms_by_client")
+
+
 def _per_client_latency_time_series(times_by_client,
                                     latencies_by_client,
                                     n_seconds, key):
@@ -1501,8 +1540,8 @@ def _per_client_latency_time_series(times_by_client,
     ``"max_ms_by_client"``, ``"p99_ms_by_client"``,
     ``"p95_ms_by_client"``, ``"p50_ms_by_client"``,
     ``"min_ms_by_client"``, ``"spread_ms_by_client"``,
-    ``"stddev_ms_by_client"``, ``"p90_ms_by_client"`` or
-    ``"p75_ms_by_client"``; the
+    ``"stddev_ms_by_client"``, ``"p90_ms_by_client"``,
+    ``"p75_ms_by_client"`` or ``"p25_ms_by_client"``; the
     validation is identical
     either way, so the splits are known or unknown
     together.
@@ -1563,10 +1602,11 @@ def _per_client_latency_time_series(times_by_client,
             n = max(n, second + 1)
     if key in ("p99_ms_by_client", "p95_ms_by_client",
                "p50_ms_by_client", "p90_ms_by_client",
-               "p75_ms_by_client"):
+               "p75_ms_by_client", "p25_ms_by_client"):
         pct = {"p99_ms_by_client": 99, "p95_ms_by_client": 95,
                "p50_ms_by_client": 50, "p90_ms_by_client": 90,
-               "p75_ms_by_client": 75}[key]
+               "p75_ms_by_client": 75,
+               "p25_ms_by_client": 25}[key]
         return [
             {"second": s,
              key: {

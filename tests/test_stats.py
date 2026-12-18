@@ -7,6 +7,7 @@ from kvbench.stats import error_time_series, histogram, percentile, \
     per_client_max_time_series, \
     per_client_mean_time_series, per_client_min_time_series, \
     per_client_p50_time_series, \
+    per_client_p25_time_series, \
     per_client_p75_time_series, \
     per_client_p90_time_series, \
     per_client_p95_time_series, \
@@ -2017,6 +2018,74 @@ class TestPerClientP75TimeSeries(unittest.TestCase):
         self.assertEqual(series[0]["p75_ms_by_client"],
                          {"1": None})
         self.assertEqual(series[4]["p75_ms_by_client"],
+                         {"1": 2.0})
+
+
+class TestPerClientP25TimeSeries(unittest.TestCase):
+    def test_p25_per_client_per_second(self):
+        # Client 0 in second 0: 10 at 1 ms, 20 at 5 ms and
+        # 70 at 10 ms (nearest-rank min 1.0, p25 5.0, p50
+        # 10.0); client 1 in second 0: 100 at 2 ms (p25
+        # 2.0); a lone 4 ms client-0 op in second 2 (p25
+        # 4.0). A client that completed nothing in a second
+        # reads None, not 0.0 (keys as strings for JSON),
+        # and each per-client p25 sits between that
+        # client's min and p50.
+        times = {0: [0.1] * 100 + [2.3], 1: [0.5] * 100}
+        latencies = {
+            0: [1_000_000] * 10 + [5_000_000] * 20
+               + [10_000_000] * 70 + [4_000_000],
+            1: [2_000_000] * 100}
+        series = per_client_p25_time_series(times, latencies, 3)
+        self.assertEqual(series[0]["p25_ms_by_client"],
+                         {"0": 5.0, "1": 2.0})
+        self.assertEqual(series[1]["p25_ms_by_client"],
+                         {"0": None, "1": None})
+        self.assertEqual(series[2]["p25_ms_by_client"],
+                         {"0": 4.0, "1": None})
+        mins = per_client_min_time_series(times, latencies, 3)
+        p50s = per_client_p50_time_series(times, latencies, 3)
+        for bucket, min_bucket, p50_bucket in zip(
+                series, mins, p50s):
+            for client, p25 in \
+                    bucket["p25_ms_by_client"].items():
+                if p25 is not None:
+                    self.assertLessEqual(
+                        min_bucket["min_ms_by_client"][client],
+                        p25)
+                    self.assertLessEqual(
+                        p25,
+                        p50_bucket["p50_ms_by_client"][client])
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(
+            per_client_p25_time_series({}, {}, 2),
+            [{"second": 0, "p25_ms_by_client": {}},
+             {"second": 1, "p25_ms_by_client": {}}])
+        self.assertEqual(per_client_p25_time_series({}, {}, 0), [])
+        self.assertEqual(
+            per_client_p25_time_series({0: []}, {}, 1),
+            [{"second": 0, "p25_ms_by_client": {"0": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        self.assertIsNone(per_client_p25_time_series(
+            None, {0: [1_000_000]}, 3))
+        self.assertIsNone(per_client_p25_time_series(
+            {0: [0.1]}, None, 3))
+        for latencies in ({}, {0: []},
+                          {0: [1_000_000, 2_000_000]},
+                          {0: [1_000_000], 1: [1_000_000]},
+                          {0: [-1]}, {-1: [1]}):
+            self.assertIsNone(per_client_p25_time_series(
+                {0: [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_client_p25_time_series(
+            {1: [4.1]}, {1: [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["p25_ms_by_client"],
+                         {"1": None})
+        self.assertEqual(series[4]["p25_ms_by_client"],
                          {"1": 2.0})
 
 
