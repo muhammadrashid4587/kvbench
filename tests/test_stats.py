@@ -106,19 +106,22 @@ class TestTimeSeries(unittest.TestCase):
                           "max_ms": 2.0, "p99_ms": 2.0,
                           "p95_ms": 2.0, "p50_ms": 1.0,
                           "min_ms": 1.0, "spread_ms": 1.0,
-                          "stddev_ms": 0.5, "p90_ms": 2.0})
+                          "stddev_ms": 0.5, "p90_ms": 2.0,
+                          "p75_ms": 2.0})
         self.assertEqual(series[1],
                          {"second": 1, "ops": 0, "mean_ms": 0.0,
                           "max_ms": 0.0, "p99_ms": 0.0,
                           "p95_ms": 0.0, "p50_ms": 0.0,
                           "min_ms": 0.0, "spread_ms": 0.0,
-                          "stddev_ms": 0.0, "p90_ms": 0.0})
+                          "stddev_ms": 0.0, "p90_ms": 0.0,
+                          "p75_ms": 0.0})
         self.assertEqual(series[2],
                          {"second": 2, "ops": 1, "mean_ms": 4.0,
                           "max_ms": 4.0, "p99_ms": 4.0,
                           "p95_ms": 4.0, "p50_ms": 4.0,
                           "min_ms": 4.0, "spread_ms": 0.0,
-                          "stddev_ms": 0.0, "p90_ms": 4.0})
+                          "stddev_ms": 0.0, "p90_ms": 4.0,
+                          "p75_ms": 4.0})
 
     def test_p99_distinguishes_outlier_from_broadly_slow(self):
         # Second 0: 99 ops at 1 ms and one 100 ms outlier —
@@ -270,6 +273,33 @@ class TestTimeSeries(unittest.TestCase):
                                  bucket["p90_ms"])
             self.assertLessEqual(bucket["p90_ms"],
                                  bucket["p95_ms"])
+
+    def test_p75_shape_between_p50_and_p90(self):
+        # Second 0: 60 ops at 1 ms, 20 at 5 ms, 10 at
+        # 10 ms and 10 at 20 ms — nearest-rank p50 is
+        # 1 ms, p75 is the 75th of 100 samples (5 ms),
+        # p90 is 10 ms and p95 is 20 ms, so the shape
+        # between the typical op and the p90 reads per
+        # second too. Second 2 is broadly slow: 100 ops
+        # at 10 ms, so p50, p75 and p90 agree. The empty
+        # second 1 reads p75 0.0, like
+        # mean/max/p99/p95/p50/min/spread/stddev/p90.
+        series = time_series(
+            [1_000_000] * 60 + [5_000_000] * 20
+            + [10_000_000] * 10 + [20_000_000] * 10
+            + [10_000_000] * 100,
+            [0.1] * 100 + [2.1] * 100)
+        self.assertEqual([b["p75_ms"] for b in series],
+                         [5.0, 0.0, 10.0])
+        self.assertEqual([b["p50_ms"] for b in series],
+                         [1.0, 0.0, 10.0])
+        self.assertEqual([b["p90_ms"] for b in series],
+                         [10.0, 0.0, 10.0])
+        for bucket in series:
+            self.assertLessEqual(bucket["p50_ms"],
+                                 bucket["p75_ms"])
+            self.assertLessEqual(bucket["p75_ms"],
+                                 bucket["p90_ms"])
 
     def test_empty(self):
         self.assertEqual(time_series([], []), [])
