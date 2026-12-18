@@ -335,7 +335,7 @@ def time_series(latencies_ns, times_s):
     "p99_ms": float, "p95_ms": float, "p50_ms": float,
     "min_ms": float, "spread_ms": float,
     "stddev_ms": float, "p90_ms": float,
-    "p75_ms": float}``
+    "p75_ms": float, "p25_ms": float}``
     dicts, one per second from 0 through the last second
     that holds a sample. The p99, p95 and p50 are that
     second's nearest-rank 99th, 95th and 50th percentiles,
@@ -356,9 +356,11 @@ def time_series(latencies_ns, times_s):
     the p50 and the p95 reads per second too; ``p75_ms``
     is that second's nearest-rank 75th percentile, so
     the shape between the p50 and the p90 reads per
-    second too.
+    second too; ``p25_ms`` is that second's nearest-rank
+    25th percentile, so the shape between the min and
+    the p50 reads per second too.
     Seconds with no ops are kept
-    (ops 0, mean/max/p99/p95/p50/min/spread/stddev/p90/p75 0.0):
+    (ops 0, mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25 0.0):
     a stall shows up as an
     empty second
     instead of disappearing from the series.
@@ -372,7 +374,8 @@ def time_series(latencies_ns, times_s):
                 "max_ms": 0.0, "p99_ms": 0.0, "p95_ms": 0.0,
                 "p50_ms": 0.0, "min_ms": 0.0,
                 "spread_ms": 0.0, "stddev_ms": 0.0,
-                "p90_ms": 0.0, "p75_ms": 0.0}
+                "p90_ms": 0.0, "p75_ms": 0.0,
+                "p25_ms": 0.0}
                for s in range(last_second + 1)]
     totals_ns = [0] * (last_second + 1)
     samples_ns = [[] for _ in range(last_second + 1)]
@@ -408,6 +411,8 @@ def time_series(latencies_ns, times_s):
             bucket["p90_ms"] = (percentile(ordered, 90)
                                 / 1_000_000)
             bucket["p75_ms"] = (percentile(ordered, 75)
+                                / 1_000_000)
+            bucket["p25_ms"] = (percentile(ordered, 25)
                                 / 1_000_000)
     return buckets
 
@@ -795,7 +800,7 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
 
     # Latencies for an op with no completion times cannot be
     # placed in a second; that is misalignment, not a
-    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75.
+    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25.
     for op, samples in latencies_by_op.items():
         if op not in ("SET", "GET", "INCR", "DEL") \
                 or not _numbers(samples) \
@@ -1484,7 +1489,7 @@ def _per_client_latency_time_series(times_by_client,
 
     # Latencies for a client with no completion times cannot be
     # placed in a second; that is misalignment, not a
-    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75.
+    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25.
     for client, samples in latencies_by_client.items():
         if not _client(client) or not _numbers(samples) \
                 or any(v < 0 for v in samples) \
