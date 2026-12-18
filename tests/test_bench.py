@@ -1082,6 +1082,31 @@ class TestDictBaseline(unittest.TestCase):
                     self.assertLessEqual(
                         p25_bucket["p25_ms_by_client"][client],
                         p50_bucket["p50_ms_by_client"][client])
+        # The per-client per-second p10s line up with the
+        # counts too: a client that completed nothing that
+        # second has no p10, and a p10 sits between that
+        # client's min and p25 that second.
+        per_client_p10 = result.per_client_p10_time_series
+        self.assertEqual(len(per_client_p10),
+                         len(result.time_series))
+        for count_bucket, min_bucket, p10_bucket, \
+                p25_bucket in zip(per_client, per_client_min,
+                                  per_client_p10, per_client_p25):
+            self.assertEqual(
+                set(p10_bucket["p10_ms_by_client"]),
+                set(count_bucket["ops_by_client"]))
+            for client, count in \
+                    count_bucket["ops_by_client"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        p10_bucket["p10_ms_by_client"][client])
+                else:
+                    self.assertLessEqual(
+                        min_bucket["min_ms_by_client"][client],
+                        p10_bucket["p10_ms_by_client"][client])
+                    self.assertLessEqual(
+                        p10_bucket["p10_ms_by_client"][client],
+                        p25_bucket["p25_ms_by_client"][client])
 
     def test_per_op_time_series_read_only_mix(self):
         # A read-only mix records GET times only: no SET column data.
