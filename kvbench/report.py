@@ -243,8 +243,9 @@ def _time_series_buckets(result):
     a ``p75_ms_by_op`` map, a ``p75_ms_by_client`` map
     (client indices as strings), a ``p25_ms_by_op`` map, a
     ``p25_ms_by_client`` map (client indices as strings),
-    a ``p10_ms_by_op`` map and a ``p10_ms_by_client`` map
-    (client indices as strings) per bucket,
+    a ``p10_ms_by_op`` map, a ``p10_ms_by_client`` map
+    (client indices as strings) and a ``p5_ms_by_op`` map
+    per bucket,
     from the same recorded error completion times the CSV
     export's ``errors`` column uses, so the JSON
     ``time_series``, the Markdown latency-over-time table and
@@ -357,7 +358,9 @@ def _time_series_buckets(result):
     ``p5_ms`` (that second's nearest-rank p5, from the
     same samples; 0.0 in a second with no ops, like
     mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10)
-    shows the shape between the min and the p10. A bucket
+    shows the shape between the min and the p10, as do the
+    per-op p5 latencies, which name which op's shape
+    between its min and its p10 moved. A bucket
     built before spread was kept derives it from its max
     and min, which are the same samples; a bucket built
     before stddev was kept cannot derive it from those
@@ -410,8 +413,8 @@ def _time_series_buckets(result):
     per-client stddev split, the per-op p90 split, the
     per-client p90 split, the per-op p75 split, the
     per-client p75 split, the per-op p25 split, the
-    per-client p25 split, the per-op p10 split and the
-    per-client p10 split are
+    per-client p25 split, the per-op p10 split, the
+    per-client p10 split and the per-op p5 split are
     judged
     separately, so a result
     that
@@ -450,6 +453,7 @@ def _time_series_buckets(result):
     per_client_p25 = result.per_client_p25_time_series
     per_op_p10 = result.per_op_p10_time_series
     per_client_p10 = result.per_client_p10_time_series
+    per_op_p5 = result.per_op_p5_time_series
     n = len(series)
     if counts is not None:
         n = max(n, len(counts))
@@ -509,6 +513,8 @@ def _time_series_buckets(result):
         n = max(n, len(per_op_p10))
     if per_client_p10 is not None:
         n = max(n, len(per_client_p10))
+    if per_op_p5 is not None:
+        n = max(n, len(per_op_p5))
     buckets = []
     for i in range(n):
         if i < len(series):
@@ -735,6 +741,14 @@ def _time_series_buckets(result):
             dict(per_client_p10[i]["p10_ms_by_client"])
             if per_client_p10 is not None
             and i < len(per_client_p10) else None)
+        # An op absent from the map (it only ever failed, or
+        # another result named it) has no p5 that second;
+        # readers render that n/a, like a recorded op that
+        # completed nothing, whose entry is None.
+        bucket["p5_ms_by_op"] = (
+            dict(per_op_p5[i]["p5_ms_by_op"])
+            if per_op_p5 is not None
+            and i < len(per_op_p5) else None)
         # A bucket built before spread was kept still
         # carries that second's max and min from the same
         # samples, so its spread is exactly their
@@ -1030,7 +1044,9 @@ def _result_dict(result, top_n=5):
         # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10;
         # null for a bucket built before p5 was kept whose
         # max differs from its min, where it cannot be
-        # derived) — the
+        # derived) and its per-operation p5 latencies under
+        # ``p5_ms_by_op`` (nearest-rank, null for an op that
+        # completed nothing that second) — the
         # same
         # counts the
         # Markdown latency-over-time table and the CSV export
@@ -1567,7 +1583,7 @@ def render_csv(results):
     reads ``n/a`` (not 0.000), and a result built before
     per-client completion times were kept — or whose
     per-client latencies do not line up with them — reads
-    ``n/a`` there. A final ``p5_ms`` column, appended
+    ``n/a`` there. A ``p5_ms`` column, appended
     after those so existing positions do not move,
     carries that second's overall nearest-rank p5
     latency — the same value the JSON bucket carries
@@ -1577,7 +1593,16 @@ def render_csv(results):
     0.000 there, like
     ``mean_ms``/``max_ms``/``p99_ms``/``p95_ms``/``p50_ms``/``min_ms``/``spread_ms``/``stddev_ms``/``p90_ms``/``p75_ms``/``p25_ms``/``p10_ms``,
     and a bucket built before p5 was kept whose max
-    differs from its min reads ``n/a`` there.
+    differs from its min reads ``n/a`` there. After that,
+    one column per op that ran or failed in any result
+    (``set_p5_ms``, ``get_p5_ms``, ...) carries that
+    op's nearest-rank p5 latency in the same second, so
+    which op's shape between its min and its p10 moved
+    plots too; an op that completed nothing that second
+    reads ``n/a`` (not 0.000), and a result built before
+    per-op completion times were kept — or whose per-op
+    latencies do not line up with them — reads ``n/a``
+    there.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
@@ -1628,7 +1653,8 @@ def render_csv(results):
                     ["p10_ms"] +
                     [f"{op.lower()}_p10_ms" for op in ops] +
                     [f"client_{c}_p10_ms" for c in clients] +
-                    ["p5_ms"])
+                    ["p5_ms"] +
+                    [f"{op.lower()}_p5_ms" for op in ops])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -1791,6 +1817,11 @@ def render_csv(results):
                         if by_client_p10 is not None else None)
                     for c in clients]
             row.append(_fmt_latency_ms(bucket["p5_ms"]))
+            by_op_p5 = bucket["p5_ms_by_op"]
+            row += [_fmt_latency_ms(
+                        by_op_p5.get(op)
+                        if by_op_p5 is not None else None)
+                    for op in ops]
             writer.writerow(row)
     return buf.getvalue()
 
@@ -3683,7 +3714,7 @@ def _time_series_lines(result):
     does a result built before per-client completion
     times were kept (or whose per-client latencies do
     not line up with them), and
-    a final ``p5 (ms)`` column follows those, carrying
+    a ``p5 (ms)`` column follows those, carrying
     that second's overall nearest-rank p5 latency from
     the same buckets, so the shape between the min and
     the p10 reads per second too; a second with no ops
@@ -3692,7 +3723,16 @@ def _time_series_lines(result):
     appended after the per-client p10 columns so
     existing column positions do not move, and a bucket
     built before p5 was kept whose max differs from
-    its min reads n/a there, not 0.000.
+    its min reads n/a there, not 0.000, and one column
+    per op that ran or failed follows it (``SET p5
+    (ms)`` and so on), carrying that op's nearest-rank
+    p5 latency in the second from the same buckets, so
+    which op's shape between its min and its p10 moved
+    does not read as uniform; an op that completed
+    nothing that second reads n/a there, not 0.000, as
+    does a result built before per-op completion times
+    were kept (or whose per-op latencies do not line up
+    with them).
     Seconds
     past
     the last successful op that hold only errors still get
@@ -3746,9 +3786,10 @@ def _time_series_lines(result):
         " p10 (ms) |" +
         "".join(f" {op} p10 (ms) |" for op in error_ops) +
         "".join(f" Client {c} p10 (ms) |" for c in clients) +
-        " p5 (ms) |",
+        " p5 (ms) |" +
+        "".join(f" {op} p5 (ms) |" for op in error_ops),
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (14 * len(error_ops) + 14 * len(clients) + 11),
+        " ---: |" * (15 * len(error_ops) + 14 * len(clients) + 11),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -3779,6 +3820,7 @@ def _time_series_lines(result):
         by_client_p25 = bucket["p25_ms_by_client"]
         by_op_p10 = bucket["p10_ms_by_op"]
         by_client_p10 = bucket["p10_ms_by_client"]
+        by_op_p5 = bucket["p5_ms_by_op"]
         lines.append(
             f"| {bucket['second']} | {bucket['ops']} | "
             f"{bucket['mean_ms']:.3f} | {bucket['max_ms']:.3f} | "
@@ -3932,7 +3974,12 @@ def _time_series_lines(result):
                     by_client_p10.get(str(c))
                     if by_client_p10 is not None else None))
                 for c in clients) +
-            " {} |".format(_fmt_latency_ms(bucket["p5_ms"]))
+            " {} |".format(_fmt_latency_ms(bucket["p5_ms"])) +
+            "".join(
+                " {} |".format(_fmt_latency_ms(
+                    by_op_p5.get(op)
+                    if by_op_p5 is not None else None))
+                for op in error_ops)
         )
     lines.append("")
     return lines
@@ -5217,7 +5264,7 @@ def render_markdown(results, workload, command_line, comparison=None,
         "p10s the buckets carry under `p10_ms_by_client`, "
         "so which client's shape between its min and its "
         "p25 moved does not read as uniform either, and "
-        "the final p5 column after those carries that "
+        "the p5 column after those carries that "
         "second's overall nearest-rank p5 latency (0.000 "
         "in a second with no ops, like "
         "Mean/Max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10; "
@@ -5225,7 +5272,15 @@ def render_markdown(results, workload, command_line, comparison=None,
         "max differs from its min), the same value the "
         "buckets carry under `p5_ms`, so the shape "
         "between the min and the p10 reads per second "
-        "too.",
+        "too, and the per-op p5 columns after that carry "
+        "each op's nearest-rank p5 latency that second "
+        "(n/a for an op that completed nothing that "
+        "second, and for a result built before per-op "
+        "completion times were kept or whose per-op "
+        "latencies do not line up with them), the same "
+        "p5s the buckets carry under `p5_ms_by_op`, so "
+        "which op's shape between its min and its p10 "
+        "moved does not read as uniform.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",
