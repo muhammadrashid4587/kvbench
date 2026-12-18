@@ -572,7 +572,8 @@ def build_parser():
                         "deviation, per-op per-second "
                         "latency standard deviation, "
                         "per-client per-second latency "
-                        "standard deviation) "
+                        "standard deviation, per-second p90 "
+                        "latency) "
                         "for "
                         "plotting, "
                         "e.g. timeseries.csv")

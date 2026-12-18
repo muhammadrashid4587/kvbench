@@ -104,19 +104,19 @@ class TestTimeSeries(unittest.TestCase):
                           "max_ms": 2.0, "p99_ms": 2.0,
                           "p95_ms": 2.0, "p50_ms": 1.0,
                           "min_ms": 1.0, "spread_ms": 1.0,
-                          "stddev_ms": 0.5})
+                          "stddev_ms": 0.5, "p90_ms": 2.0})
         self.assertEqual(series[1],
                          {"second": 1, "ops": 0, "mean_ms": 0.0,
                           "max_ms": 0.0, "p99_ms": 0.0,
                           "p95_ms": 0.0, "p50_ms": 0.0,
                           "min_ms": 0.0, "spread_ms": 0.0,
-                          "stddev_ms": 0.0})
+                          "stddev_ms": 0.0, "p90_ms": 0.0})
         self.assertEqual(series[2],
                          {"second": 2, "ops": 1, "mean_ms": 4.0,
                           "max_ms": 4.0, "p99_ms": 4.0,
                           "p95_ms": 4.0, "p50_ms": 4.0,
                           "min_ms": 4.0, "spread_ms": 0.0,
-                          "stddev_ms": 0.0})
+                          "stddev_ms": 0.0, "p90_ms": 4.0})
 
     def test_p99_distinguishes_outlier_from_broadly_slow(self):
         # Second 0: 99 ops at 1 ms and one 100 ms outlier —
@@ -243,6 +243,31 @@ class TestTimeSeries(unittest.TestCase):
         self.assertEqual(series[3]["stddev_ms"], 0.0)
         self.assertLess(series[2]["stddev_ms"],
                         series[0]["stddev_ms"])
+
+    def test_p90_shape_between_p50_and_p95(self):
+        # Second 0: 80 ops at 1 ms, 10 at 5 ms and 10 at
+        # 10 ms — nearest-rank p50 is 1 ms, p90 is the
+        # 90th of 100 samples (5 ms) and p95 is 10 ms, so
+        # the shape between the typical op and the tail
+        # reads per second too. Second 2 is broadly slow:
+        # 100 ops at 10 ms, so p50, p90 and p95 agree. The
+        # empty second 1 reads p90 0.0, like
+        # mean/max/p99/p95/p50/min/spread/stddev.
+        series = time_series(
+            [1_000_000] * 80 + [5_000_000] * 10
+            + [10_000_000] * 10 + [10_000_000] * 100,
+            [0.1] * 100 + [2.1] * 100)
+        self.assertEqual([b["p90_ms"] for b in series],
+                         [5.0, 0.0, 10.0])
+        self.assertEqual([b["p50_ms"] for b in series],
+                         [1.0, 0.0, 10.0])
+        self.assertEqual([b["p95_ms"] for b in series],
+                         [10.0, 0.0, 10.0])
+        for bucket in series:
+            self.assertLessEqual(bucket["p50_ms"],
+                                 bucket["p90_ms"])
+            self.assertLessEqual(bucket["p90_ms"],
+                                 bucket["p95_ms"])
 
     def test_empty(self):
         self.assertEqual(time_series([], []), [])
