@@ -385,7 +385,9 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # (set_p25_ms, get_p25_ms, incr_p25_ms, del_p25_ms)
 # carrying that op's p25 latency in each second, and
 # one column per client (client_0_p25_ms, ...)
-# carrying that client's p25 latency in each second
+# carrying that client's p25 latency in each second,
+# and a final p10_ms column with that second's overall
+# p10 latency
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -616,8 +618,9 @@ column per op (`set_p25_ms`, `get_p25_ms`,
 `incr_p25_ms`, `del_p25_ms`) carrying that op's p25
 latency in the same second, and one column per client
 (`client_0_p25_ms`, `client_1_p25_ms`, ...) carrying
-that client's p25 latency in the same second — see
-below),
+that client's p25 latency in the same second, and a
+final `p10_ms` column with that second's overall p10
+latency — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
 default `~/.kvbench/history.jsonl`), `--show-history` (print the
@@ -2010,7 +2013,15 @@ p25 latency in the second from the per-client
 latencies, so which client's shape between its min
 and its p50 moved does not read as uniform either; a
 client that completed nothing that second reads
-`n/a` there, not 0.000.
+`n/a` there, not 0.000. A final `p10 (ms)` column
+follows those, carrying that second's overall
+nearest-rank p10 latency from the same per-second
+samples, so the shape between the min and the p25
+reads per second too; a second with no ops reads
+0.000 there, like the Mean, Max, p99, p95, p50, min,
+spread, stddev, p90, p75 and p25 columns, and a bucket
+built before p10 was kept whose max differs from its
+min reads `n/a` there, not 0.000.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -2124,7 +2135,13 @@ and its per-op p25 latencies under `p25_ms_by_op`
 (nearest-rank; null where the table reads `n/a`) and
 its per-client p25 latencies under `p25_ms_by_client`
 (client indices as strings, nearest-rank; null where
-the table reads `n/a`).
+the table reads `n/a`) and its overall per-second p10
+latency under `p10_ms` (nearest-rank, 0.0 in a second
+with no ops, like the mean, max, p99, p95, p50, min,
+spread, stddev, p90, p75 and p25; null for a bucket
+built before p10 was kept whose max differs from its
+min, where it cannot be derived from the other
+fields).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -2144,7 +2161,8 @@ per-client p90 columns after those, a `p75_ms`
 column after those, per-op p75 columns after that,
 per-client p75 columns after those, a `p25_ms`
 column after those, per-op p25 columns after that,
-and per-client p25 columns after those (see below)
+per-client p25 columns after those, and a final
+`p10_ms` column after those (see below)
 and one
 column per operation type
 that ran or failed in any result
@@ -2510,7 +2528,18 @@ client that completed nothing that second reads
 `n/a` (not 0.000), and a result built before
 per-client completion times were kept, or whose
 per-client latencies do not line up with them, reads
-`n/a` there.
+`n/a` there. After those, a final `p10_ms` column
+carries that second's overall nearest-rank p10
+latency — the same value the JSON buckets carry under
+`p10_ms` and the Markdown table's p10 column shows —
+so the shape between the min and the p25 plots per
+second too; a second with no ops reads 0.000 there,
+like
+`mean_ms`/`max_ms`/`p99_ms`/`p95_ms`/`p50_ms`/`min_ms`/`spread_ms`/`stddev_ms`/`p90_ms`/`p75_ms`/`p25_ms`,
+a bucket built before p10 was kept whose max differs
+from its min reads `n/a` there, and the column is
+appended after the per-client p25 columns so existing
+positions do not move.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -3838,17 +3867,33 @@ make test
   per-client latencies do not line up with its
   per-client times, so which client's shape between
   the min and the p50 moved does not read as uniform.
-  Next: overall per-second p10 latency (`p10_ms` on
-  each bucket, nearest-rank from the same per-second
-  samples as the other percentiles, 0.0 in a second
-  with no ops including error-only seconds past the
-  last successful op; null/n/a for a bucket built
-  before p10 was kept whose max differs from its
-  min, where it cannot be derived), a final
-  `p10 (ms)` column in Markdown and a final `p10_ms`
-  column in the CSV, appended so existing positions
-  do not move, so the shape between the min and the
-  p25 reads per second too.
+  Done in 0.148.0: overall per-second p10 latency —
+  each JSON `time_series` bucket carries `p10_ms`
+  (that second's nearest-rank p10 from the same
+  per-second samples as
+  mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25,
+  0.0 in a second with no ops, like
+  mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25 —
+  including error-only seconds past the last
+  successful op; null for a bucket built before p10
+  was kept whose max differs from its min, where it
+  cannot be derived), a final `p10 (ms)` column at
+  the end of the Markdown table, and a final `p10_ms`
+  column at the end of the CSV, appended so existing
+  positions do not move, so the shape between the
+  min and the p25 reads per second too.
+  Next: per-op per-second p10 latency
+  (`p10_ms_by_op` on each JSON `time_series` bucket,
+  nearest-rank from the per-op latencies parallel to
+  the per-op completion times), per-op p10 columns
+  after the overall p10 in the Markdown table, and
+  `set_p10_ms`-style columns after `p10_ms` in the
+  CSV, appended so existing positions do not move;
+  null/n/a for an op that completed nothing that
+  second and for a result whose per-op latencies do
+  not line up with its per-op times, so which op's
+  shape between the min and the p25 moved does not
+  read as uniform.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -4699,7 +4744,17 @@ make test
   for a client that completed nothing that second and
   for a result built before per-client completion
   times were kept or whose per-client latencies do
-  not line up with them. Done in 0.147.0.
+  not line up with them. Done in 0.147.0. Overall
+  per-second p10 latency: `p10_ms` on each JSON
+  `time_series` bucket (nearest-rank, from the same
+  per-second samples as
+  mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25,
+  0.0 in a second with no ops; null/n/a for a bucket
+  built before p10 was kept whose max differs from
+  its min), a final p10 column in the Markdown
+  latency-over-time table, and a final `p10_ms`
+  column in the CSV, appended so existing positions
+  do not move. Done in 0.148.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both
