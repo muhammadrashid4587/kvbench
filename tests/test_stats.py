@@ -116,7 +116,8 @@ class TestTimeSeries(unittest.TestCase):
                           "min_ms": 1.0, "spread_ms": 1.0,
                           "stddev_ms": 0.5, "p90_ms": 2.0,
                           "p75_ms": 2.0, "p25_ms": 1.0,
-                          "p10_ms": 1.0, "p5_ms": 1.0})
+                          "p10_ms": 1.0, "p5_ms": 1.0,
+                          "p1_ms": 1.0})
         self.assertEqual(series[1],
                          {"second": 1, "ops": 0, "mean_ms": 0.0,
                           "max_ms": 0.0, "p99_ms": 0.0,
@@ -124,7 +125,8 @@ class TestTimeSeries(unittest.TestCase):
                           "min_ms": 0.0, "spread_ms": 0.0,
                           "stddev_ms": 0.0, "p90_ms": 0.0,
                           "p75_ms": 0.0, "p25_ms": 0.0,
-                          "p10_ms": 0.0, "p5_ms": 0.0})
+                          "p10_ms": 0.0, "p5_ms": 0.0,
+                          "p1_ms": 0.0})
         self.assertEqual(series[2],
                          {"second": 2, "ops": 1, "mean_ms": 4.0,
                           "max_ms": 4.0, "p99_ms": 4.0,
@@ -132,7 +134,8 @@ class TestTimeSeries(unittest.TestCase):
                           "min_ms": 4.0, "spread_ms": 0.0,
                           "stddev_ms": 0.0, "p90_ms": 4.0,
                           "p75_ms": 4.0, "p25_ms": 4.0,
-                          "p10_ms": 4.0, "p5_ms": 4.0})
+                          "p10_ms": 4.0, "p5_ms": 4.0,
+                          "p1_ms": 4.0})
 
     def test_p99_distinguishes_outlier_from_broadly_slow(self):
         # Second 0: 99 ops at 1 ms and one 100 ms outlier —
@@ -390,6 +393,33 @@ class TestTimeSeries(unittest.TestCase):
                                  bucket["p5_ms"])
             self.assertLessEqual(bucket["p5_ms"],
                                  bucket["p10_ms"])
+
+    def test_p1_shape_between_min_and_p5(self):
+        # Second 0: 1 op at 1 ms, 4 at 2 ms, 10 at
+        # 3 ms and 185 at 10 ms — nearest-rank p1 is
+        # the 2nd of 200 samples (2 ms), between min
+        # (1 ms) and p5 (3 ms, the 10th), so the shape
+        # between the floor and the p5 reads per second
+        # too. Second 2 is broadly slow: 100 ops at
+        # 10 ms, so min, p1 and p5 agree. The empty
+        # second 1 reads p1 0.0, like mean/max/p99/
+        # p95/p50/min/spread/stddev/p90/p75/p25/p10/p5.
+        series = time_series(
+            [1_000_000] + [2_000_000] * 4
+            + [3_000_000] * 10 + [10_000_000] * 185
+            + [10_000_000] * 100,
+            [0.1] * 200 + [2.1] * 100)
+        self.assertEqual([b["p1_ms"] for b in series],
+                         [2.0, 0.0, 10.0])
+        self.assertEqual([b["min_ms"] for b in series],
+                         [1.0, 0.0, 10.0])
+        self.assertEqual([b["p5_ms"] for b in series],
+                         [3.0, 0.0, 10.0])
+        for bucket in series:
+            self.assertLessEqual(bucket["min_ms"],
+                                 bucket["p1_ms"])
+            self.assertLessEqual(bucket["p1_ms"],
+                                 bucket["p5_ms"])
 
     def test_empty(self):
         self.assertEqual(time_series([], []), [])
