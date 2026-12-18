@@ -730,6 +730,30 @@ class TestDictBaseline(unittest.TestCase):
                     self.assertLessEqual(
                         p90_bucket["p90_ms_by_op"][op],
                         p95_bucket["p95_ms_by_op"][op])
+        # The per-op per-second p75s line up with the counts
+        # too: an op that completed nothing that second has
+        # no p75, and a p75 sits between that op's p50 and
+        # p90 that second.
+        per_op_p75 = result.per_op_p75_time_series
+        self.assertEqual(len(per_op_p75),
+                         len(result.time_series))
+        for count_bucket, p50_bucket, p75_bucket, \
+                p90_bucket in zip(per_op, per_op_p50,
+                                  per_op_p75, per_op_p90):
+            self.assertEqual(
+                set(p75_bucket["p75_ms_by_op"]),
+                set(count_bucket["ops_by_op"]))
+            for op, count in count_bucket["ops_by_op"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        p75_bucket["p75_ms_by_op"][op])
+                else:
+                    self.assertLessEqual(
+                        p50_bucket["p50_ms_by_op"][op],
+                        p75_bucket["p75_ms_by_op"][op])
+                    self.assertLessEqual(
+                        p75_bucket["p75_ms_by_op"][op],
+                        p90_bucket["p90_ms_by_op"][op])
         # The per-client per-second means line up the same way:
         # weighting each client's mean by its count that second
         # reproduces the overall mean, and a client that

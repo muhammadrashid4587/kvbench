@@ -736,6 +736,39 @@ def per_op_p90_time_series(times_by_op, latencies_by_op,
         times_by_op, latencies_by_op, n_seconds, "p90_ms_by_op")
 
 
+def per_op_p75_time_series(times_by_op, latencies_by_op,
+                           n_seconds):
+    """Per-second p75 latency (ms) per operation type.
+
+    ``times_by_op`` maps an op name to its successful completion
+    times (seconds since the run started) and ``latencies_by_op``
+    maps the same op to its latencies in ns, parallel to those
+    times — the same samples :func:`per_op_p90_time_series`
+    takes the 90th percentile of, taking each op's nearest-rank
+    75th percentile in the second instead (like the overall
+    per-second ``p75_ms``). Returns a list of ``{"second": int,
+    "p75_ms_by_op": {op: p75_ms or None}}`` dicts, one per
+    second from 0 through at least ``n_seconds - 1``, extended
+    past it when a recorded completion lands there, so the p75s
+    line up with the overall series and the per-op counts by
+    index: a second where SETs' shape between the p50 and the
+    p90 moved while GETs stayed put no longer reads as uniform,
+    and each op's p75 sits between its p50 and its p90 that
+    second. Every op in ``times_by_op`` carries an entry in
+    every bucket — ``None`` in a second where it completed
+    nothing, since a p75 over no ops is undefined, not 0.000.
+    An empty mapping is a recorded run with no successful ops
+    and reads an empty map per second. ``None`` — a result
+    built before completion times were kept by op, or whose
+    per-op latencies do not line up with its per-op times (a
+    missing/short/long list, samples for an op with no times,
+    or unusable hand-made values) — returns ``None``: the
+    per-op p75s are unknown (n/a), not fabricated.
+    """
+    return _per_op_latency_time_series(
+        times_by_op, latencies_by_op, n_seconds, "p75_ms_by_op")
+
+
 def _per_op_latency_time_series(times_by_op, latencies_by_op,
                                 n_seconds, key):
     """Shared bucketing for the per-op latency series.
@@ -743,8 +776,8 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
     ``key`` is ``"mean_ms_by_op"``, ``"max_ms_by_op"``,
     ``"p99_ms_by_op"``, ``"p95_ms_by_op"``,
     ``"p50_ms_by_op"``, ``"min_ms_by_op"``,
-    ``"spread_ms_by_op"``, ``"stddev_ms_by_op"`` or
-    ``"p90_ms_by_op"``; the
+    ``"spread_ms_by_op"``, ``"stddev_ms_by_op"``,
+    ``"p90_ms_by_op"`` or ``"p75_ms_by_op"``; the
     validation
     is identical either
     way, so the splits are known or unknown together.
@@ -800,9 +833,10 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
                 second, []).append(latency_ns)
             n = max(n, second + 1)
     if key in ("p99_ms_by_op", "p95_ms_by_op", "p50_ms_by_op",
-               "p90_ms_by_op"):
+               "p90_ms_by_op", "p75_ms_by_op"):
         pct = {"p99_ms_by_op": 99, "p95_ms_by_op": 95,
-               "p50_ms_by_op": 50, "p90_ms_by_op": 90}[key]
+               "p50_ms_by_op": 50, "p90_ms_by_op": 90,
+               "p75_ms_by_op": 75}[key]
         return [
             {"second": s,
              key: {
