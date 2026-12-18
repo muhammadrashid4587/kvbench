@@ -22,6 +22,7 @@ from .stats import attribute_tail, error_time_series, histogram, \
     per_client_max_time_series, \
     per_client_mean_time_series, per_client_min_time_series, \
     per_client_p50_time_series, \
+    per_client_p75_time_series, \
     per_client_p90_time_series, \
     per_client_p95_time_series, per_client_p99_time_series, \
     per_client_spread_time_series, \
@@ -1257,6 +1258,38 @@ class BenchmarkResult:
             if series is not None:
                 n = max(n, len(series))
         return per_client_p90_time_series(
+            self.times_by_client, self.latencies_by_client, n)
+
+    @property
+    def per_client_p75_time_series(self):
+        """Per-second p75 latency (ms) per client.
+
+        One ``{"second", "p75_ms_by_client"}`` dict per
+        second of the overall series (client keys as strings,
+        ready for JSON), so the p75s line up with
+        :attr:`time_series` and
+        :attr:`per_client_time_series` by index — a second
+        where one client's shape between the p50 and the
+        p90 moved while another stayed put no longer reads
+        as uniform; each client's p75 is the nearest-rank
+        75th percentile of that client's latencies that
+        second. ``None`` when this result carries no
+        per-client completion times, or its per-client
+        latencies do not line up with them, so readers show
+        n/a instead of fabricated p75s; a recorded client
+        that completed nothing in a second reads ``None``
+        there (a p75 over no ops is undefined, not 0.000),
+        including error-only seconds past the last
+        successful op, so the series is sized to the
+        error-extended bucket count.
+        """
+        n = len(self.time_series)
+        for series in (self.error_time_series,
+                       self.per_op_error_time_series,
+                       self.per_client_error_time_series):
+            if series is not None:
+                n = max(n, len(series))
+        return per_client_p75_time_series(
             self.times_by_client, self.latencies_by_client, n)
 
     @property
