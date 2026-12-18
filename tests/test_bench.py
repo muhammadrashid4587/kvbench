@@ -679,6 +679,33 @@ class TestDictBaseline(unittest.TestCase):
                         spread_bucket["spread_ms_by_op"][op],
                         max_bucket["max_ms_by_op"][op]
                         - min_bucket["min_ms_by_op"][op])
+        # The per-op per-second stddevs line up with the
+        # counts too: an op that completed nothing that
+        # second has no stddev, and a stddev is at most half
+        # that op's spread that second (0.0 for a lone op).
+        per_op_stddev = result.per_op_stddev_time_series
+        self.assertEqual(len(per_op_stddev),
+                         len(result.time_series))
+        for count_bucket, spread_bucket, stddev_bucket in zip(
+                per_op, per_op_spread, per_op_stddev):
+            self.assertEqual(
+                set(stddev_bucket["stddev_ms_by_op"]),
+                set(count_bucket["ops_by_op"]))
+            for op, count in count_bucket["ops_by_op"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        stddev_bucket["stddev_ms_by_op"][op])
+                else:
+                    self.assertGreaterEqual(
+                        stddev_bucket["stddev_ms_by_op"][op], 0.0)
+                    self.assertLessEqual(
+                        stddev_bucket["stddev_ms_by_op"][op],
+                        spread_bucket["spread_ms_by_op"][op] / 2
+                        + 1e-9)
+                    if count == 1:
+                        self.assertEqual(
+                            stddev_bucket["stddev_ms_by_op"][op],
+                            0.0)
         # The per-client per-second means line up the same way:
         # weighting each client's mean by its count that second
         # reproduces the overall mean, and a client that

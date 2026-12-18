@@ -655,6 +655,42 @@ def per_op_spread_time_series(times_by_op, latencies_by_op,
         times_by_op, latencies_by_op, n_seconds,
         "spread_ms_by_op")
 
+def per_op_stddev_time_series(times_by_op, latencies_by_op,
+                              n_seconds):
+    """Per-second latency standard deviation (ms) per op type.
+
+    ``times_by_op`` maps an op name to its successful completion
+    times (seconds since the run started) and ``latencies_by_op``
+    maps the same op to its latencies in ns, parallel to those
+    times — the same samples :func:`per_op_spread_time_series`
+    takes the max minus min of, taking each op's population
+    standard deviation around its own mean in the second
+    instead (like the overall per-second ``stddev_ms``).
+    Returns a list of ``{"second": int, "stddev_ms_by_op":
+    {op: stddev_ms or None}}`` dicts, one per second from 0
+    through at least ``n_seconds - 1``, extended past it when a
+    recorded completion lands there, so the stddevs line up
+    with the overall series and the per-op counts by index: a
+    second where SET samples scatter around their mean while
+    GETs stay tight (or carry one outlier stretching their
+    spread) no longer reads as uniform jitter, and each op's
+    stddev is at most half its spread that second (a single op
+    reads 0.0). Every op in ``times_by_op`` carries an entry in
+    every bucket — ``None`` in a second where it completed
+    nothing, since a stddev over no ops is undefined, not
+    0.000. An empty mapping is a recorded run with no
+    successful ops and reads an empty map per second. ``None``
+    — a result built before completion times were kept by op,
+    or whose per-op latencies do not line up with its per-op
+    times (a missing/short/long list, samples for an op with
+    no times, or unusable hand-made values) — returns
+    ``None``: the per-op stddevs are unknown (n/a), not
+    fabricated.
+    """
+    return _per_op_latency_time_series(
+        times_by_op, latencies_by_op, n_seconds,
+        "stddev_ms_by_op")
+
 
 def _per_op_latency_time_series(times_by_op, latencies_by_op,
                                 n_seconds, key):
@@ -662,8 +698,9 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
 
     ``key`` is ``"mean_ms_by_op"``, ``"max_ms_by_op"``,
     ``"p99_ms_by_op"``, ``"p95_ms_by_op"``,
-    ``"p50_ms_by_op"``, ``"min_ms_by_op"`` or
-    ``"spread_ms_by_op"``; the validation
+    ``"p50_ms_by_op"``, ``"min_ms_by_op"``,
+    ``"spread_ms_by_op"`` or ``"stddev_ms_by_op"``; the
+    validation
     is identical either
     way, so the splits are known or unknown together.
     """
@@ -680,7 +717,7 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
 
     # Latencies for an op with no completion times cannot be
     # placed in a second; that is misalignment, not a
-    # mean/max/p99/p95/p50/min/spread.
+    # mean/max/p99/p95/p50/min/spread/stddev.
     for op, samples in latencies_by_op.items():
         if op not in ("SET", "GET", "INCR", "DEL") \
                 or not _numbers(samples) \
@@ -728,6 +765,21 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
                       / 1_000_000
                       if counts[op].get(s) else None)
                  for op in totals}}
+            for s in range(n)
+        ]
+    if key == "stddev_ms_by_op":
+        def _stddev_ms(op, s):
+            if not counts[op].get(s):
+                return None
+            samples = samples_by_second[op][s]
+            mean_ns = totals[op][s] / counts[op][s]
+            variance_ns2 = (
+                sum((sample - mean_ns) ** 2
+                    for sample in samples) / counts[op][s])
+            return variance_ns2 ** 0.5 / 1_000_000
+        return [
+            {"second": s,
+             key: {op: _stddev_ms(op, s) for op in totals}}
             for s in range(n)
         ]
     if key == "spread_ms_by_op":

@@ -235,8 +235,9 @@ def _time_series_buckets(result):
     ``p50_ms_by_op`` map, a ``p50_ms_by_client`` map
     (client indices as strings), a ``min_ms_by_op`` map, a
     ``min_ms_by_client`` map (client indices as strings), a
-    ``spread_ms_by_op`` map and a ``spread_ms_by_client`` map
-    (client indices as strings) per bucket,
+    ``spread_ms_by_op`` map, a ``spread_ms_by_client`` map
+    (client indices as strings) and a ``stddev_ms_by_op`` map
+    per bucket,
     from the same recorded error completion times the CSV
     export's ``errors`` column uses, so the JSON
     ``time_series``, the Markdown latency-over-time table and
@@ -307,7 +308,10 @@ def _time_series_buckets(result):
     0.0 in a second with no ops, like
     mean/max/p99/p95/p50/min/spread) shows how far that
     second's samples scatter around the mean, apart from
-    a single outlier stretching the spread. A bucket
+    a single outlier stretching the spread, as do the
+    per-op stddevs, which name which op's samples scatter
+    — each is the population standard deviation around
+    that op's mean that second. A bucket
     built before spread was kept derives it from its max
     and min, which are the same samples; a bucket built
     before stddev was kept cannot derive it from those
@@ -332,8 +336,8 @@ def _time_series_buckets(result):
     p99 split, the per-op p95 split, the per-client
     p95 split, the per-op p50 split, the per-client
     p50 split, the per-op min split, the per-client
-    min split, the per-op spread split and the per-client
-    spread split are judged
+    min split, the per-op spread split, the per-client
+    spread split and the per-op stddev split are judged
     separately, so a result
     that
     kept some of those times but not others still shows the
@@ -361,6 +365,7 @@ def _time_series_buckets(result):
     per_client_min = result.per_client_min_time_series
     per_op_spread = result.per_op_spread_time_series
     per_client_spread = result.per_client_spread_time_series
+    per_op_stddev = result.per_op_stddev_time_series
     n = len(series)
     if counts is not None:
         n = max(n, len(counts))
@@ -400,6 +405,8 @@ def _time_series_buckets(result):
         n = max(n, len(per_op_spread))
     if per_client_spread is not None:
         n = max(n, len(per_client_spread))
+    if per_op_stddev is not None:
+        n = max(n, len(per_op_stddev))
     buckets = []
     for i in range(n):
         if i < len(series):
@@ -539,6 +546,14 @@ def _time_series_buckets(result):
             dict(per_client_spread[i]["spread_ms_by_client"])
             if per_client_spread is not None
             and i < len(per_client_spread) else None)
+        # An op absent from the map (it only ever failed, or
+        # another result named it) has no stddev that second;
+        # readers render that n/a, like a recorded op that
+        # completed nothing, whose entry is None.
+        bucket["stddev_ms_by_op"] = (
+            dict(per_op_stddev[i]["stddev_ms_by_op"])
+            if per_op_stddev is not None
+            and i < len(per_op_stddev) else None)
         # A bucket built before spread was kept still
         # carries that second's max and min from the same
         # samples, so its spread is exactly their
@@ -718,6 +733,10 @@ def _result_dict(result, top_n=5):
         # mean/max/p99/p95/p50/min/spread; null for a
         # bucket built before stddev was kept whose max
         # differs from its min, where it cannot be derived)
+        # and its per-operation latency standard deviations
+        # under ``stddev_ms_by_op`` (population standard
+        # deviation around that op's mean, null for an op
+        # that completed nothing that second)
         # — the
         # same
         # counts the
@@ -1124,7 +1143,16 @@ def render_csv(results):
     0.000 there, like
     ``mean_ms``/``max_ms``/``p99_ms``/``p95_ms``/``p50_ms``/``min_ms``/``spread_ms``,
     and a bucket built before stddev was kept whose max
-    differs from its min reads ``n/a`` there.
+    differs from its min reads ``n/a`` there. After that,
+    one column per op that ran or failed in any result
+    (``set_stddev_ms``, ``get_stddev_ms``, ...) carries
+    that op's latency standard deviation (population
+    standard deviation around that op's mean) in the same
+    second, so which op's samples scatter plots too; an op
+    that completed nothing that second reads ``n/a`` (not
+    0.000), and a result built before per-op completion
+    times were kept — or whose per-op latencies do not line
+    up with them — reads ``n/a`` there.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
@@ -1160,7 +1188,8 @@ def render_csv(results):
                     ["spread_ms"] +
                     [f"{op.lower()}_spread_ms" for op in ops] +
                     [f"client_{c}_spread_ms" for c in clients] +
-                    ["stddev_ms"])
+                    ["stddev_ms"] +
+                    [f"{op.lower()}_stddev_ms" for op in ops])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -1268,6 +1297,11 @@ def render_csv(results):
                         if by_client_spread is not None else None)
                     for c in clients]
             row.append(_fmt_latency_ms(bucket["stddev_ms"]))
+            by_op_stddev = bucket["stddev_ms_by_op"]
+            row += [_fmt_latency_ms(
+                        by_op_stddev.get(op)
+                        if by_op_stddev is not None else None)
+                    for op in ops]
             writer.writerow(row)
     return buf.getvalue()
 
@@ -3018,7 +3052,7 @@ def _time_series_lines(result):
     second reads n/a there, not 0.000, as does a result
     built before per-client completion times were kept
     (or whose per-client latencies do not line up with
-    them), and a final ``stddev (ms)`` column carries
+    them), and a ``stddev (ms)`` column carries
     that second's overall latency standard deviation
     (population standard deviation around that second's
     mean) from the same buckets, so a second whose
@@ -3029,7 +3063,16 @@ def _time_series_lines(result):
     per-client spread columns so existing column
     positions do not move, and a bucket built before
     stddev was kept whose max differs from its min reads
-    n/a there, not 0.000.
+    n/a there, not 0.000, and one column per op that ran
+    or failed follows it (``SET stddev (ms)`` and so on),
+    carrying that op's latency standard deviation in the
+    second from the same buckets, so which op's samples
+    scatter does not read as uniform jitter — each per-op
+    stddev is the population standard deviation around
+    that op's mean; an op that completed nothing that
+    second reads n/a there, not 0.000, as does a result
+    built before per-op completion times were kept (or
+    whose per-op latencies do not line up with them).
     Seconds
     past
     the last successful op that hold only errors still get
@@ -3068,9 +3111,10 @@ def _time_series_lines(result):
         " spread (ms) |" +
         "".join(f" {op} spread (ms) |" for op in error_ops) +
         "".join(f" Client {c} spread (ms) |" for c in clients) +
-        " stddev (ms) |",
+        " stddev (ms) |" +
+        "".join(f" {op} stddev (ms) |" for op in error_ops),
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (9 * len(error_ops) + 9 * len(clients) + 6),
+        " ---: |" * (10 * len(error_ops) + 9 * len(clients) + 6),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -3091,6 +3135,7 @@ def _time_series_lines(result):
         by_client_min = bucket["min_ms_by_client"]
         by_op_spread = bucket["spread_ms_by_op"]
         by_client_spread = bucket["spread_ms_by_client"]
+        by_op_stddev = bucket["stddev_ms_by_op"]
         lines.append(
             f"| {bucket['second']} | {bucket['ops']} | "
             f"{bucket['mean_ms']:.3f} | {bucket['max_ms']:.3f} | "
@@ -3189,7 +3234,12 @@ def _time_series_lines(result):
                     by_client_spread.get(str(c))
                     if by_client_spread is not None else None))
                 for c in clients) +
-            " {} |".format(_fmt_latency_ms(bucket["stddev_ms"]))
+            " {} |".format(_fmt_latency_ms(bucket["stddev_ms"])) +
+            "".join(
+                " {} |".format(_fmt_latency_ms(
+                    by_op_stddev.get(op)
+                    if by_op_stddev is not None else None))
+                for op in error_ops)
         )
     lines.append("")
     return lines
@@ -4352,7 +4402,15 @@ def render_markdown(results, workload, command_line, comparison=None,
         "buckets carry under `stddev_ms`, so a second "
         "whose samples scatter around the mean reads apart "
         "from one with a single outlier stretching the "
-        "spread.",
+        "spread, and the per-op stddev columns after that "
+        "carry each op's latency standard deviation that "
+        "second (n/a for an op that completed nothing that "
+        "second, and for a result built before per-op "
+        "completion times were kept or whose per-op "
+        "latencies do not line up with them), the same "
+        "stddevs the buckets carry under "
+        "`stddev_ms_by_op`, so which op's samples scatter "
+        "does not read as uniform jitter.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",
