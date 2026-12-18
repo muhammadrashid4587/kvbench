@@ -333,7 +333,8 @@ def time_series(latencies_ns, times_s):
     since the run started. Returns a list of ``{"second": int,
     "ops": int, "mean_ms": float, "max_ms": float,
     "p99_ms": float, "p95_ms": float, "p50_ms": float,
-    "min_ms": float, "spread_ms": float}``
+    "min_ms": float, "spread_ms": float,
+    "stddev_ms": float}``
     dicts, one per second from 0 through the last second
     that holds a sample. The p99, p95 and p50 are that
     second's nearest-rank 99th, 95th and 50th percentiles,
@@ -345,9 +346,14 @@ def time_series(latencies_ns, times_s):
     fastest op, so the floor reads apart from the typical
     op and the tail; ``spread_ms`` is that second's max
     minus min, so a second whose floor and ceiling pulled
-    apart reads apart from one that merely shifted.
+    apart reads apart from one that merely shifted;
+    ``stddev_ms`` is that second's population standard
+    deviation around its mean, so samples scattered
+    around the mean read apart from a single outlier
+    stretching the spread.
     Seconds with no ops are kept
-    (ops 0, mean/max/p99/p95/p50/min/spread 0.0): a stall shows up as an
+    (ops 0, mean/max/p99/p95/p50/min/spread/stddev 0.0):
+    a stall shows up as an
     empty second
     instead of disappearing from the series.
     """
@@ -359,7 +365,7 @@ def time_series(latencies_ns, times_s):
     buckets = [{"second": s, "ops": 0, "mean_ms": 0.0,
                 "max_ms": 0.0, "p99_ms": 0.0, "p95_ms": 0.0,
                 "p50_ms": 0.0, "min_ms": 0.0,
-                "spread_ms": 0.0}
+                "spread_ms": 0.0, "stddev_ms": 0.0}
                for s in range(last_second + 1)]
     totals_ns = [0] * (last_second + 1)
     samples_ns = [[] for _ in range(last_second + 1)]
@@ -385,6 +391,12 @@ def time_series(latencies_ns, times_s):
                                 / 1_000_000)
             bucket["min_ms"] = ordered[0] / 1_000_000
             bucket["spread_ms"] = ((ordered[-1] - ordered[0])
+                                   / 1_000_000)
+            mean_ns = total_ns / bucket["ops"]
+            variance_ns2 = (
+                sum((sample - mean_ns) ** 2
+                    for sample in samples) / bucket["ops"])
+            bucket["stddev_ms"] = (variance_ns2 ** 0.5
                                    / 1_000_000)
     return buckets
 

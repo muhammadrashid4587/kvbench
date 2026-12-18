@@ -101,17 +101,20 @@ class TestTimeSeries(unittest.TestCase):
                          {"second": 0, "ops": 2, "mean_ms": 1.5,
                           "max_ms": 2.0, "p99_ms": 2.0,
                           "p95_ms": 2.0, "p50_ms": 1.0,
-                          "min_ms": 1.0, "spread_ms": 1.0})
+                          "min_ms": 1.0, "spread_ms": 1.0,
+                          "stddev_ms": 0.5})
         self.assertEqual(series[1],
                          {"second": 1, "ops": 0, "mean_ms": 0.0,
                           "max_ms": 0.0, "p99_ms": 0.0,
                           "p95_ms": 0.0, "p50_ms": 0.0,
-                          "min_ms": 0.0, "spread_ms": 0.0})
+                          "min_ms": 0.0, "spread_ms": 0.0,
+                          "stddev_ms": 0.0})
         self.assertEqual(series[2],
                          {"second": 2, "ops": 1, "mean_ms": 4.0,
                           "max_ms": 4.0, "p99_ms": 4.0,
                           "p95_ms": 4.0, "p50_ms": 4.0,
-                          "min_ms": 4.0, "spread_ms": 0.0})
+                          "min_ms": 4.0, "spread_ms": 0.0,
+                          "stddev_ms": 0.0})
 
     def test_p99_distinguishes_outlier_from_broadly_slow(self):
         # Second 0: 99 ops at 1 ms and one 100 ms outlier —
@@ -213,6 +216,31 @@ class TestTimeSeries(unittest.TestCase):
                 bucket["spread_ms"],
                 bucket["max_ms"] - bucket["min_ms"]
                 if bucket["ops"] else 0.0)
+
+    def test_stddev_population_per_second(self):
+        # Second 0: 50 ops at 1 ms and 50 at 11 ms —
+        # samples scattered around the 6 ms mean, so the
+        # population stddev is 5.0 ms. Second 2: 99 ops
+        # at 1 ms and one 11 ms outlier — the same spread
+        # (10.0 ms) but a far smaller stddev (~0.995 ms),
+        # so scatter reads apart from a single outlier
+        # stretching the spread. The empty second 1 reads
+        # stddev 0.0, like mean/max/p99/p95/p50/min/spread,
+        # as does a constant second.
+        series = time_series(
+            [1_000_000] * 50 + [11_000_000] * 50
+            + [1_000_000] * 99 + [11_000_000]
+            + [10_000_000] * 100,
+            [0.1] * 100 + [2.1] * 100 + [3.1] * 100)
+        self.assertEqual([b["spread_ms"] for b in series],
+                         [10.0, 0.0, 10.0, 0.0])
+        self.assertAlmostEqual(series[0]["stddev_ms"], 5.0)
+        self.assertEqual(series[1]["stddev_ms"], 0.0)
+        self.assertAlmostEqual(series[2]["stddev_ms"],
+                               0.99498743710662)
+        self.assertEqual(series[3]["stddev_ms"], 0.0)
+        self.assertLess(series[2]["stddev_ms"],
+                        series[0]["stddev_ms"])
 
     def test_empty(self):
         self.assertEqual(time_series([], []), [])
