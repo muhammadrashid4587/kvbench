@@ -23,7 +23,8 @@ from .stats import attribute_tail, error_time_series, histogram, \
     per_client_mean_time_series, per_client_min_time_series, \
     per_client_p50_time_series, \
     per_client_p95_time_series, per_client_p99_time_series, \
-    per_client_spread_time_series, per_client_time_series, \
+    per_client_spread_time_series, \
+    per_client_stddev_time_series, per_client_time_series, \
     per_op_error_time_series, per_op_max_time_series, \
     per_op_mean_time_series, per_op_min_time_series, \
     per_op_p50_time_series, \
@@ -1131,6 +1132,38 @@ class BenchmarkResult:
             if series is not None:
                 n = max(n, len(series))
         return per_client_spread_time_series(
+            self.times_by_client, self.latencies_by_client, n)
+
+    @property
+    def per_client_stddev_time_series(self):
+        """Per-second latency stddev (ms) per client.
+
+        One ``{"second", "stddev_ms_by_client"}`` dict per
+        second of the overall series (client keys as strings,
+        ready for JSON), so the stddevs line up with
+        :attr:`time_series` and
+        :attr:`per_client_time_series` by index — a second
+        where one client's samples scatter around their mean
+        while another stays tight no longer reads as uniform
+        jitter; each client's stddev is the population
+        standard deviation around that client's mean that
+        second. ``None`` when this result carries no
+        per-client completion times, or its per-client
+        latencies do not line up with them, so readers show
+        n/a instead of fabricated stddevs; a recorded client
+        that completed nothing in a second reads ``None``
+        there (a stddev over no ops is undefined, not
+        0.000), including error-only seconds past the last
+        successful op, so the series is sized to the
+        error-extended bucket count.
+        """
+        n = len(self.time_series)
+        for series in (self.error_time_series,
+                       self.per_op_error_time_series,
+                       self.per_client_error_time_series):
+            if series is not None:
+                n = max(n, len(series))
+        return per_client_stddev_time_series(
             self.times_by_client, self.latencies_by_client, n)
 
     @property

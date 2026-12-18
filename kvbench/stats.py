@@ -1252,6 +1252,48 @@ def per_client_spread_time_series(times_by_client,
         "spread_ms_by_client")
 
 
+def per_client_stddev_time_series(times_by_client,
+                                  latencies_by_client,
+                                  n_seconds):
+    """Per-second latency stddev (ms) per client (worker thread).
+
+    ``times_by_client`` maps a client index (0, 1, ...) to its
+    successful completion times (seconds since the run started)
+    and ``latencies_by_client`` maps the same client to its
+    latencies in ns, parallel to those times — the same samples
+    :func:`per_client_spread_time_series` takes the max minus
+    min of, taking each client's population standard deviation
+    around its own mean in the second instead (like the overall
+    per-second ``stddev_ms`` and the per-op
+    ``stddev_ms_by_op``). Returns a list of ``{"second": int,
+    "stddev_ms_by_client": {client: stddev_ms or None}}``
+    dicts, one per second from 0 through at least
+    ``n_seconds - 1``, extended past it when a recorded
+    completion lands there, so the stddevs line up with the
+    overall series and the per-client counts by index: a
+    second where one client's samples scatter around their
+    mean while another stays tight (or carries one outlier
+    stretching its spread) no longer reads as uniform jitter,
+    and each client's stddev is at most half its spread that
+    second (a single op reads 0.0). Client keys are strings
+    (``"0"``, ``"1"``) so the buckets serialize to JSON
+    unchanged. Every client in ``times_by_client`` carries an
+    entry in every bucket — ``None`` in a second where it
+    completed nothing, since a stddev over no ops is
+    undefined, not 0.000. An empty mapping is a recorded run
+    with no successful ops and reads an empty map per second.
+    ``None`` — a result built before completion times were
+    kept by client, or whose per-client latencies do not line
+    up with its per-client times (a missing/short/long list,
+    samples for a client with no times, or unusable hand-made
+    values) — returns ``None``: the per-client stddevs are
+    unknown (n/a), not fabricated.
+    """
+    return _per_client_latency_time_series(
+        times_by_client, latencies_by_client, n_seconds,
+        "stddev_ms_by_client")
+
+
 def _per_client_latency_time_series(times_by_client,
                                     latencies_by_client,
                                     n_seconds, key):
@@ -1260,7 +1302,8 @@ def _per_client_latency_time_series(times_by_client,
     ``key`` is ``"mean_ms_by_client"``,
     ``"max_ms_by_client"``, ``"p99_ms_by_client"``,
     ``"p95_ms_by_client"``, ``"p50_ms_by_client"``,
-    ``"min_ms_by_client"`` or ``"spread_ms_by_client"``; the
+    ``"min_ms_by_client"``, ``"spread_ms_by_client"`` or
+    ``"stddev_ms_by_client"``; the
     validation is identical
     either way, so the splits are known or unknown
     together.
@@ -1282,7 +1325,7 @@ def _per_client_latency_time_series(times_by_client,
 
     # Latencies for a client with no completion times cannot be
     # placed in a second; that is misalignment, not a
-    # mean/max/p99/p95/p50/min/spread.
+    # mean/max/p99/p95/p50/min/spread/stddev.
     for client, samples in latencies_by_client.items():
         if not _client(client) or not _numbers(samples) \
                 or any(v < 0 for v in samples) \
@@ -1331,6 +1374,22 @@ def _per_client_latency_time_series(times_by_client,
                           / 1_000_000
                           if counts[c].get(s) else None)
                  for c in sorted(totals)}}
+            for s in range(n)
+        ]
+    if key == "stddev_ms_by_client":
+        def _stddev_ms(c, s):
+            if not counts[c].get(s):
+                return None
+            samples = samples_by_second[c][s]
+            mean_ns = totals[c][s] / counts[c][s]
+            variance_ns2 = (
+                sum((sample - mean_ns) ** 2
+                    for sample in samples) / counts[c][s])
+            return variance_ns2 ** 0.5 / 1_000_000
+        return [
+            {"second": s,
+             key: {str(c): _stddev_ms(c, s)
+                   for c in sorted(totals)}}
             for s in range(n)
         ]
     if key == "spread_ms_by_client":

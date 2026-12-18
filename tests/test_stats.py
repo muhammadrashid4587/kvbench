@@ -9,7 +9,8 @@ from kvbench.stats import error_time_series, histogram, percentile, \
     per_client_p50_time_series, \
     per_client_p95_time_series, \
     per_client_p99_time_series, \
-    per_client_spread_time_series, per_client_time_series, \
+    per_client_spread_time_series, \
+    per_client_stddev_time_series, per_client_time_series, \
     per_op_error_time_series, per_op_max_time_series, \
     per_op_mean_time_series, per_op_min_time_series, \
     per_op_p50_time_series, \
@@ -1530,6 +1531,76 @@ class TestPerClientSpreadTimeSeries(unittest.TestCase):
         self.assertEqual(series[0]["spread_ms_by_client"],
                          {"1": None})
         self.assertEqual(series[4]["spread_ms_by_client"],
+                         {"1": 0.0})
+
+
+class TestPerClientStddevTimeSeries(unittest.TestCase):
+    def test_stddev_per_client_per_second(self):
+        # Client 0 in second 0: 50 at 1 ms and 50 at 11 ms
+        # (scattered, population stddev 5.0); client 1 in
+        # second 0: 99 at 1 ms plus one 11 ms outlier (same
+        # spread 10.0, stddev ~0.995); a lone 4 ms client-0
+        # op in second 2 (stddev 0.0). A client that
+        # completed nothing in a second reads None, not 0.0
+        # (keys as strings for JSON), and each per-client
+        # stddev is at most half that client's spread.
+        times = {0: [0.1] * 100 + [2.3], 1: [0.5] * 100}
+        latencies = {
+            0: [1_000_000] * 50 + [11_000_000] * 50
+               + [4_000_000],
+            1: [1_000_000] * 99 + [11_000_000]}
+        series = per_client_stddev_time_series(
+            times, latencies, 3)
+        self.assertAlmostEqual(
+            series[0]["stddev_ms_by_client"]["0"], 5.0)
+        self.assertAlmostEqual(
+            series[0]["stddev_ms_by_client"]["1"],
+            0.99498743710662)
+        self.assertEqual(series[1]["stddev_ms_by_client"],
+                         {"0": None, "1": None})
+        self.assertEqual(series[2]["stddev_ms_by_client"],
+                         {"0": 0.0, "1": None})
+        spreads = per_client_spread_time_series(
+            times, latencies, 3)
+        for bucket, spread_bucket in zip(series, spreads):
+            for client, stddev in \
+                    bucket["stddev_ms_by_client"].items():
+                if stddev is not None:
+                    self.assertLessEqual(
+                        stddev,
+                        spread_bucket["spread_ms_by_client"]
+                        [client] / 2 + 1e-9)
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(
+            per_client_stddev_time_series({}, {}, 2),
+            [{"second": 0, "stddev_ms_by_client": {}},
+             {"second": 1, "stddev_ms_by_client": {}}])
+        self.assertEqual(
+            per_client_stddev_time_series({}, {}, 0), [])
+        self.assertEqual(
+            per_client_stddev_time_series({0: []}, {}, 1),
+            [{"second": 0, "stddev_ms_by_client": {"0": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        self.assertIsNone(per_client_stddev_time_series(
+            None, {0: [1_000_000]}, 3))
+        self.assertIsNone(per_client_stddev_time_series(
+            {0: [0.1]}, None, 3))
+        for latencies in ({}, {0: []},
+                          {0: [1_000_000, 2_000_000]},
+                          {0: [1_000_000], 1: [1_000_000]},
+                          {0: [-1]}, {-1: [1]}):
+            self.assertIsNone(per_client_stddev_time_series(
+                {0: [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_client_stddev_time_series(
+            {1: [4.1]}, {1: [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["stddev_ms_by_client"],
+                         {"1": None})
+        self.assertEqual(series[4]["stddev_ms_by_client"],
                          {"1": 0.0})
 
 

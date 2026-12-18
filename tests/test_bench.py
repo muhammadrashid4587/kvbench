@@ -875,6 +875,40 @@ class TestDictBaseline(unittest.TestCase):
                         max_bucket["max_ms_by_client"][client]
                         - min_bucket["min_ms_by_client"][client])
 
+        # The per-client per-second stddevs line up with
+        # the counts too: a client that completed nothing
+        # that second has no stddev, and a stddev is at
+        # most half that client's spread that second
+        # (0.0 for a lone op).
+        per_client_stddev = result.per_client_stddev_time_series
+        self.assertEqual(len(per_client_stddev),
+                         len(result.time_series))
+        for count_bucket, spread_bucket, stddev_bucket in zip(
+                per_client, per_client_spread,
+                per_client_stddev):
+            self.assertEqual(
+                set(stddev_bucket["stddev_ms_by_client"]),
+                set(count_bucket["ops_by_client"]))
+            for client, count in \
+                    count_bucket["ops_by_client"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        stddev_bucket["stddev_ms_by_client"]
+                        [client])
+                else:
+                    self.assertGreaterEqual(
+                        stddev_bucket["stddev_ms_by_client"]
+                        [client], 0.0)
+                    self.assertLessEqual(
+                        stddev_bucket["stddev_ms_by_client"]
+                        [client],
+                        spread_bucket["spread_ms_by_client"]
+                        [client] / 2 + 1e-9)
+                    if count == 1:
+                        self.assertEqual(
+                            stddev_bucket["stddev_ms_by_client"]
+                            [client], 0.0)
+
     def test_per_op_time_series_read_only_mix(self):
         # A read-only mix records GET times only: no SET column data.
         workload = Workload(ops=100, clients=2, keys=20, value_size=8,
