@@ -1046,6 +1046,42 @@ def per_op_p99_999_time_series(times_by_op, latencies_by_op,
         "p99_999_ms_by_op")
 
 
+def per_op_iqr_time_series(times_by_op, latencies_by_op,
+                           n_seconds):
+    """Per-second interquartile range (ms) per operation type.
+
+    ``times_by_op`` maps an op name to its successful completion
+    times (seconds since the run started) and ``latencies_by_op``
+    maps the same op to its latencies in ns, parallel to those
+    times — the same samples :func:`per_op_p75_time_series`
+    and :func:`per_op_p25_time_series` take the quartiles of,
+    taking each op's p75 minus its p25 in the second instead
+    (like the overall per-second ``iqr_ms``). Returns a list of
+    ``{"second": int, "iqr_ms_by_op": {op: iqr_ms or None}}``
+    dicts, one per second from 0 through at least
+    ``n_seconds - 1``, extended past it when a recorded
+    completion lands there, so the IQRs line up with the
+    overall series and the per-op counts by index: a second
+    where SETs' middle half widened while GETs stayed tight
+    no longer reads as uniform widening, and each op's IQR
+    is at most its spread that second (a single op reads
+    0.0). Every op in ``times_by_op`` carries an entry in
+    every bucket — ``None`` in a second where it completed
+    nothing, since an IQR over no ops is undefined, not
+    0.000. An empty mapping is a recorded run with no
+    successful ops and reads an empty map per second.
+    ``None`` — a result built before completion times were
+    kept by op, or whose per-op latencies do not line up
+    with its per-op times (a missing/short/long list,
+    samples for an op with no times, or unusable hand-made
+    values) — returns ``None``: the per-op IQRs are unknown
+    (n/a), not fabricated.
+    """
+    return _per_op_latency_time_series(
+        times_by_op, latencies_by_op, n_seconds,
+        "iqr_ms_by_op")
+
+
 def _per_op_latency_time_series(times_by_op, latencies_by_op,
                                 n_seconds, key):
     """Shared bucketing for the per-op latency series.
@@ -1057,8 +1093,8 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
     ``"p90_ms_by_op"``, ``"p75_ms_by_op"``,
     ``"p25_ms_by_op"``, ``"p10_ms_by_op"``,
     ``"p5_ms_by_op"``, ``"p1_ms_by_op"``,
-    ``"p99_9_ms_by_op"``, ``"p99_99_ms_by_op"`` or
-    ``"p99_999_ms_by_op"``; the
+    ``"p99_9_ms_by_op"``, ``"p99_99_ms_by_op"``,
+    ``"p99_999_ms_by_op"`` or ``"iqr_ms_by_op"``; the
     validation
     is identical either
     way, so the splits are known or unknown together.
@@ -1076,7 +1112,7 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
 
     # Latencies for an op with no completion times cannot be
     # placed in a second; that is misalignment, not a
-    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999.
+    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr.
     for op, samples in latencies_by_op.items():
         if op not in ("SET", "GET", "INCR", "DEL") \
                 or not _numbers(samples) \
@@ -1135,6 +1171,18 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
                       / 1_000_000
                       if counts[op].get(s) else None)
                  for op in totals}}
+            for s in range(n)
+        ]
+    if key == "iqr_ms_by_op":
+        def _iqr_ms(op, s):
+            if not counts[op].get(s):
+                return None
+            ordered = sorted(samples_by_second[op][s])
+            return ((percentile(ordered, 75)
+                     - percentile(ordered, 25)) / 1_000_000)
+        return [
+            {"second": s,
+             key: {op: _iqr_ms(op, s) for op in totals}}
             for s in range(n)
         ]
     if key == "stddev_ms_by_op":
