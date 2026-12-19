@@ -19,6 +19,7 @@ from dataclasses import dataclass, field, replace
 from .distribution import ZipfianSampler
 from .stats import attribute_tail, error_time_series, histogram, \
     median, per_client_error_time_series, \
+    per_client_iqr_time_series, \
     per_client_max_time_series, \
     per_client_mean_time_series, per_client_min_time_series, \
     per_client_p50_time_series, \
@@ -1761,6 +1762,37 @@ class BenchmarkResult:
             if series is not None:
                 n = max(n, len(series))
         return per_client_p99_999_time_series(
+            self.times_by_client, self.latencies_by_client, n)
+
+    @property
+    def per_client_iqr_time_series(self):
+        """Per-second interquartile range (ms) per client.
+
+        One ``{"second", "iqr_ms_by_client"}`` dict per
+        second of the overall series (client keys as strings,
+        ready for JSON), so the IQRs line up with
+        :attr:`time_series` and
+        :attr:`per_client_time_series` by index — a second
+        where one client's middle half widened while another
+        stayed tight no longer reads as uniform; each
+        client's IQR is its p75 minus its p25 (both
+        nearest-rank) that second. ``None`` when this result
+        carries no per-client completion times, or its
+        per-client latencies do not line up with them, so
+        readers show n/a instead of fabricated IQRs; a
+        recorded client that completed nothing in a second
+        reads ``None`` there (an IQR over no ops is
+        undefined, not 0.000), including error-only seconds
+        past the last successful op, so the series is sized
+        to the error-extended bucket count.
+        """
+        n = len(self.time_series)
+        for series in (self.error_time_series,
+                       self.per_op_error_time_series,
+                       self.per_client_error_time_series):
+            if series is not None:
+                n = max(n, len(series))
+        return per_client_iqr_time_series(
             self.times_by_client, self.latencies_by_client, n)
 
     @property

@@ -429,7 +429,9 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # range (p75 minus p25), and one column per op
 # (set_iqr_ms, get_iqr_ms, incr_iqr_ms, del_iqr_ms)
 # carrying that op's interquartile range in each
-# second
+# second, and one column per client
+# (client_0_iqr_ms, ...) carrying that client's
+# interquartile range in each second
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -705,8 +707,10 @@ same second, and an `iqr_ms` column with that
 second's overall interquartile range (p75 minus
 p25), and one column per op (`set_iqr_ms`,
 `get_iqr_ms`, `incr_iqr_ms`, `del_iqr_ms`) carrying
-that op's interquartile range in the same second —
-see below),
+that op's interquartile range in the same second, and
+one column per client (`client_0_iqr_ms`,
+`client_1_iqr_ms`, ...) carrying that client's
+interquartile range in the same second — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
 default `~/.kvbench/history.jsonl`), `--show-history` (print the
@@ -2256,7 +2260,14 @@ minus its p25) in the second from the per-op
 latencies, so which op's middle half widened does
 not read as uniform; an op that completed nothing
 that second reads `n/a` there, not 0.000 — an IQR
-over no ops is undefined.
+over no ops is undefined. One column per client that
+ran or failed (`Client 0 IQR (ms)` and so on) follows
+those, carrying that client's interquartile range
+(its p75 minus its p25) in the second from the
+per-client latencies, so which client's middle half
+widened does not read as uniform either; a client
+that completed nothing that second reads `n/a` there,
+not 0.000 — an IQR over no ops is undefined.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -2446,6 +2457,9 @@ were kept whose max differs from its min, where it
 cannot be derived from the other fields) and its
 per-op interquartile ranges under `iqr_ms_by_op`
 (that op's p75 minus its p25; null where the table
+reads `n/a`) and its per-client interquartile ranges
+under `iqr_ms_by_client` (client indices as strings,
+that client's p75 minus its p25; null where the table
 reads `n/a`).
 
 With `--csv PATH` the same per-second series is also written as a
@@ -2480,7 +2494,8 @@ after that, per-client p99.99 columns after those,
 and a `p99_999_ms` column after those, per-op p99.999
 columns after that, per-client p99.999 columns after
 those, and an `iqr_ms` column after those, per-op
-IQR columns after that (see below)
+IQR columns after that, per-client IQR columns after
+those (see below)
 and one
 column per operation type
 that ran or failed in any result
@@ -3074,6 +3089,18 @@ columns show — so which op's middle half widened
 plots too; an op that completed nothing that second
 reads `n/a` (not 0.000), and a result built before
 per-op completion times were kept, or whose per-op
+latencies do not line up with them, reads `n/a`
+there. After those, one column per client that ran or
+failed in any result (`client_0_iqr_ms`,
+`client_1_iqr_ms`, ...) carries that client's
+interquartile range (its p75 minus its p25) in the
+same second — the same split the JSON buckets carry
+under `iqr_ms_by_client` and the Markdown table's
+per-client IQR columns show — so which client's
+middle half widened plots too; a client that
+completed nothing that second reads `n/a` (not
+0.000), and a result built before per-client
+completion times were kept, or whose per-client
 latencies do not line up with them, reads `n/a`
 there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
@@ -4659,7 +4686,8 @@ make test
   whose per-op latencies do not line up with its
   per-op times, so which op's middle half widened
   does not read as uniform.
-  Next: per-client per-second interquartile range —
+  Done in 0.168.0: per-client per-second
+  interquartile range —
   `iqr_ms_by_client` (client indices as strings) on
   each JSON `time_series` bucket (that client's p75
   minus its p25 from the per-client latencies
@@ -4673,6 +4701,17 @@ make test
   whose per-client latencies do not line up with its
   per-client times, so which client's middle half
   widened does not read as uniform.
+  Next: overall per-second median absolute deviation —
+  `mad_ms` (median of |latency - p50| from the same
+  per-second samples) on each JSON `time_series`
+  bucket, a `MAD (ms)` column after the per-client IQR
+  columns in the Markdown table, and a `mad_ms` column
+  after the per-client IQR columns in the CSV,
+  appended so existing positions do not move; 0.0 in a
+  second with no ops, null/n/a for a bucket built
+  before per-second samples were kept whose max
+  differs from its min, so a robust spread reads per
+  second apart from stddev.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -5753,7 +5792,20 @@ make test
   second and for a result built before per-op
   completion times were kept or whose per-op
   latencies do not line up with them. Done in
-  0.167.0.
+  0.167.0. Per-client per-second interquartile range:
+  `iqr_ms_by_client` (client indices as strings) on
+  each JSON `time_series` bucket (that client's p75
+  minus its p25, from the per-client latencies
+  parallel to the per-client completion times),
+  per-client IQR columns after the per-op IQR columns
+  in the Markdown latency-over-time table, and
+  `client_0_iqr_ms`-style columns after the per-op IQR
+  columns in the CSV, appended so existing positions
+  do not move; null/n/a for a client that completed
+  nothing that second and for a result built before
+  per-client completion times were kept or whose
+  per-client latencies do not line up with them. Done
+  in 0.168.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

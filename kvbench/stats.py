@@ -2068,6 +2068,46 @@ def per_client_p99_999_time_series(times_by_client,
         "p99_999_ms_by_client")
 
 
+def per_client_iqr_time_series(times_by_client,
+                               latencies_by_client, n_seconds):
+    """Per-second interquartile range (ms) per client.
+
+    ``times_by_client`` maps a client index (0, 1, ...) to its
+    successful completion times (seconds since the run started)
+    and ``latencies_by_client`` maps the same client to its
+    latencies in ns, parallel to those times — the same samples
+    :func:`per_client_p75_time_series` and
+    :func:`per_client_p25_time_series` take the quartiles of,
+    taking each client's p75 minus its p25 in the second
+    instead (like the overall per-second ``iqr_ms`` and the
+    per-op ``iqr_ms_by_op``). Returns a list of
+    ``{"second": int, "iqr_ms_by_client": {client: iqr_ms or
+    None}}`` dicts, one per second from 0 through at least
+    ``n_seconds - 1``, extended past it when a recorded
+    completion lands there, so the IQRs line up with the
+    overall series and the per-client counts by index: a
+    second where one client's middle half widened while
+    another stayed tight no longer reads as uniform widening,
+    and each client's IQR is at most its spread that second
+    (a single op reads 0.0). Client keys are strings
+    (``"0"``, ``"1"``) so the buckets serialize to JSON
+    unchanged. Every client in ``times_by_client`` carries an
+    entry in every bucket — ``None`` in a second where it
+    completed nothing, since an IQR over no ops is undefined,
+    not 0.000. An empty mapping is a recorded run with no
+    successful ops and reads an empty map per second.
+    ``None`` — a result built before completion times were
+    kept by client, or whose per-client latencies do not line
+    up with its per-client times (a missing/short/long list,
+    samples for a client with no times, or unusable hand-made
+    values) — returns ``None``: the per-client IQRs are
+    unknown (n/a), not fabricated.
+    """
+    return _per_client_latency_time_series(
+        times_by_client, latencies_by_client, n_seconds,
+        "iqr_ms_by_client")
+
+
 def _per_client_latency_time_series(times_by_client,
                                     latencies_by_client,
                                     n_seconds, key):
@@ -2081,8 +2121,8 @@ def _per_client_latency_time_series(times_by_client,
     ``"p75_ms_by_client"``, ``"p25_ms_by_client"``,
     ``"p10_ms_by_client"``, ``"p5_ms_by_client"``,
     ``"p1_ms_by_client"``, ``"p99_9_ms_by_client"``,
-    ``"p99_99_ms_by_client"`` or
-    ``"p99_999_ms_by_client"``; the
+    ``"p99_99_ms_by_client"``,
+    ``"p99_999_ms_by_client"`` or ``"iqr_ms_by_client"``; the
     validation is identical
     either way, so the splits are known or unknown
     together.
@@ -2104,7 +2144,7 @@ def _per_client_latency_time_series(times_by_client,
 
     # Latencies for a client with no completion times cannot be
     # placed in a second; that is misalignment, not a
-    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999.
+    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr.
     for client, samples in latencies_by_client.items():
         if not _client(client) or not _numbers(samples) \
                 or any(v < 0 for v in samples) \
@@ -2166,6 +2206,19 @@ def _per_client_latency_time_series(times_by_client,
                           / 1_000_000
                           if counts[c].get(s) else None)
                  for c in sorted(totals)}}
+            for s in range(n)
+        ]
+    if key == "iqr_ms_by_client":
+        def _iqr_ms(c, s):
+            if not counts[c].get(s):
+                return None
+            ordered = sorted(samples_by_second[c][s])
+            return ((percentile(ordered, 75)
+                     - percentile(ordered, 25)) / 1_000_000)
+        return [
+            {"second": s,
+             key: {str(c): _iqr_ms(c, s)
+                   for c in sorted(totals)}}
             for s in range(n)
         ]
     if key == "stddev_ms_by_client":

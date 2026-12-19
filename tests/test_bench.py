@@ -1383,6 +1383,31 @@ class TestDictBaseline(unittest.TestCase):
                         p99_999_bucket["p99_999_ms_by_client"][client],
                         max_bucket["max_ms_by_client"][client])
 
+        # The per-client per-second IQRs line up with the
+        # counts too: a client that completed nothing that
+        # second has no IQR, and an IQR is at most that
+        # client's spread that second.
+        per_client_iqr = result.per_client_iqr_time_series
+        per_client_spread = result.per_client_spread_time_series
+        self.assertEqual(len(per_client_iqr),
+                         len(result.time_series))
+        for count_bucket, iqr_bucket, spread_bucket in zip(
+                per_client, per_client_iqr, per_client_spread):
+            self.assertEqual(
+                set(iqr_bucket["iqr_ms_by_client"]),
+                set(count_bucket["ops_by_client"]))
+            for client, count in \
+                    count_bucket["ops_by_client"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        iqr_bucket["iqr_ms_by_client"][client])
+                else:
+                    self.assertGreaterEqual(
+                        iqr_bucket["iqr_ms_by_client"][client], 0.0)
+                    self.assertLessEqual(
+                        iqr_bucket["iqr_ms_by_client"][client],
+                        spread_bucket["spread_ms_by_client"][client])
+
     def test_per_op_time_series_read_only_mix(self):
         # A read-only mix records GET times only: no SET column data.
         workload = Workload(ops=100, clients=2, keys=20, value_size=8,
