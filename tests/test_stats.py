@@ -4,6 +4,7 @@ import unittest
 
 from kvbench.stats import error_time_series, histogram, percentile, \
     per_client_error_time_series, per_client_iqr_time_series, \
+    per_client_mad_time_series, \
     per_client_max_time_series, \
     per_client_mean_time_series, per_client_min_time_series, \
     per_client_p50_time_series, \
@@ -3359,6 +3360,71 @@ class TestPerClientIqrTimeSeries(unittest.TestCase):
         self.assertEqual(series[0]["iqr_ms_by_client"],
                          {"1": None})
         self.assertEqual(series[4]["iqr_ms_by_client"],
+                         {"1": 0.0})
+
+
+class TestPerClientMadTimeSeries(unittest.TestCase):
+    def test_known_times_and_latencies(self):
+        # Client 0 in second 0: 1..100 ms (p50 50.0, mad
+        # 25.0, spread 99.0); client 1 in second 0: 99 at
+        # 10 ms plus one 100 ms outlier (mad 0.0 despite
+        # the 90.0 spread); a lone 4 ms client-0 op in
+        # second 2 (mad 0.0). A client that completed
+        # nothing in a second reads None, not 0.0 (keys as
+        # strings for JSON), and each per-client mad is at
+        # most that client's spread that second.
+        times = {0: [0.1] * 100 + [2.3], 1: [0.5] * 100}
+        latencies = {
+            0: [i * 1_000_000 for i in range(1, 101)]
+               + [4_000_000],
+            1: [10_000_000] * 99 + [100_000_000]}
+        series = per_client_mad_time_series(times, latencies, 3)
+        self.assertEqual(series[0]["mad_ms_by_client"],
+                         {"0": 25.0, "1": 0.0})
+        self.assertEqual(series[1]["mad_ms_by_client"],
+                         {"0": None, "1": None})
+        self.assertEqual(series[2]["mad_ms_by_client"],
+                         {"0": 0.0, "1": None})
+        spreads = per_client_spread_time_series(
+            times, latencies, 3)
+        for bucket, spread_bucket in zip(series, spreads):
+            for client, mad in \
+                    bucket["mad_ms_by_client"].items():
+                if mad is not None:
+                    self.assertGreaterEqual(mad, 0.0)
+                    self.assertLessEqual(
+                        mad,
+                        spread_bucket["spread_ms_by_client"][client])
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(
+            per_client_mad_time_series({}, {}, 2),
+            [{"second": 0, "mad_ms_by_client": {}},
+             {"second": 1, "mad_ms_by_client": {}}])
+        self.assertEqual(per_client_mad_time_series({}, {}, 0), [])
+        self.assertEqual(
+            per_client_mad_time_series({0: []}, {}, 1),
+            [{"second": 0, "mad_ms_by_client": {"0": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        self.assertIsNone(per_client_mad_time_series(
+            None, {0: [1_000_000]}, 3))
+        self.assertIsNone(per_client_mad_time_series(
+            {0: [0.1]}, None, 3))
+        for latencies in ({}, {0: []},
+                          {0: [1_000_000, 2_000_000]},
+                          {0: [1_000_000], 1: [1_000_000]},
+                          {0: [-1]}, {-1: [1]}):
+            self.assertIsNone(per_client_mad_time_series(
+                {0: [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_client_mad_time_series(
+            {1: [4.1]}, {1: [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["mad_ms_by_client"],
+                         {"1": None})
+        self.assertEqual(series[4]["mad_ms_by_client"],
                          {"1": 0.0})
 
 

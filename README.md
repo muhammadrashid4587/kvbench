@@ -436,7 +436,9 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # deviation (median of |latency - p50|), and one
 # column per op (set_mad_ms, get_mad_ms, incr_mad_ms,
 # del_mad_ms) carrying that op's median absolute
-# deviation in each second
+# deviation in each second, and one column per client
+# (client_0_mad_ms, ...) carrying that client's median
+# absolute deviation in each second
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -720,6 +722,9 @@ interquartile range in the same second, and a
 absolute deviation (median of |latency - p50|), and
 one column per op (`set_mad_ms`, `get_mad_ms`,
 `incr_mad_ms`, `del_mad_ms`) carrying that op's
+median absolute deviation in the same second, and
+one column per client (`client_0_mad_ms`,
+`client_1_mad_ms`, ...) carrying that client's
 median absolute deviation in the same second — see
 below),
 `--history` (record this run in the history file so later runs can
@@ -2296,7 +2301,15 @@ deviation (the median of |latency - its p50|) in the
 second from the per-op latencies, so which op's
 robust spread widened does not read as uniform; an op
 that completed nothing that second reads `n/a` there,
-not 0.000 — a MAD over no ops is undefined.
+not 0.000 — a MAD over no ops is undefined. One column
+per client that ran or failed (`Client 0 MAD (ms)` and
+so on) follows those, carrying that client's median
+absolute deviation (the median of |latency - its p50|)
+in the second from the per-client latencies, so which
+client's robust spread widened does not read as
+uniform either; a client that completed nothing that
+second reads `n/a` there, not 0.000 — a MAD over no
+ops is undefined.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -2315,7 +2328,7 @@ result whose per-op or per-client latencies do not
 line up with its per-op or per-client times reads
 `n/a` in that mean, max, p99, p95, p50, min, spread,
 stddev, p90, p75, p25, p10, p5, p1, p99.9, p99.99,
-p99.999 and IQR split too, while
+p99.999, IQR and MAD split too, while
 its counts still show).
 The JSON report carries the same series per result under
 `time_series`, each bucket carrying its count under `errors`, its
@@ -2499,7 +2512,11 @@ whose max differs from its min, where it cannot be
 derived from the other fields) and its per-op median
 absolute deviations under `mad_ms_by_op` (that op's
 median of |latency - its p50|; null where the table
-reads `n/a`).
+reads `n/a`) and its per-client median absolute
+deviations under `mad_ms_by_client` (client indices
+as strings, that client's median of
+|latency - its p50|; null where the table reads
+`n/a`).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -2535,7 +2552,8 @@ columns after that, per-client p99.999 columns after
 those, and an `iqr_ms` column after those, per-op
 IQR columns after that, per-client IQR columns after
 those, and a `mad_ms` column after those, per-op
-MAD columns after that (see below)
+MAD columns after that, per-client MAD columns after
+those (see below)
 and one
 column per operation type
 that ran or failed in any result
@@ -3164,7 +3182,18 @@ so which op's robust spread widened plots too; an op
 that completed nothing that second reads `n/a` (not
 0.000), and a result built before per-op completion
 times were kept, or whose per-op latencies do not
-line up with them, reads `n/a` there.
+line up with them, reads `n/a` there. After those, one
+column per client that ran or failed in any result
+(`client_0_mad_ms`, `client_1_mad_ms`, ...) carries
+that client's median absolute deviation (the median of
+|latency - its p50|) in the same second — the same
+split the JSON buckets carry under `mad_ms_by_client`
+and the Markdown table's per-client MAD columns show —
+so which client's robust spread widened plots too; a
+client that completed nothing that second reads `n/a`
+(not 0.000), and a result built before per-client
+completion times were kept, or whose per-client
+latencies do not line up with them, reads `n/a` there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -4786,20 +4815,31 @@ make test
   and for a result whose per-op latencies do not line
   up with its per-op times, so which op's robust spread
   widened does not read as uniform.
-  Next: per-client per-second median absolute
-  deviation — `mad_ms_by_client` (client indices as
-  strings) on each JSON `time_series` bucket (that
-  client's median of |latency - its p50| from the
-  per-client latencies parallel to the per-client
-  completion times), per-client MAD columns after the
-  per-op MAD columns in the Markdown table, and
-  `client_0_mad_ms`-style columns after the per-op MAD
+  Done in 0.171.0: per-client per-second median
+  absolute deviation — `mad_ms_by_client` (client
+  indices as strings) on each JSON `time_series`
+  bucket (that client's median of |latency - its p50|
+  from the per-client latencies parallel to the
+  per-client completion times), per-client MAD columns
+  after the per-op MAD columns in the Markdown table,
+  and `client_0_mad_ms`-style columns after the per-op
+  MAD columns in the CSV, appended so existing
+  positions do not move; null/n/a for a client that
+  completed nothing that second and for a result whose
+  per-client latencies do not line up with its
+  per-client times, so which client's robust spread
+  widened does not read as uniform.
+  Next: overall per-second geometric mean latency —
+  `geomean_ms` (exp of the mean of log latencies from
+  the same per-second samples) on each JSON
+  `time_series` bucket, a `geomean (ms)` column after
+  the per-client MAD columns in the Markdown table,
+  and a `geomean_ms` column after the per-client MAD
   columns in the CSV, appended so existing positions
-  do not move; null/n/a for a client that completed
-  nothing that second and for a result whose per-client
-  latencies do not line up with its per-client times,
-  so which client's robust spread widened does not read
-  as uniform.
+  do not move; 0.0 in a second with no ops, null/n/a
+  for a bucket built before geomean was kept whose max
+  differs from its min, so a multiplicative centre
+  reads per second apart from the arithmetic mean.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -5915,7 +5955,20 @@ make test
   that completed nothing that second and for a result
   built before per-op completion times were kept or
   whose per-op latencies do not line up with them.
-  Done in 0.170.0.
+  Done in 0.170.0. Per-client per-second median
+  absolute deviation: `mad_ms_by_client` (client
+  indices as strings, that client's median of
+  |latency - its p50| from the per-client latencies
+  parallel to the per-client completion times) on each
+  JSON `time_series` bucket, per-client MAD columns
+  after the per-op MAD columns in the Markdown
+  latency-over-time table, and `client_0_mad_ms`-style
+  columns after the per-op MAD columns in the CSV,
+  appended so existing positions do not move; null/n/a
+  for a client that completed nothing that second and
+  for a result built before per-client completion times
+  were kept or whose per-client latencies do not line
+  up with them. Done in 0.171.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

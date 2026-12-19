@@ -2172,6 +2172,46 @@ def per_client_iqr_time_series(times_by_client,
         "iqr_ms_by_client")
 
 
+def per_client_mad_time_series(times_by_client,
+                               latencies_by_client, n_seconds):
+    """Per-second median absolute deviation (ms) per client.
+
+    ``times_by_client`` maps a client index (0, 1, ...) to its
+    successful completion times (seconds since the run started)
+    and ``latencies_by_client`` maps the same client to its
+    latencies in ns, parallel to those times — the same samples
+    :func:`per_client_p50_time_series` takes the median of,
+    taking the median of |latency - that client's p50| in the
+    second instead (like the overall per-second ``mad_ms`` and
+    the per-op ``mad_ms_by_op``, with p50 the nearest-rank
+    median). Returns a list of
+    ``{"second": int, "mad_ms_by_client": {client: mad_ms or
+    None}}`` dicts, one per second from 0 through at least
+    ``n_seconds - 1``, extended past it when a recorded
+    completion lands there, so the MADs line up with the
+    overall series and the per-client counts by index: a
+    second where one client's robust spread widened while
+    another stayed tight no longer reads as uniform widening,
+    and each client's MAD is at most its spread that second
+    (a single op reads 0.0). Client keys are strings
+    (``"0"``, ``"1"``) so the buckets serialize to JSON
+    unchanged. Every client in ``times_by_client`` carries an
+    entry in every bucket — ``None`` in a second where it
+    completed nothing, since a MAD over no ops is undefined,
+    not 0.000. An empty mapping is a recorded run with no
+    successful ops and reads an empty map per second.
+    ``None`` — a result built before completion times were
+    kept by client, or whose per-client latencies do not line
+    up with its per-client times (a missing/short/long list,
+    samples for a client with no times, or unusable hand-made
+    values) — returns ``None``: the per-client MADs are
+    unknown (n/a), not fabricated.
+    """
+    return _per_client_latency_time_series(
+        times_by_client, latencies_by_client, n_seconds,
+        "mad_ms_by_client")
+
+
 def _per_client_latency_time_series(times_by_client,
                                     latencies_by_client,
                                     n_seconds, key):
@@ -2186,7 +2226,8 @@ def _per_client_latency_time_series(times_by_client,
     ``"p10_ms_by_client"``, ``"p5_ms_by_client"``,
     ``"p1_ms_by_client"``, ``"p99_9_ms_by_client"``,
     ``"p99_99_ms_by_client"``,
-    ``"p99_999_ms_by_client"`` or ``"iqr_ms_by_client"``; the
+    ``"p99_999_ms_by_client"``, ``"iqr_ms_by_client"`` or
+    ``"mad_ms_by_client"``; the
     validation is identical
     either way, so the splits are known or unknown
     together.
@@ -2282,6 +2323,21 @@ def _per_client_latency_time_series(times_by_client,
         return [
             {"second": s,
              key: {str(c): _iqr_ms(c, s)
+                   for c in sorted(totals)}}
+            for s in range(n)
+        ]
+    if key == "mad_ms_by_client":
+        def _mad_ms(c, s):
+            if not counts[c].get(s):
+                return None
+            samples = samples_by_second[c][s]
+            p50_ns = percentile(sorted(samples), 50)
+            return (median([abs(sample - p50_ns)
+                            for sample in samples])
+                    / 1_000_000)
+        return [
+            {"second": s,
+             key: {str(c): _mad_ms(c, s)
                    for c in sorted(totals)}}
             for s in range(n)
         ]
