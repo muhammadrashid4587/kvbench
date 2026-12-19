@@ -946,6 +946,28 @@ class TestDictBaseline(unittest.TestCase):
                     self.assertLessEqual(
                         iqr_bucket["iqr_ms_by_op"][op],
                         spread_bucket["spread_ms_by_op"][op])
+        # The per-op per-second MADs line up with the
+        # counts too: an op that completed nothing that
+        # second has no MAD, and a MAD is at most that
+        # op's spread that second.
+        per_op_mad = result.per_op_mad_time_series
+        self.assertEqual(len(per_op_mad),
+                         len(result.time_series))
+        for count_bucket, mad_bucket, spread_bucket in zip(
+                per_op, per_op_mad, per_op_spread):
+            self.assertEqual(
+                set(mad_bucket["mad_ms_by_op"]),
+                set(count_bucket["ops_by_op"]))
+            for op, count in count_bucket["ops_by_op"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        mad_bucket["mad_ms_by_op"][op])
+                else:
+                    self.assertGreaterEqual(
+                        mad_bucket["mad_ms_by_op"][op], 0.0)
+                    self.assertLessEqual(
+                        mad_bucket["mad_ms_by_op"][op],
+                        spread_bucket["spread_ms_by_op"][op])
         # The per-client per-second means line up the same way:
         # weighting each client's mean by its count that second
         # reproduces the overall mean, and a client that

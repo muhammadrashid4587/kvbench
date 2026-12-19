@@ -21,6 +21,7 @@ from kvbench.stats import error_time_series, histogram, percentile, \
     per_client_spread_time_series, \
     per_client_stddev_time_series, per_client_time_series, \
     per_op_error_time_series, per_op_iqr_time_series, \
+    per_op_mad_time_series, \
     per_op_max_time_series, \
     per_op_mean_time_series, per_op_min_time_series, \
     per_op_p50_time_series, \
@@ -1819,6 +1820,70 @@ class TestPerOpIqrTimeSeries(unittest.TestCase):
         self.assertEqual(series[0]["iqr_ms_by_op"],
                          {"DEL": None})
         self.assertEqual(series[4]["iqr_ms_by_op"],
+                         {"DEL": 0.0})
+
+
+class TestPerOpMadTimeSeries(unittest.TestCase):
+    def test_known_times_and_latencies(self):
+        # SETs in second 0: 1..100 ms (p50 50.0, mad
+        # 25.0, spread 99.0); GETs in second 0: 99 at
+        # 10 ms plus one 100 ms outlier (mad 0.0 despite
+        # the 90.0 spread); a lone 4 ms SET in second 2
+        # (mad 0.0). An op that completed nothing in a
+        # second reads None, not 0.0, and each per-op mad
+        # is at most that op's spread.
+        times = {"SET": [0.1] * 100 + [2.3],
+                 "GET": [0.5] * 100}
+        latencies = {
+            "SET": [i * 1_000_000 for i in range(1, 101)]
+                   + [4_000_000],
+            "GET": [10_000_000] * 99 + [100_000_000]}
+        series = per_op_mad_time_series(times, latencies, 3)
+        self.assertEqual(series[0]["mad_ms_by_op"],
+                         {"SET": 25.0, "GET": 0.0})
+        self.assertEqual(series[1]["mad_ms_by_op"],
+                         {"SET": None, "GET": None})
+        self.assertEqual(series[2]["mad_ms_by_op"],
+                         {"SET": 0.0, "GET": None})
+        spreads = per_op_spread_time_series(
+            times, latencies, 3)
+        for bucket, spread_bucket in zip(series, spreads):
+            for op, mad in bucket["mad_ms_by_op"].items():
+                if mad is not None:
+                    self.assertGreaterEqual(mad, 0.0)
+                    self.assertLessEqual(
+                        mad,
+                        spread_bucket["spread_ms_by_op"][op])
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(
+            per_op_mad_time_series({}, {}, 2),
+            [{"second": 0, "mad_ms_by_op": {}},
+             {"second": 1, "mad_ms_by_op": {}}])
+        self.assertEqual(per_op_mad_time_series({}, {}, 0), [])
+        self.assertEqual(
+            per_op_mad_time_series({"SET": []}, {}, 1),
+            [{"second": 0, "mad_ms_by_op": {"SET": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        self.assertIsNone(per_op_mad_time_series(
+            None, {"SET": [1_000_000]}, 3))
+        self.assertIsNone(per_op_mad_time_series(
+            {"SET": [0.1]}, None, 3))
+        for latencies in ({}, {"SET": []},
+                          {"SET": [1_000_000, 2_000_000]},
+                          {"SET": [1_000_000], "GET": [1_000_000]},
+                          {"SET": [-1]}, {"BOGUS": [1]}):
+            self.assertIsNone(per_op_mad_time_series(
+                {"SET": [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_op_mad_time_series(
+            {"DEL": [4.1]}, {"DEL": [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["mad_ms_by_op"],
+                         {"DEL": None})
+        self.assertEqual(series[4]["mad_ms_by_op"],
                          {"DEL": 0.0})
 
 

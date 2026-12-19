@@ -254,8 +254,9 @@ def _time_series_buckets(result):
     ``p99_99_ms_by_client`` map (client indices as strings),
     a ``p99_999_ms_by_op`` map, a
     ``p99_999_ms_by_client`` map (client indices as strings),
-    an ``iqr_ms_by_op`` map and an ``iqr_ms_by_client`` map
-    (client indices as strings) per bucket,
+    an ``iqr_ms_by_op`` map, an ``iqr_ms_by_client`` map
+    (client indices as strings) and a ``mad_ms_by_op`` map
+    per bucket,
     from the same recorded error completion times the CSV
     export's ``errors`` column uses, so the JSON
     ``time_series``, the Markdown latency-over-time table and
@@ -422,7 +423,9 @@ def _time_series_buckets(result):
     second with no ops, like
     mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad)
     shows a robust spread around the typical op apart
-    from the stddev.
+    from the stddev, as do the per-op MADs, which name
+    which op's robust spread widened — each is the median
+    of |latency - that op's p50| that second.
     A bucket
     built before spread was kept derives it from its max
     and min, which are the same samples; a bucket built
@@ -510,7 +513,8 @@ def _time_series_buckets(result):
     per-client p99.9 split, the per-op p99.99 split,
     the per-client p99.99 split, the per-op p99.999
     split, the per-client p99.999 split, the per-op
-    IQR split and the per-client IQR split are
+    IQR split, the per-client IQR split and the per-op
+    MAD split are
     judged
     separately, so a result
     that
@@ -561,6 +565,7 @@ def _time_series_buckets(result):
     per_client_p99_999 = result.per_client_p99_999_time_series
     per_op_iqr = result.per_op_iqr_time_series
     per_client_iqr = result.per_client_iqr_time_series
+    per_op_mad = result.per_op_mad_time_series
     n = len(series)
     if counts is not None:
         n = max(n, len(counts))
@@ -644,6 +649,8 @@ def _time_series_buckets(result):
         n = max(n, len(per_op_iqr))
     if per_client_iqr is not None:
         n = max(n, len(per_client_iqr))
+    if per_op_mad is not None:
+        n = max(n, len(per_op_mad))
     buckets = []
     for i in range(n):
         if i < len(series):
@@ -974,6 +981,14 @@ def _time_series_buckets(result):
             dict(per_client_iqr[i]["iqr_ms_by_client"])
             if per_client_iqr is not None
             and i < len(per_client_iqr) else None)
+        # An op absent from the map (it only ever failed, or
+        # another result named it) has no MAD that second;
+        # readers render that n/a, like a recorded op that
+        # completed nothing, whose entry is None.
+        bucket["mad_ms_by_op"] = (
+            dict(per_op_mad[i]["mad_ms_by_op"])
+            if per_op_mad is not None
+            and i < len(per_op_mad) else None)
         # A bucket built before spread was kept still
         # carries that second's max and min from the same
         # samples, so its spread is exactly their
@@ -1411,7 +1426,10 @@ def _result_dict(result, top_n=5):
         # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr;
         # null for a bucket built before mad was kept
         # whose max differs from its min, where it cannot
-        # be derived) — the
+        # be derived) and its per-operation median absolute
+        # deviations under ``mad_ms_by_op`` (that op's median
+        # of |latency - its p50|, null for an op that
+        # completed nothing that second) — the
         # same
         # counts the
         # Markdown latency-over-time table and the CSV export
@@ -2127,7 +2145,16 @@ def render_csv(results):
     there, like
     ``mean_ms``/``max_ms``/``p99_ms``/``p95_ms``/``p50_ms``/``min_ms``/``spread_ms``/``stddev_ms``/``p90_ms``/``p75_ms``/``p25_ms``/``p10_ms``/``p5_ms``/``p1_ms``/``p99_9_ms``/``p99_99_ms``/``p99_999_ms``/``iqr_ms``,
     and a bucket built before mad was kept whose max
-    differs from its min reads ``n/a`` there.
+    differs from its min reads ``n/a`` there. After that,
+    one column per op that ran or failed in any result
+    (``set_mad_ms``, ``get_mad_ms``, ...) carries that
+    op's median absolute deviation (the median of
+    |latency - its p50|) in the same second, so which
+    op's robust spread widened plots too; an op that
+    completed nothing that second reads ``n/a`` (not
+    0.000), and a result built before per-op completion
+    times were kept — or whose per-op latencies do not
+    line up with them — reads ``n/a`` there.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
@@ -2196,7 +2223,8 @@ def render_csv(results):
                     ["iqr_ms"] +
                     [f"{op.lower()}_iqr_ms" for op in ops] +
                     [f"client_{c}_iqr_ms" for c in clients] +
-                    ["mad_ms"])
+                    ["mad_ms"] +
+                    [f"{op.lower()}_mad_ms" for op in ops])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -2425,6 +2453,11 @@ def render_csv(results):
                         if by_client_iqr is not None else None)
                     for c in clients]
             row.append(_fmt_latency_ms(bucket["mad_ms"]))
+            by_op_mad = bucket["mad_ms_by_op"]
+            row += [_fmt_latency_ms(
+                        by_op_mad.get(op)
+                        if by_op_mad is not None else None)
+                    for op in ops]
             writer.writerow(row)
     return buf.getvalue()
 
@@ -4495,7 +4528,16 @@ def _time_series_lines(result):
     appended after the per-client IQR columns so
     existing column positions do not move, and a bucket
     built before mad was kept whose max differs from
-    its min reads n/a there, not 0.000.
+    its min reads n/a there, not 0.000. One column per
+    op that ran or failed (``SET MAD (ms)``,
+    ``GET MAD (ms)``, ``INCR MAD (ms)``,
+    ``DEL MAD (ms)``) follows that, carrying that op's
+    median absolute deviation (the median of
+    |latency - its p50|) in the second from the per-op
+    latencies, so which op's robust spread widened does
+    not read as uniform; an op that completed nothing
+    that second reads n/a there, not 0.000 — a MAD over
+    no ops is undefined.
     Seconds
     past
     the last successful op that hold only errors still get
@@ -4567,9 +4609,10 @@ def _time_series_lines(result):
         " IQR (ms) |" +
         "".join(f" {op} IQR (ms) |" for op in error_ops) +
         "".join(f" Client {c} IQR (ms) |" for c in clients) +
-        " MAD (ms) |",
+        " MAD (ms) |" +
+        "".join(f" {op} MAD (ms) |" for op in error_ops),
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (20 * len(error_ops) + 20 * len(clients) + 17),
+        " ---: |" * (21 * len(error_ops) + 20 * len(clients) + 17),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -4612,6 +4655,7 @@ def _time_series_lines(result):
         by_client_p99_999 = bucket["p99_999_ms_by_client"]
         by_op_iqr = bucket["iqr_ms_by_op"]
         by_client_iqr = bucket["iqr_ms_by_client"]
+        by_op_mad = bucket["mad_ms_by_op"]
         lines.append(
             f"| {bucket['second']} | {bucket['ops']} | "
             f"{bucket['mean_ms']:.3f} | {bucket['max_ms']:.3f} | "
@@ -4831,7 +4875,12 @@ def _time_series_lines(result):
                     by_client_iqr.get(str(c))
                     if by_client_iqr is not None else None))
                 for c in clients) +
-            " {} |".format(_fmt_latency_ms(bucket["mad_ms"]))
+            " {} |".format(_fmt_latency_ms(bucket["mad_ms"])) +
+            "".join(
+                " {} |".format(_fmt_latency_ms(
+                    by_op_mad.get(op)
+                    if by_op_mad is not None else None))
+                for op in error_ops)
         )
     lines.append("")
     return lines
@@ -6284,7 +6333,16 @@ def render_markdown(results, workload, command_line, comparison=None,
         "whose max differs from its min), the same value "
         "the buckets carry under `mad_ms`, so a robust "
         "spread around the typical op reads per second "
-        "apart from the stddev.",
+        "apart from the stddev, and the per-op MAD "
+        "columns after that carry each op's median "
+        "absolute deviation that second (the median of "
+        "|latency - its p50|; n/a for an op that "
+        "completed nothing that second, and for a result "
+        "built before per-op completion times were kept "
+        "or whose per-op latencies do not line up with "
+        "them), the same MADs the buckets carry under "
+        "`mad_ms_by_op`, so which op's robust spread "
+        "widened does not read as uniform.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",

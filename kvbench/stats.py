@@ -1094,6 +1094,43 @@ def per_op_iqr_time_series(times_by_op, latencies_by_op,
         "iqr_ms_by_op")
 
 
+def per_op_mad_time_series(times_by_op, latencies_by_op,
+                           n_seconds):
+    """Per-second median absolute deviation (ms) per op type.
+
+    ``times_by_op`` maps an op name to its successful completion
+    times (seconds since the run started) and ``latencies_by_op``
+    maps the same op to its latencies in ns, parallel to those
+    times — the same samples :func:`per_op_p50_time_series`
+    takes the median of, taking the median of
+    |latency - that op's p50| in the second instead (like the
+    overall per-second ``mad_ms``, with p50 the nearest-rank
+    median). Returns a list of
+    ``{"second": int, "mad_ms_by_op": {op: mad_ms or None}}``
+    dicts, one per second from 0 through at least
+    ``n_seconds - 1``, extended past it when a recorded
+    completion lands there, so the MADs line up with the
+    overall series and the per-op counts by index: a second
+    where SETs' robust spread widened while GETs stayed tight
+    no longer reads as uniform widening, and each op's MAD
+    is at most its spread that second (a single op reads
+    0.0). Every op in ``times_by_op`` carries an entry in
+    every bucket — ``None`` in a second where it completed
+    nothing, since a MAD over no ops is undefined, not
+    0.000. An empty mapping is a recorded run with no
+    successful ops and reads an empty map per second.
+    ``None`` — a result built before completion times were
+    kept by op, or whose per-op latencies do not line up
+    with its per-op times (a missing/short/long list,
+    samples for an op with no times, or unusable hand-made
+    values) — returns ``None``: the per-op MADs are unknown
+    (n/a), not fabricated.
+    """
+    return _per_op_latency_time_series(
+        times_by_op, latencies_by_op, n_seconds,
+        "mad_ms_by_op")
+
+
 def _per_op_latency_time_series(times_by_op, latencies_by_op,
                                 n_seconds, key):
     """Shared bucketing for the per-op latency series.
@@ -1106,7 +1143,8 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
     ``"p25_ms_by_op"``, ``"p10_ms_by_op"``,
     ``"p5_ms_by_op"``, ``"p1_ms_by_op"``,
     ``"p99_9_ms_by_op"``, ``"p99_99_ms_by_op"``,
-    ``"p99_999_ms_by_op"`` or ``"iqr_ms_by_op"``; the
+    ``"p99_999_ms_by_op"``, ``"iqr_ms_by_op"`` or
+    ``"mad_ms_by_op"``; the
     validation
     is identical either
     way, so the splits are known or unknown together.
@@ -1195,6 +1233,20 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
         return [
             {"second": s,
              key: {op: _iqr_ms(op, s) for op in totals}}
+            for s in range(n)
+        ]
+    if key == "mad_ms_by_op":
+        def _mad_ms(op, s):
+            if not counts[op].get(s):
+                return None
+            samples = samples_by_second[op][s]
+            p50_ns = percentile(sorted(samples), 50)
+            return (median([abs(sample - p50_ns)
+                            for sample in samples])
+                    / 1_000_000)
+        return [
+            {"second": s,
+             key: {op: _mad_ms(op, s) for op in totals}}
             for s in range(n)
         ]
     if key == "stddev_ms_by_op":
