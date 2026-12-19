@@ -1479,6 +1479,36 @@ class TestDictBaseline(unittest.TestCase):
                         mad_bucket["mad_ms_by_client"][client],
                         spread_bucket["spread_ms_by_client"][client])
 
+        # The per-client per-second geomeans line up with
+        # the counts too: a client that completed nothing
+        # that second has no geomean, and a geomean is at
+        # most that client's mean that second.
+        per_client_geomean = \
+            result.per_client_geomean_time_series
+        self.assertEqual(len(per_client_geomean),
+                         len(result.time_series))
+        for count_bucket, geomean_bucket, mean_bucket in zip(
+                per_client, per_client_geomean,
+                per_client_mean):
+            self.assertEqual(
+                set(geomean_bucket["geomean_ms_by_client"]),
+                set(count_bucket["ops_by_client"]))
+            for client, count in \
+                    count_bucket["ops_by_client"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        geomean_bucket["geomean_ms_by_client"]
+                        [client])
+                else:
+                    self.assertGreaterEqual(
+                        geomean_bucket["geomean_ms_by_client"]
+                        [client], 0.0)
+                    self.assertLessEqual(
+                        geomean_bucket["geomean_ms_by_client"]
+                        [client],
+                        mean_bucket["mean_ms_by_client"][client]
+                        + 1e-9)
+
     def test_per_op_time_series_read_only_mix(self):
         # A read-only mix records GET times only: no SET column data.
         workload = Workload(ops=100, clients=2, keys=20, value_size=8,

@@ -4,7 +4,9 @@ import unittest
 
 from kvbench.stats import error_time_series, geometric_mean, \
     histogram, percentile, \
-    per_client_error_time_series, per_client_iqr_time_series, \
+    per_client_error_time_series, \
+    per_client_geomean_time_series, \
+    per_client_iqr_time_series, \
     per_client_mad_time_series, \
     per_client_max_time_series, \
     per_client_mean_time_series, per_client_min_time_series, \
@@ -3538,6 +3540,83 @@ class TestPerClientMadTimeSeries(unittest.TestCase):
                          {"1": None})
         self.assertEqual(series[4]["mad_ms_by_client"],
                          {"1": 0.0})
+
+
+class TestPerClientGeomeanTimeSeries(unittest.TestCase):
+    def test_known_times_and_latencies(self):
+        # Client 0 in second 0: 1 ms and 4 ms (geomean
+        # 2.0, apart from the 2.5 mean); client 1 in
+        # second 0: 2 ms and 8 ms (geomean 4.0); a lone
+        # 4 ms client-0 op in second 2 (geomean 4.0). A
+        # client that completed nothing in a second reads
+        # None, not 0.0 (keys as strings for JSON), and
+        # each per-client geomean sits between that
+        # client's min and mean that second.
+        times = {0: [0.1, 0.2, 2.3], 1: [0.5, 0.6]}
+        latencies = {0: [1_000_000, 4_000_000, 4_000_000],
+                     1: [2_000_000, 8_000_000]}
+        series = per_client_geomean_time_series(
+            times, latencies, 3)
+        self.assertEqual(series[0]["geomean_ms_by_client"],
+                         {"0": 2.0, "1": 4.0})
+        self.assertEqual(series[1]["geomean_ms_by_client"],
+                         {"0": None, "1": None})
+        self.assertEqual(series[2]["geomean_ms_by_client"],
+                         {"0": 4.0, "1": None})
+        means = per_client_mean_time_series(
+            times, latencies, 3)
+        mins = per_client_min_time_series(
+            times, latencies, 3)
+        for bucket, mean_bucket, min_bucket in zip(
+                series, means, mins):
+            for client, geomean in \
+                    bucket["geomean_ms_by_client"].items():
+                if geomean is not None:
+                    self.assertGreaterEqual(
+                        geomean,
+                        min_bucket["min_ms_by_client"][client])
+                    self.assertLessEqual(
+                        geomean,
+                        mean_bucket["mean_ms_by_client"][client])
+        # A zero sample makes that client's product (and
+        # so geomean) exactly 0.0.
+        zero = per_client_geomean_time_series(
+            {0: [0.1, 0.2]}, {0: [0, 4_000_000]}, 1)
+        self.assertEqual(zero[0]["geomean_ms_by_client"],
+                         {"0": 0.0})
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(
+            per_client_geomean_time_series({}, {}, 2),
+            [{"second": 0, "geomean_ms_by_client": {}},
+             {"second": 1, "geomean_ms_by_client": {}}])
+        self.assertEqual(
+            per_client_geomean_time_series({}, {}, 0), [])
+        self.assertEqual(
+            per_client_geomean_time_series({0: []}, {}, 1),
+            [{"second": 0,
+              "geomean_ms_by_client": {"0": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        self.assertIsNone(per_client_geomean_time_series(
+            None, {0: [1_000_000]}, 3))
+        self.assertIsNone(per_client_geomean_time_series(
+            {0: [0.1]}, None, 3))
+        for latencies in ({}, {0: []},
+                          {0: [1_000_000, 2_000_000]},
+                          {0: [1_000_000], 1: [1_000_000]},
+                          {0: [-1]}, {-1: [1]}):
+            self.assertIsNone(per_client_geomean_time_series(
+                {0: [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_client_geomean_time_series(
+            {1: [4.1]}, {1: [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["geomean_ms_by_client"],
+                         {"1": None})
+        self.assertEqual(series[4]["geomean_ms_by_client"],
+                         {"1": 2.0})
 
 
 if __name__ == "__main__":
