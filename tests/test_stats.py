@@ -3,6 +3,7 @@
 import unittest
 
 from kvbench.stats import error_time_series, geometric_mean, \
+    harmonic_mean, \
     histogram, percentile, \
     per_client_error_time_series, \
     per_client_geomean_time_series, \
@@ -136,7 +137,8 @@ class TestTimeSeries(unittest.TestCase):
                           "p99_99_ms": 2.0,
                           "p99_999_ms": 2.0,
                           "iqr_ms": 1.0, "mad_ms": 0.5,
-                          "geomean_ms": 1.414213562373095})
+                          "geomean_ms": 1.414213562373095,
+                          "harmonic_ms": 1.3333333333333333})
         self.assertEqual(series[1],
                          {"second": 1, "ops": 0, "mean_ms": 0.0,
                           "max_ms": 0.0, "p99_ms": 0.0,
@@ -149,7 +151,8 @@ class TestTimeSeries(unittest.TestCase):
                           "p99_99_ms": 0.0,
                           "p99_999_ms": 0.0,
                           "iqr_ms": 0.0, "mad_ms": 0.0,
-                          "geomean_ms": 0.0})
+                          "geomean_ms": 0.0,
+                          "harmonic_ms": 0.0})
         self.assertEqual(series[2],
                          {"second": 2, "ops": 1, "mean_ms": 4.0,
                           "max_ms": 4.0, "p99_ms": 4.0,
@@ -162,7 +165,8 @@ class TestTimeSeries(unittest.TestCase):
                           "p99_99_ms": 4.0,
                           "p99_999_ms": 4.0,
                           "iqr_ms": 0.0, "mad_ms": 0.0,
-                          "geomean_ms": 4.0})
+                          "geomean_ms": 4.0,
+                          "harmonic_ms": 4.0})
 
     def test_p99_distinguishes_outlier_from_broadly_slow(self):
         # Second 0: 99 ops at 1 ms and one 100 ms outlier —
@@ -612,6 +616,38 @@ class TestTimeSeries(unittest.TestCase):
             geometric_mean([])
         with self.assertRaises(ValueError):
             geometric_mean([-1.0, 4.0])
+
+    def test_harmonic_fastest_weighted_centre_per_second(self):
+        # Second 0: 1 ms and 4 ms — harmonic mean 1.6,
+        # below the 2.0 geometric and 2.5 arithmetic
+        # means, weighted toward the fastest op. Second
+        # 2: 2 ms and 8 ms — harmonic mean 3.2, apart
+        # from the 4.0 geomean and 5.0 mean. The empty
+        # second 1 reads harmonic 0.0, like mean/max. A
+        # zero sample makes a reciprocal infinite, so
+        # the harmonic mean is 0.0 in the limit.
+        series = time_series(
+            [1_000_000, 4_000_000, 2_000_000, 8_000_000],
+            [0.1, 0.2, 2.1, 2.2])
+        self.assertEqual([b["harmonic_ms"] for b in series],
+                         [1.6, 0.0, 3.2])
+        for bucket in series:
+            if bucket["ops"]:
+                self.assertLessEqual(bucket["harmonic_ms"],
+                                     bucket["geomean_ms"])
+                self.assertGreaterEqual(bucket["harmonic_ms"],
+                                        bucket["min_ms"])
+                self.assertLessEqual(bucket["harmonic_ms"],
+                                     bucket["max_ms"])
+        zero = time_series([0, 4_000_000], [0.1, 0.2])
+        self.assertEqual(zero[0]["harmonic_ms"], 0.0)
+        self.assertEqual(harmonic_mean([1.0, 4.0]), 1.6)
+        self.assertEqual(harmonic_mean([0.0, 4.0]), 0.0)
+        self.assertEqual(harmonic_mean([4.0]), 4.0)
+        with self.assertRaises(ValueError):
+            harmonic_mean([])
+        with self.assertRaises(ValueError):
+            harmonic_mean([-1.0, 4.0])
 
     def test_empty(self):
         self.assertEqual(time_series([], []), [])

@@ -613,7 +613,9 @@ def build_parser():
                         "latency, per-op per-second "
                         "geometric mean latency, "
                         "per-client per-second "
-                        "geometric mean latency) "
+                        "geometric mean latency, "
+                        "per-second harmonic mean "
+                        "latency) "
                         "for "
                         "plotting, "
                         "e.g. timeseries.csv")
