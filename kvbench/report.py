@@ -222,7 +222,7 @@ def _time_series_buckets(result):
     """Per-second buckets with that second's split counts.
 
     The overall series (second, ops,
-    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999 latency)
+    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr latency)
     plus an ``errors`` count, an ``errors_by_op`` map, an
     ``errors_by_client`` map, an ``ops_by_client`` map
     (client indices as strings), an ``ops_by_op`` map, a
@@ -405,7 +405,13 @@ def _time_series_buckets(result):
     per-op p99.999 latencies, which name which op's shape
     between its p99.99 and its max moved, and the per-client
     p99.999 latencies, which name which client's shape
-    between its p99.99 and its max moved. A bucket
+    between its p99.99 and its max moved — and the bucket's
+    overall ``iqr_ms`` (that second's p75 minus its p25,
+    both nearest-rank from the same samples; 0.0 in a
+    second with no ops, like
+    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999)
+    shows the middle half's width apart from the full
+    spread. A bucket
     built before spread was kept derives it from its max
     and min, which are the same samples; a bucket built
     before stddev was kept cannot derive it from those
@@ -452,11 +458,16 @@ def _time_series_buckets(result):
     cannot derive it from the other fields (except where
     max equals min, when every sample is that value and
     the p99.999 is exactly it, including 0.0 with no
-    ops), so it reads None there too.
+    ops), so it reads None there too; a bucket built
+    before iqr was kept derives it from its p75 and p25
+    where both were kept (including where max equals
+    min, when both are that value and the iqr is exactly
+    0.0), and reads None where either is unknown, not a
+    fabricated 0.
     Errors landing
     after the
     last successful op extend the buckets (0 ops, 0.0
-    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999)
+    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr)
     instead of being dropped — including a run where nothing
     succeeded, whose failure seconds still show — so the counts
     sum to the run's error total. A recorded run with no
@@ -624,7 +635,7 @@ def _time_series_buckets(result):
                       "p25_ms": 0.0, "p10_ms": 0.0,
                       "p5_ms": 0.0, "p1_ms": 0.0,
                       "p99_9_ms": 0.0, "p99_99_ms": 0.0,
-                      "p99_999_ms": 0.0}
+                      "p99_999_ms": 0.0, "iqr_ms": 0.0}
         bucket["errors"] = (counts[i] if counts is not None
                             and i < len(counts) else None)
         bucket["errors_by_op"] = (
@@ -1039,6 +1050,19 @@ def _time_series_buckets(result):
                 bucket["max_ms"]
                 if bucket["max_ms"] == bucket["min_ms"]
                 else None)
+        # A bucket built before iqr was kept derives it
+        # from its p75 and p25 where both are known (the
+        # backfills above make both the sample value
+        # where max equals min, so the iqr is exactly
+        # 0.0 there, including no ops). Where either is
+        # unknown it is unknown too: None, not a
+        # fabricated 0.
+        if "iqr_ms" not in bucket:
+            bucket["iqr_ms"] = (
+                bucket["p75_ms"] - bucket["p25_ms"]
+                if bucket["p75_ms"] is not None
+                and bucket["p25_ms"] is not None
+                else None)
         buckets.append(bucket)
     return buckets
 
@@ -1316,7 +1340,13 @@ def _result_dict(result, top_n=5):
         # per-client p99.999 latencies under
         # ``p99_999_ms_by_client`` (client indices as strings,
         # nearest-rank, null for a client that completed
-        # nothing that second) — the
+        # nothing that second), and its overall per-second
+        # interquartile range under ``iqr_ms`` (p75 minus
+        # p25, 0.0 in a second with no ops, like
+        # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999;
+        # null for a bucket built before p75/p25 were kept
+        # whose max differs from its min, where it cannot
+        # be derived) — the
         # same
         # counts the
         # Markdown latency-over-time table and the CSV export
@@ -1509,7 +1539,7 @@ def render_csv(results):
     Results with no time series (built without completion times)
     contribute no rows — unless they carry error completion times,
     in which case their failure seconds still get rows (0 ops,
-    0.000 mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999) so an
+    0.000 mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr) so an
     all-failure run is not invisible.
     One column per operation type that ran or failed in any result
     (``set_ops``, ``get_ops``, ``incr_ops``, ``del_ops``) carries
@@ -1993,7 +2023,17 @@ def render_csv(results):
     second reads ``n/a`` (not 0.000), and a result built
     before per-client completion times were kept — or
     whose per-client latencies do not line up with them —
-    reads ``n/a`` there.
+    reads ``n/a`` there. An ``iqr_ms`` column, appended
+    after those so existing positions do not move,
+    carries that second's overall interquartile range
+    (p75 minus p25) — the same value the JSON bucket
+    carries under ``iqr_ms`` and the Markdown table's
+    IQR column shows — so the middle half's width plots
+    per second apart from the full spread; a second with
+    no ops reads 0.000 there, like
+    ``mean_ms``/``max_ms``/``p99_ms``/``p95_ms``/``p50_ms``/``min_ms``/``spread_ms``/``stddev_ms``/``p90_ms``/``p75_ms``/``p25_ms``/``p10_ms``/``p5_ms``/``p1_ms``/``p99_9_ms``/``p99_99_ms``/``p99_999_ms``,
+    and a bucket built before p75/p25 were kept whose
+    max differs from its min reads ``n/a`` there.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
@@ -2058,7 +2098,8 @@ def render_csv(results):
                     [f"client_{c}_p99_99_ms" for c in clients] +
                     ["p99_999_ms"] +
                     [f"{op.lower()}_p99_999_ms" for op in ops] +
-                    [f"client_{c}_p99_999_ms" for c in clients])
+                    [f"client_{c}_p99_999_ms" for c in clients] +
+                    ["iqr_ms"])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -2275,6 +2316,7 @@ def render_csv(results):
                         by_client_p99_999.get(str(c))
                         if by_client_p99_999 is not None else None)
                     for c in clients]
+            row.append(_fmt_latency_ms(bucket["iqr_ms"]))
             writer.writerow(row)
     return buf.getvalue()
 
@@ -4306,7 +4348,17 @@ def _time_series_lines(result):
     completed nothing that second reads n/a there, not
     0.000, as does a result built before per-client
     completion times were kept (or whose per-client
-    latencies do not line up with them).
+    latencies do not line up with them), and
+    an ``IQR (ms)`` column follows those, carrying that
+    second's overall interquartile range (p75 minus
+    p25) from the same buckets, so the middle half's
+    width reads per second apart from the full spread;
+    a second with no ops reads 0.000 there, like
+    Mean/Max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999;
+    appended after the per-client p99.999 columns so
+    existing column positions do not move, and a bucket
+    built before p75/p25 were kept whose max differs
+    from its min reads n/a there, not 0.000.
     Seconds
     past
     the last successful op that hold only errors still get
@@ -4374,9 +4426,10 @@ def _time_series_lines(result):
         "".join(f" Client {c} p99.99 (ms) |" for c in clients) +
         " p99.999 (ms) |" +
         "".join(f" {op} p99.999 (ms) |" for op in error_ops) +
-        "".join(f" Client {c} p99.999 (ms) |" for c in clients),
+        "".join(f" Client {c} p99.999 (ms) |" for c in clients) +
+        " IQR (ms) |",
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (19 * len(error_ops) + 19 * len(clients) + 15),
+        " ---: |" * (19 * len(error_ops) + 19 * len(clients) + 16),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -4624,7 +4677,8 @@ def _time_series_lines(result):
                 " {} |".format(_fmt_latency_ms(
                     by_client_p99_999.get(str(c))
                     if by_client_p99_999 is not None else None))
-                for c in clients)
+                for c in clients) +
+            " {} |".format(_fmt_latency_ms(bucket["iqr_ms"]))
         )
     lines.append("")
     return lines
@@ -6041,7 +6095,16 @@ def render_markdown(results, workload, command_line, comparison=None,
         "p99.999s the buckets carry under "
         "`p99_999_ms_by_client`, so which client's shape "
         "between its p99.99 and its max moved does not read "
-        "as uniform either.",
+        "as uniform either, and the IQR column after those "
+        "carries that second's overall interquartile range "
+        "(p75 minus p25; 0.000 in a second with no ops, "
+        "like "
+        "Mean/Max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999; "
+        "n/a for a bucket built before p75/p25 were kept "
+        "whose max differs from its min), the same value "
+        "the buckets carry under `iqr_ms`, so the middle "
+        "half's width reads per second apart from the full "
+        "spread.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",

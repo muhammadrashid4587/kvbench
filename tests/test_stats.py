@@ -127,7 +127,8 @@ class TestTimeSeries(unittest.TestCase):
                           "p10_ms": 1.0, "p5_ms": 1.0,
                           "p1_ms": 1.0, "p99_9_ms": 2.0,
                           "p99_99_ms": 2.0,
-                          "p99_999_ms": 2.0})
+                          "p99_999_ms": 2.0,
+                          "iqr_ms": 1.0})
         self.assertEqual(series[1],
                          {"second": 1, "ops": 0, "mean_ms": 0.0,
                           "max_ms": 0.0, "p99_ms": 0.0,
@@ -138,7 +139,8 @@ class TestTimeSeries(unittest.TestCase):
                           "p10_ms": 0.0, "p5_ms": 0.0,
                           "p1_ms": 0.0, "p99_9_ms": 0.0,
                           "p99_99_ms": 0.0,
-                          "p99_999_ms": 0.0})
+                          "p99_999_ms": 0.0,
+                          "iqr_ms": 0.0})
         self.assertEqual(series[2],
                          {"second": 2, "ops": 1, "mean_ms": 4.0,
                           "max_ms": 4.0, "p99_ms": 4.0,
@@ -149,7 +151,8 @@ class TestTimeSeries(unittest.TestCase):
                           "p10_ms": 4.0, "p5_ms": 4.0,
                           "p1_ms": 4.0, "p99_9_ms": 4.0,
                           "p99_99_ms": 4.0,
-                          "p99_999_ms": 4.0})
+                          "p99_999_ms": 4.0,
+                          "iqr_ms": 0.0})
 
     def test_p99_distinguishes_outlier_from_broadly_slow(self):
         # Second 0: 99 ops at 1 ms and one 100 ms outlier —
@@ -518,6 +521,33 @@ class TestTimeSeries(unittest.TestCase):
                                  bucket["p99_999_ms"])
             self.assertLessEqual(bucket["p99_999_ms"],
                                  bucket["max_ms"])
+
+    def test_iqr_middle_half_width_per_second(self):
+        # Second 0: 1..100 ms, so nearest-rank p25 is
+        # 25 ms and p75 is 75 ms — iqr 50 ms, apart from
+        # the 99 ms full spread. Second 2: 99 ops at
+        # 10 ms and one 100 ms outlier stretches the
+        # spread to 90 ms but leaves p25/p75 at 10 ms, so
+        # the iqr stays 0.0. The empty second 1 reads iqr
+        # 0.0, like mean/max and the percentiles.
+        series = time_series(
+            [i * 1_000_000 for i in range(1, 101)]
+            + [10_000_000] * 99 + [100_000_000],
+            [0.1] * 100 + [2.1] * 100)
+        self.assertEqual([b["iqr_ms"] for b in series],
+                         [50.0, 0.0, 0.0])
+        self.assertEqual([b["p75_ms"] for b in series],
+                         [75.0, 0.0, 10.0])
+        self.assertEqual([b["p25_ms"] for b in series],
+                         [25.0, 0.0, 10.0])
+        self.assertEqual([b["spread_ms"] for b in series],
+                         [99.0, 0.0, 90.0])
+        for bucket in series:
+            self.assertAlmostEqual(
+                bucket["iqr_ms"],
+                bucket["p75_ms"] - bucket["p25_ms"])
+            self.assertLessEqual(bucket["iqr_ms"],
+                                 bucket["spread_ms"])
 
     def test_empty(self):
         self.assertEqual(time_series([], []), [])

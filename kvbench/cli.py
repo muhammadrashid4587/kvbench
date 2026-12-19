@@ -600,7 +600,8 @@ def build_parser():
                         "p99.999 latency, per-op "
                         "per-second p99.999 latency, "
                         "per-client per-second "
-                        "p99.999 latency) "
+                        "p99.999 latency, per-second "
+                        "interquartile range) "
                         "for "
                         "plotting, "
                         "e.g. timeseries.csv")
