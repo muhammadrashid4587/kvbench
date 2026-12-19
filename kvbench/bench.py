@@ -42,6 +42,7 @@ from .stats import attribute_tail, error_time_series, histogram, \
     per_op_p1_time_series, \
     per_op_p99_9_time_series, \
     per_op_p99_99_time_series, \
+    per_op_p99_999_time_series, \
     per_op_p75_time_series, \
     per_op_p90_time_series, per_op_p95_time_series, \
     per_op_p99_time_series, \
@@ -1094,6 +1095,35 @@ class BenchmarkResult:
             if series is not None:
                 n = max(n, len(series))
         return per_op_p99_99_time_series(
+            self.times_by_op, self.latencies_by_op, n)
+
+    @property
+    def per_op_p99_999_time_series(self):
+        """Per-second p99.999 latency (ms) per operation type.
+
+        One ``{"second", "p99_999_ms_by_op"}`` dict per second
+        of the overall series, so the p99.999s line up with
+        :attr:`time_series` and :attr:`per_op_time_series` by
+        index — a second where SETs' shape between the p99.99
+        and the max moved while GETs stayed put no longer
+        reads as uniform; each op's p99.999 is the nearest-rank
+        99.999th percentile of that op's latencies that second.
+        ``None`` when this result carries no per-op completion
+        times, or its per-op latencies do not line up with
+        them, so readers show n/a instead of fabricated
+        p99.999s; a recorded op that completed nothing in a
+        second reads ``None`` there (a p99.999 over no ops is
+        undefined, not 0.000), including error-only seconds
+        past the last successful op, so the series is sized
+        to the error-extended bucket count.
+        """
+        n = len(self.time_series)
+        for series in (self.error_time_series,
+                       self.per_op_error_time_series,
+                       self.per_client_error_time_series):
+            if series is not None:
+                n = max(n, len(series))
+        return per_op_p99_999_time_series(
             self.times_by_op, self.latencies_by_op, n)
 
     @property

@@ -418,7 +418,11 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # each second, and one column per client
 # (client_0_p99_99_ms, ...) carrying that client's
 # p99.99 latency in each second, and a p99_999_ms
-# column with that second's overall p99.999 latency
+# column with that second's overall p99.999 latency,
+# and one column per op
+# (set_p99_999_ms, get_p99_999_ms, incr_p99_999_ms,
+# del_p99_999_ms) carrying that op's p99.999 latency in
+# each second
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -684,7 +688,10 @@ p99.99 latency in the same second, and one column per
 client (`client_0_p99_99_ms`, `client_1_p99_99_ms`,
 ...) carrying that client's p99.99 latency in the
 same second, and a `p99_999_ms` column with that
-second's overall p99.999 latency — see
+second's overall p99.999 latency, and one column per
+op (`set_p99_999_ms`, `get_p99_999_ms`,
+`incr_p99_999_ms`, `del_p99_999_ms`) carrying that op's
+p99.999 latency in the same second — see
 below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
@@ -2203,7 +2210,14 @@ like the Mean, Max, p99, p95, p50, min, spread,
 stddev, p90, p75, p25, p10, p5, p1, p99.9 and p99.99
 columns, and a bucket built before p99.999 was kept
 whose max differs from its min reads `n/a` there, not
-0.000.
+0.000. One column per op that ran or failed (`SET
+p99.999 (ms)`, `GET p99.999 (ms)`, `INCR p99.999 (ms)`,
+`DEL p99.999 (ms)`) follows that, carrying that op's
+nearest-rank p99.999 latency in the second from the
+per-op latencies, so which op's shape between its
+p99.99 and its max moved does not read as uniform; an
+op that completed nothing that second reads `n/a`
+there, not 0.000 — a p99.999 over no ops is undefined.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -2217,11 +2231,11 @@ client or op that completed nothing — every attempt failed,
 or an error-only second past the last successful op —
 reads a real 0 there, and `n/a` in its mean, max,
 p99, p95, p50, min, spread, stddev, p90, p75, p25,
-p10, p5, p1, p99.9 and p99.99 columns; a result whose
+p10, p5, p1, p99.9, p99.99 and p99.999 columns; a result whose
 per-op or per-client latencies do not line up with its
 per-op or per-client times reads `n/a` in that mean,
 max, p99, p95, p50, min, spread, stddev, p90, p75,
-p25, p10, p5, p1, p99.9 and p99.99 split too, while
+p25, p10, p5, p1, p99.9, p99.99 and p99.999 split too, while
 its counts still show).
 The JSON report carries the same series per result under
 `time_series`, each bucket carrying its count under `errors`, its
@@ -2377,7 +2391,9 @@ second with no ops, like the mean, max, p99, p95,
 p50, min, spread, stddev, p90, p75, p25, p10, p5, p1,
 p99.9 and p99.99; null for a bucket built before
 p99.999 was kept whose max differs from its min, where
-it cannot be derived from the other fields).
+it cannot be derived from the other fields) and its
+per-op p99.999 latencies under `p99_999_ms_by_op`
+(nearest-rank; null where the table reads `n/a`).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -2408,7 +2424,8 @@ column after those, per-op p99.9 columns after that,
 per-client p99.9 columns after those, and a
 `p99_99_ms` column after those, per-op p99.99 columns
 after that, per-client p99.99 columns after those,
-and a `p99_999_ms` column after those (see below)
+and a `p99_999_ms` column after those, per-op p99.999
+columns after that (see below)
 and one
 column per operation type
 that ran or failed in any result
@@ -2956,7 +2973,19 @@ there, like
 a bucket built before p99.999 was kept whose max
 differs from its min reads `n/a` there, and the column
 is appended after the per-client p99.99 columns so
-existing positions do not move.
+existing positions do not move. After that, one column
+per op that ran or failed in any result
+(`set_p99_999_ms`, `get_p99_999_ms`,
+`incr_p99_999_ms`, `del_p99_999_ms`) carries that op's
+nearest-rank p99.999 latency in the same second — the
+same split the JSON buckets carry under
+`p99_999_ms_by_op` and the Markdown table's per-op
+p99.999 columns show — so which op's shape between its
+p99.99 and its max moved plots too; an op that
+completed nothing that second reads `n/a` (not
+0.000), and a result built before per-op completion
+times were kept, or whose per-op latencies do not
+line up with them, reads `n/a` there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -4488,7 +4517,7 @@ make test
   `p99_999_ms` column at the end of the CSV, appended
   so existing positions do not move, so the shape
   between the p99.99 and the max reads per second too.
-  Next: per-op per-second p99.999 latency —
+  Done in 0.164.0: per-op per-second p99.999 latency —
   `p99_999_ms_by_op` on each JSON `time_series` bucket
   (nearest-rank from the per-op latencies parallel to
   the per-op completion times), per-op p99.999 columns
@@ -4500,6 +4529,20 @@ make test
   do not line up with its per-op times, so which op's
   shape between its p99.99 and its max moved does not
   read as uniform.
+  Next: per-client per-second p99.999 latency —
+  `p99_999_ms_by_client` (client indices as strings) on
+  each JSON `time_series` bucket (nearest-rank from
+  the per-client latencies parallel to the per-client
+  completion times), per-client p99.999 columns after
+  the per-op p99.999 columns in the Markdown table, and
+  `client_0_p99_999_ms`-style columns after the per-op
+  p99.999 columns in the CSV, appended so existing
+  positions do not move; null/n/a for a client that
+  completed nothing that second and for a result
+  whose per-client latencies do not line up with its
+  per-client times, so which client's shape between
+  its p99.99 and its max moved does not read as
+  uniform.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -5531,7 +5574,19 @@ make test
   its min), a final p99.999 column in the Markdown
   latency-over-time table, and a final `p99_999_ms`
   column in the CSV, appended so existing positions
-  do not move. Done in 0.163.0.
+  do not move. Done in 0.163.0. Per-op per-second
+  p99.999 latency: `p99_999_ms_by_op` on each JSON
+  `time_series` bucket (nearest-rank, from the per-op
+  latencies parallel to the per-op completion times),
+  per-op p99.999 columns after the overall p99.999
+  column in the Markdown latency-over-time table, and
+  `set_p99_999_ms`-style columns after `p99_999_ms` in
+  the CSV, appended so existing positions do not
+  move; null/n/a for an op that completed nothing that
+  second and for a result built before per-op
+  completion times were kept or whose per-op
+  latencies do not line up with them. Done in
+  0.164.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

@@ -2032,7 +2032,7 @@ class TestReport(unittest.TestCase):
             "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
             "set_ops,get_ops,errors,set_errors,get_errors,"
             "set_mean_ms,get_mean_ms,"
-            "set_max_ms,get_max_ms,p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms,spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms\r\n"))
+            "set_max_ms,get_max_ms,p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms,spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[1]["set_ops"], "n/a")
@@ -2133,7 +2133,7 @@ class TestReport(unittest.TestCase):
             "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
             "set_ops,get_ops,errors,set_errors,get_errors,"
             "set_mean_ms,get_mean_ms,"
-            "set_max_ms,get_max_ms,p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms,spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms\r\n"))
+            "set_max_ms,get_max_ms,p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms,spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["set_errors"] for r in rows],
                          ["1", "1", "0"])
@@ -2198,7 +2198,7 @@ class TestReport(unittest.TestCase):
             "set_mean_ms,get_mean_ms,"
             "client_0_mean_ms,client_1_mean_ms,"
             "set_max_ms,get_max_ms,"
-            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms,set_min_ms,get_min_ms,client_0_min_ms,client_1_min_ms,spread_ms,set_spread_ms,get_spread_ms,client_0_spread_ms,client_1_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,client_0_stddev_ms,client_1_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,client_0_p90_ms,client_1_p90_ms,p75_ms,set_p75_ms,get_p75_ms,client_0_p75_ms,client_1_p75_ms,p25_ms,set_p25_ms,get_p25_ms,client_0_p25_ms,client_1_p25_ms,p10_ms,set_p10_ms,get_p10_ms,client_0_p10_ms,client_1_p10_ms,p5_ms,set_p5_ms,get_p5_ms,client_0_p5_ms,client_1_p5_ms,p1_ms,set_p1_ms,get_p1_ms,client_0_p1_ms,client_1_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,client_0_p99_9_ms,client_1_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,client_0_p99_99_ms,client_1_p99_99_ms,p99_999_ms\r\n"))
+            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms,set_min_ms,get_min_ms,client_0_min_ms,client_1_min_ms,spread_ms,set_spread_ms,get_spread_ms,client_0_spread_ms,client_1_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,client_0_stddev_ms,client_1_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,client_0_p90_ms,client_1_p90_ms,p75_ms,set_p75_ms,get_p75_ms,client_0_p75_ms,client_1_p75_ms,p25_ms,set_p25_ms,get_p25_ms,client_0_p25_ms,client_1_p25_ms,p10_ms,set_p10_ms,get_p10_ms,client_0_p10_ms,client_1_p10_ms,p5_ms,set_p5_ms,get_p5_ms,client_0_p5_ms,client_1_p5_ms,p1_ms,set_p1_ms,get_p1_ms,client_0_p1_ms,client_1_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,client_0_p99_9_ms,client_1_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,client_0_p99_99_ms,client_1_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["client_0_errors"] for r in rows],
                          ["1", "1", "0"])
@@ -2267,7 +2267,7 @@ class TestReport(unittest.TestCase):
             "set_mean_ms,get_mean_ms,"
             "client_0_mean_ms,client_1_mean_ms,"
             "set_max_ms,get_max_ms,"
-            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms,set_min_ms,get_min_ms,client_0_min_ms,client_1_min_ms,spread_ms,set_spread_ms,get_spread_ms,client_0_spread_ms,client_1_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,client_0_stddev_ms,client_1_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,client_0_p90_ms,client_1_p90_ms,p75_ms,set_p75_ms,get_p75_ms,client_0_p75_ms,client_1_p75_ms,p25_ms,set_p25_ms,get_p25_ms,client_0_p25_ms,client_1_p25_ms,p10_ms,set_p10_ms,get_p10_ms,client_0_p10_ms,client_1_p10_ms,p5_ms,set_p5_ms,get_p5_ms,client_0_p5_ms,client_1_p5_ms,p1_ms,set_p1_ms,get_p1_ms,client_0_p1_ms,client_1_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,client_0_p99_9_ms,client_1_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,client_0_p99_99_ms,client_1_p99_99_ms,p99_999_ms\r\n"))
+            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms,set_min_ms,get_min_ms,client_0_min_ms,client_1_min_ms,spread_ms,set_spread_ms,get_spread_ms,client_0_spread_ms,client_1_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,client_0_stddev_ms,client_1_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,client_0_p90_ms,client_1_p90_ms,p75_ms,set_p75_ms,get_p75_ms,client_0_p75_ms,client_1_p75_ms,p25_ms,set_p25_ms,get_p25_ms,client_0_p25_ms,client_1_p25_ms,p10_ms,set_p10_ms,get_p10_ms,client_0_p10_ms,client_1_p10_ms,p5_ms,set_p5_ms,get_p5_ms,client_0_p5_ms,client_1_p5_ms,p1_ms,set_p1_ms,get_p1_ms,client_0_p1_ms,client_1_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,client_0_p99_9_ms,client_1_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,client_0_p99_99_ms,client_1_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["client_0_ops"] for r in rows],
                          ["1", "0", "1"])
@@ -2346,7 +2346,7 @@ class TestReport(unittest.TestCase):
         self.assertTrue(text.startswith(
             "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
             "set_ops,errors,set_errors,set_mean_ms,"
-            "set_max_ms,p99_ms,set_p99_ms,p95_ms,set_p95_ms,p50_ms,set_p50_ms,min_ms,set_min_ms,spread_ms,set_spread_ms,stddev_ms,set_stddev_ms,p90_ms,set_p90_ms,p75_ms,set_p75_ms,p25_ms,set_p25_ms,p10_ms,set_p10_ms,p5_ms,set_p5_ms,p1_ms,set_p1_ms,p99_9_ms,set_p99_9_ms,p99_99_ms,set_p99_99_ms,p99_999_ms\r\n"))
+            "set_max_ms,p99_ms,set_p99_ms,p95_ms,set_p95_ms,p50_ms,set_p50_ms,min_ms,set_min_ms,spread_ms,set_spread_ms,stddev_ms,set_stddev_ms,p90_ms,set_p90_ms,p75_ms,set_p75_ms,p25_ms,set_p25_ms,p10_ms,set_p10_ms,p5_ms,set_p5_ms,p1_ms,set_p1_ms,p99_9_ms,set_p99_9_ms,p99_99_ms,set_p99_99_ms,p99_999_ms,set_p99_999_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["second"], r["ops"], r["set_ops"],
@@ -2386,7 +2386,7 @@ class TestReport(unittest.TestCase):
             "backend,second,ops,ops_per_sec,mean_ms,max_ms,"
             "set_ops,get_ops,errors,set_errors,get_errors,"
             "set_mean_ms,get_mean_ms,"
-            "set_max_ms,get_max_ms,p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms,spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms\r\n"))
+            "set_max_ms,get_max_ms,p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms,spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["set_mean_ms"], r["get_mean_ms"])
@@ -2452,7 +2452,7 @@ class TestReport(unittest.TestCase):
             "set_mean_ms,get_mean_ms,"
             "client_0_mean_ms,client_1_mean_ms,"
             "set_max_ms,get_max_ms,"
-            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms,set_min_ms,get_min_ms,client_0_min_ms,client_1_min_ms,spread_ms,set_spread_ms,get_spread_ms,client_0_spread_ms,client_1_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,client_0_stddev_ms,client_1_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,client_0_p90_ms,client_1_p90_ms,p75_ms,set_p75_ms,get_p75_ms,client_0_p75_ms,client_1_p75_ms,p25_ms,set_p25_ms,get_p25_ms,client_0_p25_ms,client_1_p25_ms,p10_ms,set_p10_ms,get_p10_ms,client_0_p10_ms,client_1_p10_ms,p5_ms,set_p5_ms,get_p5_ms,client_0_p5_ms,client_1_p5_ms,p1_ms,set_p1_ms,get_p1_ms,client_0_p1_ms,client_1_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,client_0_p99_9_ms,client_1_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,client_0_p99_99_ms,client_1_p99_99_ms,p99_999_ms\r\n"))
+            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms,set_min_ms,get_min_ms,client_0_min_ms,client_1_min_ms,spread_ms,set_spread_ms,get_spread_ms,client_0_spread_ms,client_1_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,client_0_stddev_ms,client_1_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,client_0_p90_ms,client_1_p90_ms,p75_ms,set_p75_ms,get_p75_ms,client_0_p75_ms,client_1_p75_ms,p25_ms,set_p25_ms,get_p25_ms,client_0_p25_ms,client_1_p25_ms,p10_ms,set_p10_ms,get_p10_ms,client_0_p10_ms,client_1_p10_ms,p5_ms,set_p5_ms,get_p5_ms,client_0_p5_ms,client_1_p5_ms,p1_ms,set_p1_ms,get_p1_ms,client_0_p1_ms,client_1_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,client_0_p99_9_ms,client_1_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,client_0_p99_99_ms,client_1_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["client_0_mean_ms"], r["client_1_mean_ms"])
@@ -2518,7 +2518,7 @@ class TestReport(unittest.TestCase):
             "set_mean_ms,get_mean_ms,"
             "client_0_mean_ms,client_1_mean_ms,"
             "set_max_ms,get_max_ms,"
-            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms,set_min_ms,get_min_ms,client_0_min_ms,client_1_min_ms,spread_ms,set_spread_ms,get_spread_ms,client_0_spread_ms,client_1_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,client_0_stddev_ms,client_1_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,client_0_p90_ms,client_1_p90_ms,p75_ms,set_p75_ms,get_p75_ms,client_0_p75_ms,client_1_p75_ms,p25_ms,set_p25_ms,get_p25_ms,client_0_p25_ms,client_1_p25_ms,p10_ms,set_p10_ms,get_p10_ms,client_0_p10_ms,client_1_p10_ms,p5_ms,set_p5_ms,get_p5_ms,client_0_p5_ms,client_1_p5_ms,p1_ms,set_p1_ms,get_p1_ms,client_0_p1_ms,client_1_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,client_0_p99_9_ms,client_1_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,client_0_p99_99_ms,client_1_p99_99_ms,p99_999_ms\r\n"))
+            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms,set_min_ms,get_min_ms,client_0_min_ms,client_1_min_ms,spread_ms,set_spread_ms,get_spread_ms,client_0_spread_ms,client_1_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,client_0_stddev_ms,client_1_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,client_0_p90_ms,client_1_p90_ms,p75_ms,set_p75_ms,get_p75_ms,client_0_p75_ms,client_1_p75_ms,p25_ms,set_p25_ms,get_p25_ms,client_0_p25_ms,client_1_p25_ms,p10_ms,set_p10_ms,get_p10_ms,client_0_p10_ms,client_1_p10_ms,p5_ms,set_p5_ms,get_p5_ms,client_0_p5_ms,client_1_p5_ms,p1_ms,set_p1_ms,get_p1_ms,client_0_p1_ms,client_1_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,client_0_p99_9_ms,client_1_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,client_0_p99_99_ms,client_1_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["set_max_ms"], r["get_max_ms"])
@@ -2595,7 +2595,7 @@ class TestReport(unittest.TestCase):
             "set_mean_ms,get_mean_ms,"
             "client_0_mean_ms,client_1_mean_ms,"
             "set_max_ms,get_max_ms,"
-            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms,set_min_ms,get_min_ms,client_0_min_ms,client_1_min_ms,spread_ms,set_spread_ms,get_spread_ms,client_0_spread_ms,client_1_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,client_0_stddev_ms,client_1_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,client_0_p90_ms,client_1_p90_ms,p75_ms,set_p75_ms,get_p75_ms,client_0_p75_ms,client_1_p75_ms,p25_ms,set_p25_ms,get_p25_ms,client_0_p25_ms,client_1_p25_ms,p10_ms,set_p10_ms,get_p10_ms,client_0_p10_ms,client_1_p10_ms,p5_ms,set_p5_ms,get_p5_ms,client_0_p5_ms,client_1_p5_ms,p1_ms,set_p1_ms,get_p1_ms,client_0_p1_ms,client_1_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,client_0_p99_9_ms,client_1_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,client_0_p99_99_ms,client_1_p99_99_ms,p99_999_ms\r\n"))
+            "client_0_max_ms,client_1_max_ms,p99_ms,set_p99_ms,get_p99_ms,client_0_p99_ms,client_1_p99_ms,p95_ms,set_p95_ms,get_p95_ms,client_0_p95_ms,client_1_p95_ms,p50_ms,set_p50_ms,get_p50_ms,client_0_p50_ms,client_1_p50_ms,min_ms,set_min_ms,get_min_ms,client_0_min_ms,client_1_min_ms,spread_ms,set_spread_ms,get_spread_ms,client_0_spread_ms,client_1_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,client_0_stddev_ms,client_1_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,client_0_p90_ms,client_1_p90_ms,p75_ms,set_p75_ms,get_p75_ms,client_0_p75_ms,client_1_p75_ms,p25_ms,set_p25_ms,get_p25_ms,client_0_p25_ms,client_1_p25_ms,p10_ms,set_p10_ms,get_p10_ms,client_0_p10_ms,client_1_p10_ms,p5_ms,set_p5_ms,get_p5_ms,client_0_p5_ms,client_1_p5_ms,p1_ms,set_p1_ms,get_p1_ms,client_0_p1_ms,client_1_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,client_0_p99_9_ms,client_1_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,client_0_p99_99_ms,client_1_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms\r\n"))
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["client_0_max_ms"], r["client_1_max_ms"])
@@ -2648,7 +2648,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms,spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms"), header)
+            "p99_ms,set_p99_ms,get_p99_ms,p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms,spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["set_p99_ms"], r["get_p99_ms"]) for r in rows],
@@ -2701,7 +2701,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms,spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms"), header)
+            "p95_ms,set_p95_ms,get_p95_ms,p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms,spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["set_p95_ms"], r["get_p95_ms"]) for r in rows],
@@ -2754,7 +2754,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms,spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms"), header)
+            "p50_ms,set_p50_ms,get_p50_ms,min_ms,set_min_ms,get_min_ms,spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             [(r["set_p50_ms"], r["get_p50_ms"]) for r in rows],
@@ -3715,7 +3715,7 @@ class TestReport(unittest.TestCase):
         self.assertTrue(
             [line for line in text.splitlines()
              if line.startswith("| Second")][0]
-            .endswith("GET p25 (ms) | p10 (ms) | SET p10 (ms) | GET p10 (ms) | p5 (ms) | SET p5 (ms) | GET p5 (ms) | p1 (ms) | SET p1 (ms) | GET p1 (ms) | p99.9 (ms) | SET p99.9 (ms) | GET p99.9 (ms) | p99.99 (ms) | SET p99.99 (ms) | GET p99.99 (ms) | p99.999 (ms) |"))
+            .endswith("GET p25 (ms) | p10 (ms) | SET p10 (ms) | GET p10 (ms) | p5 (ms) | SET p5 (ms) | GET p5 (ms) | p1 (ms) | SET p1 (ms) | GET p1 (ms) | p99.9 (ms) | SET p99.9 (ms) | GET p99.9 (ms) | p99.99 (ms) | SET p99.99 (ms) | GET p99.99 (ms) | p99.999 (ms) | SET p99.999 (ms) | GET p99.999 (ms) |"))
         self.assertIn("5.000 | 2.000 |", text)
         legacy = BenchmarkResult(
             name="legacy", ops=1, elapsed_s=0.5, errors=0,
@@ -3753,7 +3753,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms"), header)
+            "p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["set_p25_ms"] for r in rows],
                          ["5.000", "n/a", "4.000"])
@@ -3843,7 +3843,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms"), header)
+            "p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["set_p90_ms"] for r in rows],
                          ["5.000", "n/a", "4.000"])
@@ -3994,7 +3994,7 @@ class TestReport(unittest.TestCase):
         self.assertTrue(
             [line for line in text.splitlines()
              if line.startswith("| Second")][0]
-            .endswith("GET p75 (ms) | p25 (ms) | SET p25 (ms) | GET p25 (ms) | p10 (ms) | SET p10 (ms) | GET p10 (ms) | p5 (ms) | SET p5 (ms) | GET p5 (ms) | p1 (ms) | SET p1 (ms) | GET p1 (ms) | p99.9 (ms) | SET p99.9 (ms) | GET p99.9 (ms) | p99.99 (ms) | SET p99.99 (ms) | GET p99.99 (ms) | p99.999 (ms) |"))
+            .endswith("GET p75 (ms) | p25 (ms) | SET p25 (ms) | GET p25 (ms) | p10 (ms) | SET p10 (ms) | GET p10 (ms) | p5 (ms) | SET p5 (ms) | GET p5 (ms) | p1 (ms) | SET p1 (ms) | GET p1 (ms) | p99.9 (ms) | SET p99.9 (ms) | GET p99.9 (ms) | p99.99 (ms) | SET p99.99 (ms) | GET p99.99 (ms) | p99.999 (ms) | SET p99.999 (ms) | GET p99.999 (ms) |"))
         self.assertIn("5.000 | 2.000 |", text)
         legacy = BenchmarkResult(
             name="legacy", ops=1, elapsed_s=0.5, errors=0,
@@ -4034,7 +4034,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms"), header)
+            "p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["set_p75_ms"] for r in rows],
                          ["5.000", "n/a", "4.000"])
@@ -4418,7 +4418,7 @@ class TestReport(unittest.TestCase):
             [line for line in text.splitlines()
              if line.startswith("| Second")][0]
             .endswith("GET p10 (ms) | p5 (ms) | SET p5 (ms) | "
-                      "GET p5 (ms) | p1 (ms) | SET p1 (ms) | GET p1 (ms) | p99.9 (ms) | SET p99.9 (ms) | GET p99.9 (ms) | p99.99 (ms) | SET p99.99 (ms) | GET p99.99 (ms) | p99.999 (ms) |"))
+                      "GET p5 (ms) | p1 (ms) | SET p1 (ms) | GET p1 (ms) | p99.9 (ms) | SET p99.9 (ms) | GET p99.9 (ms) | p99.99 (ms) | SET p99.99 (ms) | GET p99.99 (ms) | p99.999 (ms) | SET p99.999 (ms) | GET p99.999 (ms) |"))
         self.assertIn("3.000 | 2.000 |", text)
         legacy = BenchmarkResult(
             name="legacy", ops=1, elapsed_s=0.5, errors=0,
@@ -4456,7 +4456,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms"), header)
+            "p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["set_p10_ms"] for r in rows],
                          ["3.000", "n/a", "4.000"])
@@ -5250,7 +5250,7 @@ class TestReport(unittest.TestCase):
         self.assertTrue(
             [line for line in text.splitlines()
              if line.startswith("| Second")][0]
-            .endswith("p5 (ms) | SET p5 (ms) | GET p5 (ms) | p1 (ms) | SET p1 (ms) | GET p1 (ms) | p99.9 (ms) | SET p99.9 (ms) | GET p99.9 (ms) | p99.99 (ms) | SET p99.99 (ms) | GET p99.99 (ms) | p99.999 (ms) |"))
+            .endswith("p5 (ms) | SET p5 (ms) | GET p5 (ms) | p1 (ms) | SET p1 (ms) | GET p1 (ms) | p99.9 (ms) | SET p99.9 (ms) | GET p99.9 (ms) | p99.99 (ms) | SET p99.99 (ms) | GET p99.99 (ms) | p99.999 (ms) | SET p99.999 (ms) | GET p99.999 (ms) |"))
         legacy = BenchmarkResult(
             name="legacy", ops=1, elapsed_s=0.5, errors=0,
             latencies_ns=[1_000_000], times_s=[0.1],
@@ -5289,7 +5289,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms"), header)
+            "p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["set_p5_ms"] for r in rows],
                          ["2.000", "n/a", "4.000"])
@@ -5347,7 +5347,7 @@ class TestReport(unittest.TestCase):
         self.assertTrue(
             [line for line in text.splitlines()
              if line.startswith("| Second")][0]
-            .endswith("p1 (ms) | SET p1 (ms) | GET p1 (ms) | p99.9 (ms) | SET p99.9 (ms) | GET p99.9 (ms) | p99.99 (ms) | SET p99.99 (ms) | GET p99.99 (ms) | p99.999 (ms) |"))
+            .endswith("p1 (ms) | SET p1 (ms) | GET p1 (ms) | p99.9 (ms) | SET p99.9 (ms) | GET p99.9 (ms) | p99.99 (ms) | SET p99.99 (ms) | GET p99.99 (ms) | p99.999 (ms) | SET p99.999 (ms) | GET p99.999 (ms) |"))
         legacy = BenchmarkResult(
             name="legacy", ops=1, elapsed_s=0.5, errors=0,
             latencies_ns=[1_000_000], times_s=[0.1],
@@ -5386,7 +5386,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms"), header)
+            "p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["set_p1_ms"] for r in rows],
                          ["1.000", "n/a", "4.000"])
@@ -5447,7 +5447,7 @@ class TestReport(unittest.TestCase):
         self.assertTrue(
             [line for line in text.splitlines()
              if line.startswith("| Second")][0]
-            .endswith("p99.9 (ms) | SET p99.9 (ms) | GET p99.9 (ms) | p99.99 (ms) | SET p99.99 (ms) | GET p99.99 (ms) | p99.999 (ms) |"))
+            .endswith("p99.9 (ms) | SET p99.9 (ms) | GET p99.9 (ms) | p99.99 (ms) | SET p99.99 (ms) | GET p99.99 (ms) | p99.999 (ms) | SET p99.999 (ms) | GET p99.999 (ms) |"))
         legacy = BenchmarkResult(
             name="legacy", ops=1, elapsed_s=0.5, errors=0,
             latencies_ns=[1_000_000], times_s=[0.1],
@@ -5486,7 +5486,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms"), header)
+            "p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["set_p99_9_ms"] for r in rows],
                          ["30.000", "n/a", "4.000"])
@@ -5546,7 +5546,7 @@ class TestReport(unittest.TestCase):
         self.assertTrue(
             [line for line in text.splitlines()
              if line.startswith("| Second")][0]
-            .endswith("p99.99 (ms) | SET p99.99 (ms) | GET p99.99 (ms) | p99.999 (ms) |"))
+            .endswith("p99.99 (ms) | SET p99.99 (ms) | GET p99.99 (ms) | p99.999 (ms) | SET p99.999 (ms) | GET p99.999 (ms) |"))
         legacy = BenchmarkResult(
             name="legacy", ops=1, elapsed_s=0.5, errors=0,
             latencies_ns=[1_000_000], times_s=[0.1],
@@ -5585,7 +5585,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms"), header)
+            "p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["set_p99_99_ms"] for r in rows],
                          ["30.000", "n/a", "4.000"])
@@ -5600,6 +5600,105 @@ class TestReport(unittest.TestCase):
         rows = list(csv.DictReader(
             io.StringIO(render_csv([legacy]))))
         self.assertEqual([r["set_p99_99_ms"] for r in rows],
+                         ["n/a"])
+
+    def test_time_series_per_op_p99_999_in_reports(self):
+        # Per-op per-second p99.999 splits each second's
+        # shape between the p99.99 and the max by op in JSON
+        # and Markdown alike: second 0 SETs are 99980 at
+        # 1 ms, 10 at 10 ms, 9 at 30 ms and one 100 ms
+        # outlier (p99.99 10.000, p99.999 30.000, max
+        # 100.000) while GETs are 100 at 2 ms (p99.999
+        # 2.000), neither in the stall second 1 (n/a, not
+        # 0.000), only SET (4 ms, p99.999 4.000) in second
+        # 2. The per-op p99.999 columns follow the overall
+        # p99.999 column. A result built before per-op
+        # completion times were kept reads null/n/a.
+        result = BenchmarkResult(
+            name="cinder", ops=100101, elapsed_s=2.5, errors=0,
+            latencies_ns=([1_000_000] * 99980
+                          + [10_000_000] * 10
+                          + [30_000_000] * 9 + [100_000_000]
+                          + [2_000_000] * 100 + [4_000_000]),
+            times_s=[0.1] * 100100 + [2.3],
+            times_by_op={"SET": [0.1] * 100000 + [2.3],
+                         "GET": [0.5] * 100},
+            latencies_by_op={
+                "SET": [1_000_000] * 99980 + [10_000_000] * 10
+                       + [30_000_000] * 9 + [100_000_000]
+                       + [4_000_000],
+                "GET": [2_000_000] * 100},
+            error_times_s=[],
+            error_times_by_op={"SET": [], "GET": []},
+        )
+        parsed = json.loads(render_json([result], _workload(),
+                                        "kvbench"))
+        series = parsed["results"][0]["time_series"]
+        self.assertEqual([b["p99_999_ms_by_op"] for b in series],
+                         [{"SET": 30.0, "GET": 2.0},
+                          {"SET": None, "GET": None},
+                          {"SET": 4.0, "GET": None}])
+        text = render_markdown([result], _workload(), "kvbench")
+        self.assertIn(
+            "p99.999 (ms) | SET p99.999 (ms) | GET p99.999 (ms) |",
+            text)
+        self.assertTrue(
+            [line for line in text.splitlines()
+             if line.startswith("| Second")][0]
+            .endswith("p99.999 (ms) | SET p99.999 (ms) | GET p99.999 (ms) |"))
+        legacy = BenchmarkResult(
+            name="legacy", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            error_times_s=[],
+        )
+        parsed = json.loads(render_json([legacy], _workload(),
+                                        "kvbench"))
+        series = parsed["results"][0]["time_series"]
+        self.assertEqual([b["p99_999_ms_by_op"] for b in series],
+                         [None])
+
+    def test_csv_per_op_p99_999_per_second(self):
+        # The set_p99_999_ms/get_p99_999_ms columns are
+        # appended after the overall p99_999_ms column, so
+        # existing positions do not move; an op that
+        # completed nothing that second reads n/a, as
+        # does a result built before per-op completion
+        # times were kept.
+        result = BenchmarkResult(
+            name="cinder", ops=100101, elapsed_s=2.5, errors=0,
+            latencies_ns=([1_000_000] * 99980
+                          + [10_000_000] * 10
+                          + [30_000_000] * 9 + [100_000_000]
+                          + [2_000_000] * 100 + [4_000_000]),
+            times_s=[0.1] * 100100 + [2.3],
+            times_by_op={"SET": [0.1] * 100000 + [2.3],
+                         "GET": [0.5] * 100},
+            latencies_by_op={
+                "SET": [1_000_000] * 99980 + [10_000_000] * 10
+                       + [30_000_000] * 9 + [100_000_000]
+                       + [4_000_000],
+                "GET": [2_000_000] * 100},
+            error_times_s=[],
+            error_times_by_op={"SET": [], "GET": []},
+        )
+        text = render_csv([result])
+        header = text.splitlines()[0]
+        self.assertTrue(header.endswith(
+            "p99_999_ms,set_p99_999_ms,get_p99_999_ms"), header)
+        rows = list(csv.DictReader(io.StringIO(text)))
+        self.assertEqual([r["set_p99_999_ms"] for r in rows],
+                         ["30.000", "n/a", "4.000"])
+        self.assertEqual([r["get_p99_999_ms"] for r in rows],
+                         ["2.000", "n/a", "n/a"])
+        legacy = BenchmarkResult(
+            name="legacy", ops=1, elapsed_s=0.5, errors=0,
+            latencies_ns=[1_000_000], times_s=[0.1],
+            error_times_s=[],
+            error_times_by_op={"SET": []},
+        )
+        rows = list(csv.DictReader(
+            io.StringIO(render_csv([legacy]))))
+        self.assertEqual([r["set_p99_999_ms"] for r in rows],
                          ["n/a"])
 
     def test_time_series_per_client_p99_99_in_reports(self):
@@ -6102,7 +6201,7 @@ class TestReport(unittest.TestCase):
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
             "spread_ms,set_spread_ms,get_spread_ms,stddev_ms,"
-            "set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms"), header)
+            "set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["set_stddev_ms"] for r in rows],
                          ["5.000", "n/a", "0.000"])
@@ -6363,7 +6462,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "min_ms,set_min_ms,get_min_ms,spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms"), header)
+            "min_ms,set_min_ms,get_min_ms,spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["set_min_ms"] for r in rows],
                          ["0.500", "n/a", "4.000"])
@@ -6630,7 +6729,7 @@ class TestReport(unittest.TestCase):
         text = render_csv([result])
         header = text.splitlines()[0]
         self.assertTrue(header.endswith(
-            "spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms"), header)
+            "spread_ms,set_spread_ms,get_spread_ms,stddev_ms,set_stddev_ms,get_stddev_ms,p90_ms,set_p90_ms,get_p90_ms,p75_ms,set_p75_ms,get_p75_ms,p25_ms,set_p25_ms,get_p25_ms,p10_ms,set_p10_ms,get_p10_ms,p5_ms,set_p5_ms,get_p5_ms,p1_ms,set_p1_ms,get_p1_ms,p99_9_ms,set_p99_9_ms,get_p99_9_ms,p99_99_ms,set_p99_99_ms,get_p99_99_ms,p99_999_ms,set_p99_999_ms,get_p99_999_ms"), header)
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual([r["set_spread_ms"] for r in rows],
                          ["99.500", "n/a", "0.000"])
