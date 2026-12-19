@@ -1536,6 +1536,38 @@ class TestDictBaseline(unittest.TestCase):
                         mean_bucket["mean_ms_by_client"][client]
                         + 1e-9)
 
+        # The per-client per-second harmonic means line
+        # up with the counts too: a client that completed
+        # nothing that second has no harmonic mean, and
+        # a harmonic mean is at most that client's
+        # geomean that second.
+        per_client_harmonic = \
+            result.per_client_harmonic_time_series
+        self.assertEqual(len(per_client_harmonic),
+                         len(result.time_series))
+        for count_bucket, harmonic_bucket, \
+                geomean_bucket in zip(
+                    per_client, per_client_harmonic,
+                    per_client_geomean):
+            self.assertEqual(
+                set(harmonic_bucket["harmonic_ms_by_client"]),
+                set(count_bucket["ops_by_client"]))
+            for client, count in \
+                    count_bucket["ops_by_client"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        harmonic_bucket["harmonic_ms_by_client"]
+                        [client])
+                else:
+                    self.assertGreaterEqual(
+                        harmonic_bucket["harmonic_ms_by_client"]
+                        [client], 0.0)
+                    self.assertLessEqual(
+                        harmonic_bucket["harmonic_ms_by_client"]
+                        [client],
+                        geomean_bucket["geomean_ms_by_client"]
+                        [client] + 1e-9)
+
     def test_per_op_time_series_read_only_mix(self):
         # A read-only mix records GET times only: no SET column data.
         workload = Workload(ops=100, clients=2, keys=20, value_size=8,

@@ -258,8 +258,10 @@ def _time_series_buckets(result):
     (client indices as strings), a ``mad_ms_by_op`` map, a
     ``mad_ms_by_client`` map (client indices as strings), a
     ``geomean_ms_by_op`` map, a
-    ``geomean_ms_by_client`` map (client indices as strings)
-    and a ``harmonic_ms_by_op`` map per bucket,
+    ``geomean_ms_by_client`` map (client indices as strings),
+    a ``harmonic_ms_by_op`` map and a
+    ``harmonic_ms_by_client`` map (client indices as
+    strings) per bucket,
     from the same recorded error completion times the CSV
     export's ``errors`` column uses, so the JSON
     ``time_series``, the Markdown latency-over-time table and
@@ -453,7 +455,10 @@ def _time_series_buckets(result):
     per-op harmonic means, which name which op's
     fastest-weighted centre moved — each is the reciprocal
     of the mean of that op's reciprocal latencies that
-    second.
+    second — and the per-client harmonic means, which name
+    which client's fastest-weighted centre moved, each
+    likewise the reciprocal of the mean of that client's
+    reciprocal latencies.
     A bucket
     built before spread was kept derives it from its max
     and min, which are the same samples; a bucket built
@@ -553,8 +558,9 @@ def _time_series_buckets(result):
     split, the per-client p99.999 split, the per-op
     IQR split, the per-client IQR split, the per-op
     MAD split, the per-client MAD split, the per-op
-    geomean split, the per-client geomean split and the
-    per-op harmonic split are judged
+    geomean split, the per-client geomean split, the
+    per-op harmonic split and the per-client harmonic
+    split are judged
     separately, so a result
     that
     kept some of those times but not others still shows the
@@ -609,6 +615,8 @@ def _time_series_buckets(result):
     per_op_geomean = result.per_op_geomean_time_series
     per_client_geomean = result.per_client_geomean_time_series
     per_op_harmonic = result.per_op_harmonic_time_series
+    per_client_harmonic = \
+        result.per_client_harmonic_time_series
     n = len(series)
     if counts is not None:
         n = max(n, len(counts))
@@ -702,6 +710,8 @@ def _time_series_buckets(result):
         n = max(n, len(per_client_geomean))
     if per_op_harmonic is not None:
         n = max(n, len(per_op_harmonic))
+    if per_client_harmonic is not None:
+        n = max(n, len(per_client_harmonic))
     buckets = []
     for i in range(n):
         if i < len(series):
@@ -1073,6 +1083,16 @@ def _time_series_buckets(result):
             dict(per_op_harmonic[i]["harmonic_ms_by_op"])
             if per_op_harmonic is not None
             and i < len(per_op_harmonic) else None)
+        # A client absent from the map (it only ever failed,
+        # or another result named it) has no harmonic mean
+        # that second; readers render that n/a, like a
+        # recorded client that completed nothing, whose
+        # entry is None.
+        bucket["harmonic_ms_by_client"] = (
+            dict(per_client_harmonic[i]
+                 ["harmonic_ms_by_client"])
+            if per_client_harmonic is not None
+            and i < len(per_client_harmonic) else None)
         # A bucket built before spread was kept still
         # carries that second's max and min from the same
         # samples, so its spread is exactly their
@@ -1567,7 +1587,12 @@ def _result_dict(result, top_n=5):
         # latencies under ``harmonic_ms_by_op`` (that op's
         # reciprocal of the mean of its reciprocal
         # latencies, null for an op that completed nothing
-        # that second)
+        # that second) and its per-client harmonic mean
+        # latencies under ``harmonic_ms_by_client``
+        # (client indices as strings, that client's
+        # reciprocal of the mean of its reciprocal
+        # latencies, null for a client that completed
+        # nothing that second)
         # — the
         # same
         # counts the
@@ -2354,7 +2379,18 @@ def render_csv(results):
     that second reads ``n/a`` (not 0.000), and a result
     built before per-op completion times were kept — or
     whose per-op latencies do not line up with them —
-    reads ``n/a`` there.
+    reads ``n/a`` there. After those, one column per
+    client that ran or failed in any result
+    (``client_0_harmonic_ms``, ``client_1_harmonic_ms``,
+    ...) carries that client's harmonic mean latency
+    (the reciprocal of the mean of its reciprocal
+    latencies) in the same second, so which client's
+    fastest-weighted centre moved plots too; a client
+    that completed nothing that second reads ``n/a``
+    (not 0.000), and a result built before per-client
+    completion times were kept — or whose per-client
+    latencies do not line up with them — reads ``n/a``
+    there.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
@@ -2430,7 +2466,8 @@ def render_csv(results):
                     [f"{op.lower()}_geomean_ms" for op in ops] +
                     [f"client_{c}_geomean_ms" for c in clients] +
                     ["harmonic_ms"] +
-                    [f"{op.lower()}_harmonic_ms" for op in ops])
+                    [f"{op.lower()}_harmonic_ms" for op in ops] +
+                    [f"client_{c}_harmonic_ms" for c in clients])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -2686,6 +2723,11 @@ def render_csv(results):
                         by_op_harmonic.get(op)
                         if by_op_harmonic is not None else None)
                     for op in ops]
+            by_client_harmonic = bucket["harmonic_ms_by_client"]
+            row += [_fmt_latency_ms(
+                        by_client_harmonic.get(str(c))
+                        if by_client_harmonic is not None else None)
+                    for c in clients]
             writer.writerow(row)
     return buf.getvalue()
 
@@ -4830,7 +4872,18 @@ def _time_series_lines(result):
     0.000 — a harmonic mean over no ops is undefined, as
     does a result built before per-op completion times
     were kept (or whose per-op latencies do not line up
-    with them).
+    with them). One column per client that ran or failed
+    (``Client 0 harmonic (ms)`` and so on) follows
+    those, carrying that client's harmonic mean latency
+    (the reciprocal of the mean of its reciprocal
+    latencies) in the second from the per-client
+    latencies, so which client's fastest-weighted centre
+    moved does not read as uniform either; a client that
+    completed nothing that second reads n/a there, not
+    0.000 — a harmonic mean over no ops is undefined, as
+    does a result built before per-client completion
+    times were kept (or whose per-client latencies do
+    not line up with them).
     Seconds
     past
     the last successful op that hold only errors still get
@@ -4910,9 +4963,11 @@ def _time_series_lines(result):
         "".join(f" Client {c} geomean (ms) |"
                 for c in clients) +
         " harmonic (ms) |" +
-        "".join(f" {op} harmonic (ms) |" for op in error_ops),
+        "".join(f" {op} harmonic (ms) |" for op in error_ops) +
+        "".join(f" Client {c} harmonic (ms) |"
+                for c in clients),
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (23 * len(error_ops) + 22 * len(clients) + 19),
+        " ---: |" * (23 * len(error_ops) + 23 * len(clients) + 19),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -4960,6 +5015,7 @@ def _time_series_lines(result):
         by_op_geomean = bucket["geomean_ms_by_op"]
         by_client_geomean = bucket["geomean_ms_by_client"]
         by_op_harmonic = bucket["harmonic_ms_by_op"]
+        by_client_harmonic = bucket["harmonic_ms_by_client"]
         lines.append(
             f"| {bucket['second']} | {bucket['ops']} | "
             f"{bucket['mean_ms']:.3f} | {bucket['max_ms']:.3f} | "
@@ -5206,7 +5262,12 @@ def _time_series_lines(result):
                 " {} |".format(_fmt_latency_ms(
                     by_op_harmonic.get(op)
                     if by_op_harmonic is not None else None))
-                for op in error_ops)
+                for op in error_ops) +
+            "".join(
+                " {} |".format(_fmt_latency_ms(
+                    by_client_harmonic.get(str(c))
+                    if by_client_harmonic is not None else None))
+                for c in clients)
         )
     lines.append("")
     return lines
@@ -6727,7 +6788,17 @@ def render_markdown(results, workload, command_line, comparison=None,
         "harmonic means the buckets carry under "
         "`harmonic_ms_by_op`, so which op's "
         "fastest-weighted centre moved does not read as "
-        "uniform.",
+        "uniform, and the per-client harmonic columns "
+        "after those carry each client's harmonic mean "
+        "latency that second (the reciprocal of the mean "
+        "of its reciprocal latencies; n/a for a client "
+        "that completed nothing that second, and for a "
+        "result built before per-client completion times "
+        "were kept or whose per-client latencies do not "
+        "line up with them), the same harmonic means the "
+        "buckets carry under `harmonic_ms_by_client`, so "
+        "which client's fastest-weighted centre moved "
+        "does not read as uniform either.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",

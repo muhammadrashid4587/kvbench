@@ -7,6 +7,7 @@ from kvbench.stats import error_time_series, geometric_mean, \
     histogram, percentile, \
     per_client_error_time_series, \
     per_client_geomean_time_series, \
+    per_client_harmonic_time_series, \
     per_client_iqr_time_series, \
     per_client_mad_time_series, \
     per_client_max_time_series, \
@@ -3730,6 +3731,86 @@ class TestPerClientGeomeanTimeSeries(unittest.TestCase):
         self.assertEqual(series[0]["geomean_ms_by_client"],
                          {"1": None})
         self.assertEqual(series[4]["geomean_ms_by_client"],
+                         {"1": 2.0})
+
+
+class TestPerClientHarmonicTimeSeries(unittest.TestCase):
+    def test_known_times_and_latencies(self):
+        # Client 0 in second 0: 1 ms and 4 ms (harmonic
+        # 1.6, below the 2.0 geomean and 2.5 mean);
+        # client 1 in second 0: 2 ms and 8 ms (harmonic
+        # 3.2); a lone 4 ms client-0 op in second 2
+        # (harmonic 4.0). A client that completed nothing
+        # in a second reads None, not 0.0 (keys as
+        # strings for JSON), and each per-client harmonic
+        # mean sits between that client's min and geomean
+        # that second.
+        times = {0: [0.1, 0.2, 2.3], 1: [0.5, 0.6]}
+        latencies = {0: [1_000_000, 4_000_000, 4_000_000],
+                     1: [2_000_000, 8_000_000]}
+        series = per_client_harmonic_time_series(
+            times, latencies, 3)
+        self.assertEqual(series[0]["harmonic_ms_by_client"],
+                         {"0": 1.6, "1": 3.2})
+        self.assertEqual(series[1]["harmonic_ms_by_client"],
+                         {"0": None, "1": None})
+        self.assertEqual(series[2]["harmonic_ms_by_client"],
+                         {"0": 4.0, "1": None})
+        geomeans = per_client_geomean_time_series(
+            times, latencies, 3)
+        mins = per_client_min_time_series(
+            times, latencies, 3)
+        for bucket, geomean_bucket, min_bucket in zip(
+                series, geomeans, mins):
+            for client, harmonic in \
+                    bucket["harmonic_ms_by_client"].items():
+                if harmonic is not None:
+                    self.assertGreaterEqual(
+                        harmonic,
+                        min_bucket["min_ms_by_client"][client])
+                    self.assertLessEqual(
+                        harmonic,
+                        geomean_bucket["geomean_ms_by_client"]
+                        [client] + 1e-9)
+        # A zero sample makes a reciprocal infinite, so
+        # that client's harmonic mean is exactly 0.0.
+        zero = per_client_harmonic_time_series(
+            {0: [0.1, 0.2]}, {0: [0, 4_000_000]}, 1)
+        self.assertEqual(zero[0]["harmonic_ms_by_client"],
+                         {"0": 0.0})
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(
+            per_client_harmonic_time_series({}, {}, 2),
+            [{"second": 0, "harmonic_ms_by_client": {}},
+             {"second": 1, "harmonic_ms_by_client": {}}])
+        self.assertEqual(
+            per_client_harmonic_time_series({}, {}, 0), [])
+        self.assertEqual(
+            per_client_harmonic_time_series({0: []}, {}, 1),
+            [{"second": 0,
+              "harmonic_ms_by_client": {"0": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        self.assertIsNone(per_client_harmonic_time_series(
+            None, {0: [1_000_000]}, 3))
+        self.assertIsNone(per_client_harmonic_time_series(
+            {0: [0.1]}, None, 3))
+        for latencies in ({}, {0: []},
+                          {0: [1_000_000, 2_000_000]},
+                          {0: [1_000_000], 1: [1_000_000]},
+                          {0: [-1]}, {-1: [1]}):
+            self.assertIsNone(
+                per_client_harmonic_time_series(
+                    {0: [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_client_harmonic_time_series(
+            {1: [4.1]}, {1: [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["harmonic_ms_by_client"],
+                         {"1": None})
+        self.assertEqual(series[4]["harmonic_ms_by_client"],
                          {"1": 2.0})
 
 
