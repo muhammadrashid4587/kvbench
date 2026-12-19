@@ -24,6 +24,7 @@ from kvbench.stats import error_time_series, histogram, percentile, \
     per_op_p10_time_series, \
     per_op_p5_time_series, \
     per_op_p1_time_series, \
+    per_op_p99_9_time_series, \
     per_op_p75_time_series, \
     per_op_p90_time_series, per_op_p95_time_series, \
     per_op_p99_time_series, \
@@ -1423,6 +1424,74 @@ class TestPerOpP1TimeSeries(unittest.TestCase):
         self.assertEqual(series[0]["p1_ms_by_op"],
                          {"DEL": None})
         self.assertEqual(series[4]["p1_ms_by_op"],
+                         {"DEL": 2.0})
+
+
+
+class TestPerOpP99_9TimeSeries(unittest.TestCase):
+    def test_known_times_and_latencies(self):
+        # SETs in second 0: 1980 at 1 ms, 17 at 10 ms, 2 at
+        # 30 ms and one 100 ms outlier (nearest-rank
+        # p99 1.0, p99.9 30.0, max 100.0); GETs in
+        # second 0: 2000 at 2 ms (p99.9 2.0); a lone 4 ms SET in
+        # second 2 (p99.9 4.0). An op that completed
+        # nothing in a second reads None, not 0.0, and
+        # each per-op p99.9 sits between that op's p99
+        # and max.
+        times = {"SET": [0.1] * 2000 + [2.3],
+                 "GET": [0.5] * 2000}
+        latencies = {
+            "SET": [1_000_000] * 1980 + [10_000_000] * 17
+                   + [30_000_000] * 2 + [100_000_000]
+                   + [4_000_000],
+            "GET": [2_000_000] * 2000}
+        series = per_op_p99_9_time_series(times, latencies, 3)
+        self.assertEqual(series[0]["p99_9_ms_by_op"],
+                         {"SET": 30.0, "GET": 2.0})
+        self.assertEqual(series[1]["p99_9_ms_by_op"],
+                         {"SET": None, "GET": None})
+        self.assertEqual(series[2]["p99_9_ms_by_op"],
+                         {"SET": 4.0, "GET": None})
+        p99s = per_op_p99_time_series(times, latencies, 3)
+        maxima = per_op_max_time_series(times, latencies, 3)
+        for bucket, p99_bucket, max_bucket in zip(
+                series, p99s, maxima):
+            for op, p99_9 in bucket["p99_9_ms_by_op"].items():
+                if p99_9 is not None:
+                    self.assertLessEqual(
+                        p99_bucket["p99_ms_by_op"][op], p99_9)
+                    self.assertLessEqual(
+                        p99_9, max_bucket["max_ms_by_op"][op])
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(
+            per_op_p99_9_time_series({}, {}, 2),
+            [{"second": 0, "p99_9_ms_by_op": {}},
+             {"second": 1, "p99_9_ms_by_op": {}}])
+        self.assertEqual(per_op_p99_9_time_series({}, {}, 0), [])
+        self.assertEqual(
+            per_op_p99_9_time_series({"SET": []}, {}, 1),
+            [{"second": 0, "p99_9_ms_by_op": {"SET": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        self.assertIsNone(per_op_p99_9_time_series(
+            None, {"SET": [1_000_000]}, 3))
+        self.assertIsNone(per_op_p99_9_time_series(
+            {"SET": [0.1]}, None, 3))
+        for latencies in ({}, {"SET": []},
+                          {"SET": [1_000_000, 2_000_000]},
+                          {"SET": [1_000_000], "GET": [1_000_000]},
+                          {"SET": [-1]}, {"BOGUS": [1]}):
+            self.assertIsNone(per_op_p99_9_time_series(
+                {"SET": [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_op_p99_9_time_series(
+            {"DEL": [4.1]}, {"DEL": [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["p99_9_ms_by_op"],
+                         {"DEL": None})
+        self.assertEqual(series[4]["p99_9_ms_by_op"],
                          {"DEL": 2.0})
 
 

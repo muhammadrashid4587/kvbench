@@ -590,6 +590,7 @@ def build_parser():
                         "p1 latency, per-op per-second "
                         "p1 latency, per-client "
                         "per-second p1 latency, per-second "
+                        "p99.9 latency, per-op per-second "
                         "p99.9 latency) "
                         "for "
                         "plotting, "
