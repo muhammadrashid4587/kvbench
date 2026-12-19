@@ -604,7 +604,8 @@ def build_parser():
                         "interquartile range, per-op "
                         "per-second interquartile range, "
                         "per-client per-second "
-                        "interquartile range) "
+                        "interquartile range, per-second "
+                        "median absolute deviation) "
                         "for "
                         "plotting, "
                         "e.g. timeseries.csv")

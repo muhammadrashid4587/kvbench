@@ -129,7 +129,7 @@ class TestTimeSeries(unittest.TestCase):
                           "p1_ms": 1.0, "p99_9_ms": 2.0,
                           "p99_99_ms": 2.0,
                           "p99_999_ms": 2.0,
-                          "iqr_ms": 1.0})
+                          "iqr_ms": 1.0, "mad_ms": 0.5})
         self.assertEqual(series[1],
                          {"second": 1, "ops": 0, "mean_ms": 0.0,
                           "max_ms": 0.0, "p99_ms": 0.0,
@@ -141,7 +141,7 @@ class TestTimeSeries(unittest.TestCase):
                           "p1_ms": 0.0, "p99_9_ms": 0.0,
                           "p99_99_ms": 0.0,
                           "p99_999_ms": 0.0,
-                          "iqr_ms": 0.0})
+                          "iqr_ms": 0.0, "mad_ms": 0.0})
         self.assertEqual(series[2],
                          {"second": 2, "ops": 1, "mean_ms": 4.0,
                           "max_ms": 4.0, "p99_ms": 4.0,
@@ -153,7 +153,7 @@ class TestTimeSeries(unittest.TestCase):
                           "p1_ms": 4.0, "p99_9_ms": 4.0,
                           "p99_99_ms": 4.0,
                           "p99_999_ms": 4.0,
-                          "iqr_ms": 0.0})
+                          "iqr_ms": 0.0, "mad_ms": 0.0})
 
     def test_p99_distinguishes_outlier_from_broadly_slow(self):
         # Second 0: 99 ops at 1 ms and one 100 ms outlier —
@@ -548,6 +548,28 @@ class TestTimeSeries(unittest.TestCase):
                 bucket["iqr_ms"],
                 bucket["p75_ms"] - bucket["p25_ms"])
             self.assertLessEqual(bucket["iqr_ms"],
+                                 bucket["spread_ms"])
+
+    def test_mad_robust_spread_per_second(self):
+        # Second 0: 1..100 ms, nearest-rank p50 is 50 ms;
+        # |latency - 50| runs 49..0,1..50, whose median
+        # (mean of the two middle values) is 25 ms.
+        # Second 2: 99 ops at 10 ms and one 100 ms outlier
+        # inflates the stddev but leaves p50 at 10 ms and
+        # 99 of 100 deviations at 0, so the mad stays 0.0.
+        # The empty second 1 reads mad 0.0, like mean/max
+        # and the percentiles.
+        series = time_series(
+            [i * 1_000_000 for i in range(1, 101)]
+            + [10_000_000] * 99 + [100_000_000],
+            [0.1] * 100 + [2.1] * 100)
+        self.assertEqual([b["mad_ms"] for b in series],
+                         [25.0, 0.0, 0.0])
+        self.assertEqual([b["p50_ms"] for b in series],
+                         [50.0, 0.0, 10.0])
+        self.assertGreater(series[2]["stddev_ms"], 0.0)
+        for bucket in series:
+            self.assertLessEqual(bucket["mad_ms"],
                                  bucket["spread_ms"])
 
     def test_empty(self):

@@ -431,7 +431,9 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # carrying that op's interquartile range in each
 # second, and one column per client
 # (client_0_iqr_ms, ...) carrying that client's
-# interquartile range in each second
+# interquartile range in each second, and a mad_ms
+# column with that second's overall median absolute
+# deviation (median of |latency - p50|)
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -710,7 +712,10 @@ p25), and one column per op (`set_iqr_ms`,
 that op's interquartile range in the same second, and
 one column per client (`client_0_iqr_ms`,
 `client_1_iqr_ms`, ...) carrying that client's
-interquartile range in the same second — see below),
+interquartile range in the same second, and a
+`mad_ms` column with that second's overall median
+absolute deviation (median of |latency - p50|) — see
+below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
 default `~/.kvbench/history.jsonl`), `--show-history` (print the
@@ -2267,7 +2272,17 @@ those, carrying that client's interquartile range
 per-client latencies, so which client's middle half
 widened does not read as uniform either; a client
 that completed nothing that second reads `n/a` there,
-not 0.000 — an IQR over no ops is undefined.
+not 0.000 — an IQR over no ops is undefined. A
+`MAD (ms)` column follows those, carrying that
+second's overall median absolute deviation (the
+median of |latency - p50|) from the same per-second
+samples, so a robust spread around the typical op
+reads per second apart from the stddev; a second with
+no ops reads 0.000 there, like the Mean, Max, p99,
+p95, p50, min, spread, stddev, p90, p75, p25, p10,
+p5, p1, p99.9, p99.99, p99.999 and IQR columns, and
+a bucket built before mad was kept whose max differs
+from its min reads `n/a` there, not 0.000.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -2460,7 +2475,14 @@ per-op interquartile ranges under `iqr_ms_by_op`
 reads `n/a`) and its per-client interquartile ranges
 under `iqr_ms_by_client` (client indices as strings,
 that client's p75 minus its p25; null where the table
-reads `n/a`).
+reads `n/a`) and its overall per-second median
+absolute deviation under `mad_ms` (the median of
+|latency - p50|, 0.0 in a second with no ops, like
+the mean, max, p99, p95, p50, min, spread, stddev,
+p90, p75, p25, p10, p5, p1, p99.9, p99.99, p99.999
+and iqr; null for a bucket built before mad was kept
+whose max differs from its min, where it cannot be
+derived from the other fields).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -2495,7 +2517,7 @@ and a `p99_999_ms` column after those, per-op p99.999
 columns after that, per-client p99.999 columns after
 those, and an `iqr_ms` column after those, per-op
 IQR columns after that, per-client IQR columns after
-those (see below)
+those, and a `mad_ms` column after those (see below)
 and one
 column per operation type
 that ran or failed in any result
@@ -3102,7 +3124,18 @@ completed nothing that second reads `n/a` (not
 0.000), and a result built before per-client
 completion times were kept, or whose per-client
 latencies do not line up with them, reads `n/a`
-there.
+there. After those, a `mad_ms` column carries that
+second's overall median absolute deviation (the
+median of |latency - p50|) — the same value the JSON
+buckets carry under `mad_ms` and the Markdown table's
+MAD column shows — so a robust spread around the
+typical op plots per second apart from the stddev; a
+second with no ops reads 0.000 there, like
+`mean_ms`/`max_ms`/`p99_ms`/`p95_ms`/`p50_ms`/`min_ms`/`spread_ms`/`stddev_ms`/`p90_ms`/`p75_ms`/`p25_ms`/`p10_ms`/`p5_ms`/`p1_ms`/`p99_9_ms`/`p99_99_ms`/`p99_999_ms`/`iqr_ms`,
+a bucket built before mad was kept whose max differs
+from its min reads `n/a` there, and the column is
+appended after the per-client IQR columns so
+existing positions do not move.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -4701,17 +4734,29 @@ make test
   whose per-client latencies do not line up with its
   per-client times, so which client's middle half
   widened does not read as uniform.
-  Next: overall per-second median absolute deviation —
-  `mad_ms` (median of |latency - p50| from the same
-  per-second samples) on each JSON `time_series`
-  bucket, a `MAD (ms)` column after the per-client IQR
-  columns in the Markdown table, and a `mad_ms` column
-  after the per-client IQR columns in the CSV,
-  appended so existing positions do not move; 0.0 in a
-  second with no ops, null/n/a for a bucket built
-  before per-second samples were kept whose max
-  differs from its min, so a robust spread reads per
-  second apart from stddev.
+  Done in 0.169.0: overall per-second median absolute
+  deviation — `mad_ms` (median of |latency - p50| from
+  the same per-second samples) on each JSON
+  `time_series` bucket, a `MAD (ms)` column after the
+  per-client IQR columns in the Markdown table, and a
+  `mad_ms` column after the per-client IQR columns in
+  the CSV, appended so existing positions do not move;
+  0.0 in a second with no ops, null/n/a for a bucket
+  built before mad was kept whose max differs from its
+  min, so a robust spread reads per second apart from
+  stddev.
+  Next: per-op per-second median absolute deviation —
+  `mad_ms_by_op` on each JSON `time_series` bucket
+  (that op's median of |latency - its p50| from the
+  per-op latencies parallel to the per-op completion
+  times), per-op MAD columns after the overall MAD in
+  the Markdown table, and `set_mad_ms`-style columns
+  after `mad_ms` in the CSV, appended so existing
+  positions do not move; null/n/a for an op that
+  completed nothing that second and for a result whose
+  per-op latencies do not line up with its per-op
+  times, so which op's robust spread widened does not
+  read as uniform.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -5805,7 +5850,17 @@ make test
   nothing that second and for a result built before
   per-client completion times were kept or whose
   per-client latencies do not line up with them. Done
-  in 0.168.0.
+  in 0.168.0. Overall per-second median absolute
+  deviation: `mad_ms` (median of |latency - p50| from
+  the same per-second samples) on each JSON
+  `time_series` bucket, a MAD column after the
+  per-client IQR columns in the Markdown
+  latency-over-time table, and a `mad_ms` column after
+  the per-client IQR columns in the CSV, appended so
+  existing positions do not move; 0.0 in a second with
+  no ops, null/n/a for a bucket built before mad was
+  kept whose max differs from its min. Done in
+  0.169.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both
