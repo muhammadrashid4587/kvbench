@@ -1889,6 +1889,47 @@ def per_client_p99_9_time_series(times_by_client,
         "p99_9_ms_by_client")
 
 
+def per_client_p99_99_time_series(times_by_client,
+                                  latencies_by_client, n_seconds):
+    """Per-second p99.99 latency (ms) per client (worker thread).
+
+    ``times_by_client`` maps a client index (0, 1, ...) to its
+    successful completion times (seconds since the run started)
+    and ``latencies_by_client`` maps the same client to its
+    latencies in ns, parallel to those times — the same samples
+    :func:`per_client_p99_9_time_series` takes the 99.9th
+    percentile of, taking each client's nearest-rank 99.99th
+    percentile in the second instead (like the overall
+    per-second ``p99_99_ms`` and the per-op
+    ``p99_99_ms_by_op``). Returns a list of ``{"second": int,
+    "p99_99_ms_by_client": {client: p99_99_ms or None}}``
+    dicts, one per second from 0 through at least
+    ``n_seconds - 1``, extended past it when a recorded
+    completion lands there, so the p99.99s line up with the
+    overall series and the per-client counts by index: a
+    second where one client's shape between its p99.9 and
+    its max moved while another stayed put no longer reads
+    as uniform, and each client's p99.99 sits between its
+    p99.9 and its max that second. Client keys are strings
+    (``"0"``, ``"1"``) so the buckets serialize to JSON
+    unchanged. Every client in ``times_by_client`` carries
+    an entry in every bucket — ``None`` in a second where it
+    completed nothing, since a p99.99 over no ops is
+    undefined, not 0.000. An empty mapping is a recorded run
+    with no successful ops and reads an empty map per
+    second. ``None`` — a result built before completion
+    times were kept by client, or whose per-client
+    latencies do not line up with its per-client times (a
+    missing/short/long list, samples for a client with no
+    times, or unusable hand-made values) — returns
+    ``None``: the per-client p99.99s are unknown (n/a), not
+    fabricated.
+    """
+    return _per_client_latency_time_series(
+        times_by_client, latencies_by_client, n_seconds,
+        "p99_99_ms_by_client")
+
+
 def _per_client_latency_time_series(times_by_client,
                                     latencies_by_client,
                                     n_seconds, key):
@@ -1901,7 +1942,8 @@ def _per_client_latency_time_series(times_by_client,
     ``"stddev_ms_by_client"``, ``"p90_ms_by_client"``,
     ``"p75_ms_by_client"``, ``"p25_ms_by_client"``,
     ``"p10_ms_by_client"``, ``"p5_ms_by_client"``,
-    ``"p1_ms_by_client"`` or ``"p99_9_ms_by_client"``; the
+    ``"p1_ms_by_client"``, ``"p99_9_ms_by_client"`` or
+    ``"p99_99_ms_by_client"``; the
     validation is identical
     either way, so the splits are known or unknown
     together.
@@ -1923,7 +1965,7 @@ def _per_client_latency_time_series(times_by_client,
 
     # Latencies for a client with no completion times cannot be
     # placed in a second; that is misalignment, not a
-    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9.
+    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99.
     for client, samples in latencies_by_client.items():
         if not _client(client) or not _numbers(samples) \
                 or any(v < 0 for v in samples) \
@@ -1964,7 +2006,8 @@ def _per_client_latency_time_series(times_by_client,
                "p50_ms_by_client", "p90_ms_by_client",
                "p75_ms_by_client", "p25_ms_by_client",
                "p10_ms_by_client", "p5_ms_by_client",
-               "p1_ms_by_client", "p99_9_ms_by_client"):
+               "p1_ms_by_client", "p99_9_ms_by_client",
+               "p99_99_ms_by_client"):
         pct = {"p99_ms_by_client": 99, "p95_ms_by_client": 95,
                "p50_ms_by_client": 50, "p90_ms_by_client": 90,
                "p75_ms_by_client": 75,
@@ -1972,7 +2015,8 @@ def _per_client_latency_time_series(times_by_client,
                "p10_ms_by_client": 10,
                "p5_ms_by_client": 5,
                "p1_ms_by_client": 1,
-               "p99_9_ms_by_client": 99.9}[key]
+               "p99_9_ms_by_client": 99.9,
+               "p99_99_ms_by_client": 99.99}[key]
         return [
             {"second": s,
              key: {

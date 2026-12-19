@@ -1282,6 +1282,33 @@ class TestDictBaseline(unittest.TestCase):
                         p99_9_bucket["p99_9_ms_by_client"][client],
                         max_bucket["max_ms_by_client"][client])
 
+        # The per-client per-second p99.99s line up with
+        # the counts too: a client that completed nothing
+        # that second has no p99.99, and a p99.99 sits
+        # between that client's p99.9 and max that second.
+        per_client_p99_99 = result.per_client_p99_99_time_series
+        self.assertEqual(len(per_client_p99_99),
+                         len(result.time_series))
+        for count_bucket, p99_9_bucket, p99_99_bucket, \
+                max_bucket in zip(per_client, per_client_p99_9,
+                                  per_client_p99_99,
+                                  per_client_max):
+            self.assertEqual(
+                set(p99_99_bucket["p99_99_ms_by_client"]),
+                set(count_bucket["ops_by_client"]))
+            for client, count in \
+                    count_bucket["ops_by_client"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        p99_99_bucket["p99_99_ms_by_client"][client])
+                else:
+                    self.assertLessEqual(
+                        p99_9_bucket["p99_9_ms_by_client"][client],
+                        p99_99_bucket["p99_99_ms_by_client"][client])
+                    self.assertLessEqual(
+                        p99_99_bucket["p99_99_ms_by_client"][client],
+                        max_bucket["max_ms_by_client"][client])
+
     def test_per_op_time_series_read_only_mix(self):
         # A read-only mix records GET times only: no SET column data.
         workload = Workload(ops=100, clients=2, keys=20, value_size=8,
