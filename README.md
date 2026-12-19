@@ -422,7 +422,9 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # and one column per op
 # (set_p99_999_ms, get_p99_999_ms, incr_p99_999_ms,
 # del_p99_999_ms) carrying that op's p99.999 latency in
-# each second
+# each second, and one column per client
+# (client_0_p99_999_ms, ...) carrying that client's
+# p99.999 latency in each second
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -691,7 +693,10 @@ same second, and a `p99_999_ms` column with that
 second's overall p99.999 latency, and one column per
 op (`set_p99_999_ms`, `get_p99_999_ms`,
 `incr_p99_999_ms`, `del_p99_999_ms`) carrying that op's
-p99.999 latency in the same second — see
+p99.999 latency in the same second, and one column per
+client (`client_0_p99_999_ms`, `client_1_p99_999_ms`,
+...) carrying that client's p99.999 latency in the
+same second — see
 below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
@@ -2218,6 +2223,14 @@ per-op latencies, so which op's shape between its
 p99.99 and its max moved does not read as uniform; an
 op that completed nothing that second reads `n/a`
 there, not 0.000 — a p99.999 over no ops is undefined.
+One column per client that ran or failed
+(`Client 0 p99.999 (ms)`, `Client 1 p99.999 (ms)`, ...)
+follows those, carrying that client's nearest-rank
+p99.999 latency in the second from the per-client
+latencies, so which client's shape between its p99.99
+and its max moved does not read as uniform either; a
+client that completed nothing that second reads `n/a`
+there, not 0.000.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -2393,7 +2406,10 @@ p99.9 and p99.99; null for a bucket built before
 p99.999 was kept whose max differs from its min, where
 it cannot be derived from the other fields) and its
 per-op p99.999 latencies under `p99_999_ms_by_op`
-(nearest-rank; null where the table reads `n/a`).
+(nearest-rank; null where the table reads `n/a`) and
+its per-client p99.999 latencies under
+`p99_999_ms_by_client` (client indices as strings,
+nearest-rank; null where the table reads `n/a`).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -2425,7 +2441,8 @@ per-client p99.9 columns after those, and a
 `p99_99_ms` column after those, per-op p99.99 columns
 after that, per-client p99.99 columns after those,
 and a `p99_999_ms` column after those, per-op p99.999
-columns after that (see below)
+columns after that, per-client p99.999 columns after
+those (see below)
 and one
 column per operation type
 that ran or failed in any result
@@ -2985,7 +3002,19 @@ p99.99 and its max moved plots too; an op that
 completed nothing that second reads `n/a` (not
 0.000), and a result built before per-op completion
 times were kept, or whose per-op latencies do not
-line up with them, reads `n/a` there.
+line up with them, reads `n/a` there. After those,
+one column per client that ran or failed in any
+result (`client_0_p99_999_ms`, `client_1_p99_999_ms`,
+...) carries that client's nearest-rank p99.999
+latency in the same second — the same split the JSON
+buckets carry under `p99_999_ms_by_client` and the
+Markdown table's per-client p99.999 columns show — so
+which client's shape between its p99.99 and its max
+moved plots too; a client that completed nothing that
+second reads `n/a` (not 0.000), and a result built
+before per-client completion times were kept, or whose
+per-client latencies do not line up with them, reads
+`n/a` there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -4529,7 +4558,8 @@ make test
   do not line up with its per-op times, so which op's
   shape between its p99.99 and its max moved does not
   read as uniform.
-  Next: per-client per-second p99.999 latency —
+  Done in 0.165.0: per-client per-second p99.999
+  latency —
   `p99_999_ms_by_client` (client indices as strings) on
   each JSON `time_series` bucket (nearest-rank from
   the per-client latencies parallel to the per-client
@@ -4543,6 +4573,17 @@ make test
   per-client times, so which client's shape between
   its p99.99 and its max moved does not read as
   uniform.
+  Next: overall per-second interquartile range —
+  `iqr_ms` (p75 minus p25 from the same per-second
+  samples) on each JSON `time_series` bucket, an
+  `IQR (ms)` column after the per-client p99.999
+  columns in the Markdown table, and an `iqr_ms`
+  column after the per-client p99.999 columns in the
+  CSV, appended so existing positions do not move;
+  0.0 in a second with no ops, null/n/a for a bucket
+  built before p75/p25 were kept whose max differs
+  from its min, so the middle half's width reads per
+  second apart from the full spread.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -5586,7 +5627,20 @@ make test
   second and for a result built before per-op
   completion times were kept or whose per-op
   latencies do not line up with them. Done in
-  0.164.0.
+  0.164.0. Per-client per-second p99.999 latency:
+  `p99_999_ms_by_client` (client indices as strings)
+  on each JSON `time_series` bucket (nearest-rank,
+  from the per-client latencies parallel to the
+  per-client completion times), per-client p99.999
+  columns after the per-op p99.999 columns in the
+  Markdown latency-over-time table, and
+  `client_0_p99_999_ms`-style columns after the per-op
+  p99.999 columns in the CSV, appended so existing
+  positions do not move; null/n/a for a client that
+  completed nothing that second and for a result
+  built before per-client completion times were kept
+  or whose per-client latencies do not line up with
+  them. Done in 0.165.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both
