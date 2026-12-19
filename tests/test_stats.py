@@ -2,7 +2,8 @@
 
 import unittest
 
-from kvbench.stats import error_time_series, histogram, percentile, \
+from kvbench.stats import error_time_series, geometric_mean, \
+    histogram, percentile, \
     per_client_error_time_series, per_client_iqr_time_series, \
     per_client_mad_time_series, \
     per_client_max_time_series, \
@@ -131,7 +132,8 @@ class TestTimeSeries(unittest.TestCase):
                           "p1_ms": 1.0, "p99_9_ms": 2.0,
                           "p99_99_ms": 2.0,
                           "p99_999_ms": 2.0,
-                          "iqr_ms": 1.0, "mad_ms": 0.5})
+                          "iqr_ms": 1.0, "mad_ms": 0.5,
+                          "geomean_ms": 1.414213562373095})
         self.assertEqual(series[1],
                          {"second": 1, "ops": 0, "mean_ms": 0.0,
                           "max_ms": 0.0, "p99_ms": 0.0,
@@ -143,7 +145,8 @@ class TestTimeSeries(unittest.TestCase):
                           "p1_ms": 0.0, "p99_9_ms": 0.0,
                           "p99_99_ms": 0.0,
                           "p99_999_ms": 0.0,
-                          "iqr_ms": 0.0, "mad_ms": 0.0})
+                          "iqr_ms": 0.0, "mad_ms": 0.0,
+                          "geomean_ms": 0.0})
         self.assertEqual(series[2],
                          {"second": 2, "ops": 1, "mean_ms": 4.0,
                           "max_ms": 4.0, "p99_ms": 4.0,
@@ -155,7 +158,8 @@ class TestTimeSeries(unittest.TestCase):
                           "p1_ms": 4.0, "p99_9_ms": 4.0,
                           "p99_99_ms": 4.0,
                           "p99_999_ms": 4.0,
-                          "iqr_ms": 0.0, "mad_ms": 0.0})
+                          "iqr_ms": 0.0, "mad_ms": 0.0,
+                          "geomean_ms": 4.0})
 
     def test_p99_distinguishes_outlier_from_broadly_slow(self):
         # Second 0: 99 ops at 1 ms and one 100 ms outlier —
@@ -573,6 +577,38 @@ class TestTimeSeries(unittest.TestCase):
         for bucket in series:
             self.assertLessEqual(bucket["mad_ms"],
                                  bucket["spread_ms"])
+
+    def test_geomean_multiplicative_centre_per_second(self):
+        # Second 0: 1 ms and 4 ms — geometric mean 2.0,
+        # apart from the 2.5 arithmetic mean. Second 2:
+        # 2 ms and 8 ms — geometric mean 4.0, apart from
+        # the 5.0 mean, so a multiplicative shift reads
+        # per second. The empty second 1 reads geomean
+        # 0.0, like mean/max and the percentiles. A zero
+        # sample makes the product (and geomean) 0.0.
+        series = time_series(
+            [1_000_000, 4_000_000, 2_000_000, 8_000_000],
+            [0.1, 0.2, 2.1, 2.2])
+        self.assertEqual([b["geomean_ms"] for b in series],
+                         [2.0, 0.0, 4.0])
+        self.assertEqual([b["mean_ms"] for b in series],
+                         [2.5, 0.0, 5.0])
+        for bucket in series:
+            if bucket["ops"]:
+                self.assertLessEqual(bucket["geomean_ms"],
+                                     bucket["mean_ms"])
+                self.assertGreaterEqual(bucket["geomean_ms"],
+                                        bucket["min_ms"])
+                self.assertLessEqual(bucket["geomean_ms"],
+                                     bucket["max_ms"])
+        zero = time_series([0, 4_000_000], [0.1, 0.2])
+        self.assertEqual(zero[0]["geomean_ms"], 0.0)
+        self.assertEqual(geometric_mean([1.0, 4.0]), 2.0)
+        self.assertEqual(geometric_mean([0.0, 4.0]), 0.0)
+        with self.assertRaises(ValueError):
+            geometric_mean([])
+        with self.assertRaises(ValueError):
+            geometric_mean([-1.0, 4.0])
 
     def test_empty(self):
         self.assertEqual(time_series([], []), [])

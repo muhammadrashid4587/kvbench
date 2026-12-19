@@ -222,7 +222,7 @@ def _time_series_buckets(result):
     """Per-second buckets with that second's split counts.
 
     The overall series (second, ops,
-    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad latency)
+    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean latency)
     plus an ``errors`` count, an ``errors_by_op`` map, an
     ``errors_by_client`` map, an ``ops_by_client`` map
     (client indices as strings), an ``ops_by_op`` map, a
@@ -429,7 +429,13 @@ def _time_series_buckets(result):
     of |latency - that op's p50| that second — and the
     per-client MADs, which name which client's robust
     spread widened, each likewise the median of
-    |latency - that client's p50|.
+    |latency - that client's p50| — and the bucket's
+    overall ``geomean_ms`` (that second's geometric mean
+    latency, exp of the mean of the log latencies over
+    the same samples; 0.0 in a second with no ops, like
+    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad)
+    shows a multiplicative centre apart from the
+    arithmetic mean.
     A bucket
     built before spread was kept derives it from its max
     and min, which are the same samples; a bucket built
@@ -486,11 +492,16 @@ def _time_series_buckets(result):
     kept cannot derive it from the other fields (except
     where max equals min, when every sample is that
     value and the mad is exactly 0.0, including 0.0 with
-    no ops), so it reads None there too.
+    no ops), so it reads None there too; likewise a
+    bucket built before geomean was kept cannot derive
+    it from the other fields (except where max equals
+    min, when every sample is that value and the
+    geomean is exactly it, including 0.0 with no ops),
+    so it reads None there too.
     Errors landing
     after the
     last successful op extend the buckets (0 ops, 0.0
-    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad)
+    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean)
     instead of being dropped — including a run where nothing
     succeeded, whose failure seconds still show — so the counts
     sum to the run's error total. A recorded run with no
@@ -673,7 +684,7 @@ def _time_series_buckets(result):
                       "p5_ms": 0.0, "p1_ms": 0.0,
                       "p99_9_ms": 0.0, "p99_99_ms": 0.0,
                       "p99_999_ms": 0.0, "iqr_ms": 0.0,
-                      "mad_ms": 0.0}
+                      "mad_ms": 0.0, "geomean_ms": 0.0}
         bucket["errors"] = (counts[i] if counts is not None
                             and i < len(counts) else None)
         bucket["errors_by_op"] = (
@@ -1144,6 +1155,17 @@ def _time_series_buckets(result):
             bucket["mad_ms"] = (
                 0.0 if bucket["max_ms"] == bucket["min_ms"]
                 else None)
+        # A bucket built before geomean was kept cannot
+        # derive it from the other fields — except where
+        # max equals min, when every sample is that value
+        # (including no ops, where both read 0.0) and the
+        # geometric mean is exactly it. Otherwise it is
+        # unknown: None, not a fabricated 0.
+        if "geomean_ms" not in bucket:
+            bucket["geomean_ms"] = (
+                bucket["max_ms"]
+                if bucket["max_ms"] == bucket["min_ms"]
+                else None)
         buckets.append(bucket)
     return buckets
 
@@ -1448,7 +1470,15 @@ def _result_dict(result, top_n=5):
         # median absolute deviations under
         # ``mad_ms_by_client`` (client indices as strings,
         # that client's median of |latency - its p50|, null
-        # for a client that completed nothing that second)
+        # for a client that completed nothing that second),
+        # and its overall per-second geometric mean latency
+        # under ``geomean_ms`` (exp of the mean of the log
+        # latencies over that second's samples, 0.0 in a
+        # second with no ops, like
+        # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad;
+        # null for a bucket built before geomean was kept
+        # whose max differs from its min, where it cannot
+        # be derived)
         # — the
         # same
         # counts the
@@ -1642,7 +1672,7 @@ def render_csv(results):
     Results with no time series (built without completion times)
     contribute no rows — unless they carry error completion times,
     in which case their failure seconds still get rows (0 ops,
-    0.000 mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad) so an
+    0.000 mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean) so an
     all-failure run is not invisible.
     One column per operation type that ran or failed in any result
     (``set_ops``, ``get_ops``, ``incr_ops``, ``del_ops``) carries
@@ -2183,7 +2213,18 @@ def render_csv(results):
     that completed nothing that second reads ``n/a`` (not
     0.000), and a result built before per-client completion
     times were kept — or whose per-client latencies do not
-    line up with them — reads ``n/a`` there.
+    line up with them — reads ``n/a`` there. A ``geomean_ms``
+    column, appended after those so existing positions
+    do not move, carries that second's overall geometric
+    mean latency (exp of the mean of the log latencies)
+    — the same value the JSON bucket carries under
+    ``geomean_ms`` and the Markdown table's geomean
+    column shows — so a multiplicative centre plots per
+    second apart from the arithmetic mean; a second with
+    no ops reads 0.000 there, like
+    ``mean_ms``/``max_ms``/``p99_ms``/``p95_ms``/``p50_ms``/``min_ms``/``spread_ms``/``stddev_ms``/``p90_ms``/``p75_ms``/``p25_ms``/``p10_ms``/``p5_ms``/``p1_ms``/``p99_9_ms``/``p99_99_ms``/``p99_999_ms``/``iqr_ms``/``mad_ms``,
+    and a bucket built before geomean was kept whose max
+    differs from its min reads ``n/a`` there.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
@@ -2254,7 +2295,8 @@ def render_csv(results):
                     [f"client_{c}_iqr_ms" for c in clients] +
                     ["mad_ms"] +
                     [f"{op.lower()}_mad_ms" for op in ops] +
-                    [f"client_{c}_mad_ms" for c in clients])
+                    [f"client_{c}_mad_ms" for c in clients] +
+                    ["geomean_ms"])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -2493,6 +2535,7 @@ def render_csv(results):
                         by_client_mad.get(str(c))
                         if by_client_mad is not None else None)
                     for c in clients]
+            row.append(_fmt_latency_ms(bucket["geomean_ms"]))
             writer.writerow(row)
     return buf.getvalue()
 
@@ -4582,7 +4625,17 @@ def _time_series_lines(result):
     second reads n/a there, not 0.000, as does a result
     built before per-client completion times were kept
     (or whose per-client latencies do not line up with
-    them).
+    them). A ``geomean (ms)`` column follows those,
+    carrying that second's overall geometric mean
+    latency (exp of the mean of the log latencies) from
+    the same buckets, so a multiplicative centre reads
+    per second apart from the arithmetic mean; a second
+    with no ops reads 0.000 there, like
+    Mean/Max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/IQR/MAD;
+    appended after the per-client MAD columns so
+    existing column positions do not move, and a bucket
+    built before geomean was kept whose max differs
+    from its min reads n/a there, not 0.000.
     Seconds
     past
     the last successful op that hold only errors still get
@@ -4656,9 +4709,10 @@ def _time_series_lines(result):
         "".join(f" Client {c} IQR (ms) |" for c in clients) +
         " MAD (ms) |" +
         "".join(f" {op} MAD (ms) |" for op in error_ops) +
-        "".join(f" Client {c} MAD (ms) |" for c in clients),
+        "".join(f" Client {c} MAD (ms) |" for c in clients) +
+        " geomean (ms) |",
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (21 * len(error_ops) + 21 * len(clients) + 17),
+        " ---: |" * (21 * len(error_ops) + 21 * len(clients) + 18),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -4932,7 +4986,8 @@ def _time_series_lines(result):
                 " {} |".format(_fmt_latency_ms(
                     by_client_mad.get(str(c))
                     if by_client_mad is not None else None))
-                for c in clients)
+                for c in clients) +
+            " {} |".format(_fmt_latency_ms(bucket["geomean_ms"]))
         )
     lines.append("")
     return lines
@@ -6404,7 +6459,16 @@ def render_markdown(results, workload, command_line, comparison=None,
         "not line up with them), the same MADs the buckets "
         "carry under `mad_ms_by_client`, so which client's "
         "robust spread widened does not read as uniform "
-        "either.",
+        "either, and the geomean column after those "
+        "carries that second's overall geometric mean "
+        "latency (exp of the mean of the log latencies; "
+        "0.000 in a second with no ops, like "
+        "Mean/Max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/IQR/MAD; "
+        "n/a for a bucket built before geomean was kept "
+        "whose max differs from its min), the same value "
+        "the buckets carry under `geomean_ms`, so a "
+        "multiplicative centre reads per second apart "
+        "from the arithmetic mean.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",

@@ -31,6 +31,25 @@ def median(values):
     return (ordered[mid - 1] + ordered[mid]) / 2
 
 
+def geometric_mean(values):
+    """Geometric mean of a sequence: exp of the mean of the
+    logs, so a multiplicative centre reads apart from the
+    arithmetic mean, which a single outlier inflates. A
+    zero value makes the product (and so the mean) exactly
+    0.0; a negative value has no real geometric mean and
+    raises, like :func:`median` raises on empty input."""
+    if not values:
+        raise ValueError("geometric mean of empty data")
+    if any(value < 0 for value in values):
+        raise ValueError("geometric mean of negative data")
+    if any(value == 0 for value in values):
+        return 0.0
+    import math
+
+    return math.exp(
+        sum(math.log(value) for value in values) / len(values))
+
+
 def spread_summary(values):
     """Summarize the run-to-run spread of a sequence of values.
 
@@ -339,7 +358,8 @@ def time_series(latencies_ns, times_s):
     "p10_ms": float, "p5_ms": float,
     "p1_ms": float, "p99_9_ms": float,
     "p99_99_ms": float, "p99_999_ms": float,
-    "iqr_ms": float, "mad_ms": float}``
+    "iqr_ms": float, "mad_ms": float,
+    "geomean_ms": float}``
     dicts, one per second from 0 through the last second
     that holds a sample. The p99, p95 and p50 are that
     second's nearest-rank 99th, 95th and 50th percentiles,
@@ -388,9 +408,14 @@ def time_series(latencies_ns, times_s):
     |latency - p50| over the same samples, with p50
     the nearest-rank median above — so a robust spread
     around the typical op reads per second apart from
-    the stddev, which a single outlier inflates.
+    the stddev, which a single outlier inflates;
+    ``geomean_ms`` is that second's geometric mean
+    latency — exp of the mean of the log latencies over
+    the same samples (0.0 where a sample is 0, since the
+    product is then 0) — so a multiplicative centre
+    reads per second apart from the arithmetic mean.
     Seconds with no ops are kept
-    (ops 0, mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad 0.0):
+    (ops 0, mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean 0.0):
     a stall shows up as an
     empty second
     instead of disappearing from the series.
@@ -409,7 +434,7 @@ def time_series(latencies_ns, times_s):
                 "p5_ms": 0.0, "p1_ms": 0.0,
                 "p99_9_ms": 0.0, "p99_99_ms": 0.0,
                 "p99_999_ms": 0.0, "iqr_ms": 0.0,
-                "mad_ms": 0.0}
+                "mad_ms": 0.0, "geomean_ms": 0.0}
                for s in range(last_second + 1)]
     totals_ns = [0] * (last_second + 1)
     samples_ns = [[] for _ in range(last_second + 1)]
@@ -468,6 +493,8 @@ def time_series(latencies_ns, times_s):
                 median([abs(sample - p50_ns)
                         for sample in samples])
                 / 1_000_000)
+            bucket["geomean_ms"] = geometric_mean(
+                [sample / 1_000_000 for sample in samples])
     return buckets
 
 
@@ -1162,7 +1189,7 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
 
     # Latencies for an op with no completion times cannot be
     # placed in a second; that is misalignment, not a
-    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad.
+    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean.
     for op, samples in latencies_by_op.items():
         if op not in ("SET", "GET", "INCR", "DEL") \
                 or not _numbers(samples) \
@@ -2249,7 +2276,7 @@ def _per_client_latency_time_series(times_by_client,
 
     # Latencies for a client with no completion times cannot be
     # placed in a second; that is misalignment, not a
-    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad.
+    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean.
     for client, samples in latencies_by_client.items():
         if not _client(client) or not _numbers(samples) \
                 or any(v < 0 for v in samples) \
