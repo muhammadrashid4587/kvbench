@@ -36,7 +36,8 @@ from .stats import attribute_tail, error_time_series, histogram, \
     per_client_p95_time_series, per_client_p99_time_series, \
     per_client_spread_time_series, \
     per_client_stddev_time_series, per_client_time_series, \
-    per_op_error_time_series, per_op_iqr_time_series, \
+    per_op_error_time_series, \
+    per_op_geomean_time_series, per_op_iqr_time_series, \
     per_op_mad_time_series, \
     per_op_max_time_series, \
     per_op_mean_time_series, per_op_min_time_series, \
@@ -1186,6 +1187,35 @@ class BenchmarkResult:
             if series is not None:
                 n = max(n, len(series))
         return per_op_mad_time_series(
+            self.times_by_op, self.latencies_by_op, n)
+
+    @property
+    def per_op_geomean_time_series(self):
+        """Per-second geometric mean latency (ms) per op type.
+
+        One ``{"second", "geomean_ms_by_op"}`` dict per second
+        of the overall series, so the geomeans line up with
+        :attr:`time_series` and :attr:`per_op_time_series` by
+        index — a second where SETs' multiplicative centre
+        moved while GETs stayed put no longer reads as
+        uniform; each op's geomean is exp of the mean of its
+        log latencies that second. ``None`` when this result
+        carries no per-op completion times, or its per-op
+        latencies do not line up with them, so readers show
+        n/a instead of fabricated geomeans; a recorded op
+        that completed nothing in a second reads ``None``
+        there (a geomean over no ops is undefined, not
+        0.000), including error-only seconds past the last
+        successful op, so the series is sized to the
+        error-extended bucket count.
+        """
+        n = len(self.time_series)
+        for series in (self.error_time_series,
+                       self.per_op_error_time_series,
+                       self.per_client_error_time_series):
+            if series is not None:
+                n = max(n, len(series))
+        return per_op_geomean_time_series(
             self.times_by_op, self.latencies_by_op, n)
 
     @property

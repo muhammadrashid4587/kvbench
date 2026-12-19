@@ -438,9 +438,12 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # del_mad_ms) carrying that op's median absolute
 # deviation in each second, and one column per client
 # (client_0_mad_ms, ...) carrying that client's median
-# absolute deviation in each second, and a geomean_ms
+# absolute deviation in each second, a geomean_ms
 # column with that second's overall geometric mean
-# latency (exp of the mean of log latencies)
+# latency (exp of the mean of log latencies), and one
+# column per op (set_geomean_ms, get_geomean_ms,
+# incr_geomean_ms, del_geomean_ms) carrying that op's
+# geometric mean latency in each second
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -730,7 +733,10 @@ one column per client (`client_0_mad_ms`,
 median absolute deviation in the same second, and a
 `geomean_ms` column with that second's overall
 geometric mean latency (exp of the mean of log
-latencies) — see below),
+latencies), and one column per op (`set_geomean_ms`,
+`get_geomean_ms`, `incr_geomean_ms`,
+`del_geomean_ms`) carrying that op's geometric mean
+latency in the same second — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
 default `~/.kvbench/history.jsonl`), `--show-history` (print the
@@ -2323,7 +2329,14 @@ Max, p99, p95, p50, min, spread, stddev, p90, p75,
 p25, p10, p5, p1, p99.9, p99.99, p99.999, IQR and
 MAD columns, and a bucket built before geomean was
 kept whose max differs from its min reads `n/a`
-there, not 0.000.
+there, not 0.000. One column per op that ran or
+failed (`SET geomean (ms)` and so on) follows that,
+carrying that op's geometric mean latency (exp of
+the mean of its log latencies) in the second from
+the per-op latencies, so which op's multiplicative
+centre moved does not read as uniform; an op that
+completed nothing that second reads `n/a` there, not
+0.000 — a geomean over no ops is undefined.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -2337,7 +2350,8 @@ client or op that completed nothing — every attempt failed,
 or an error-only second past the last successful op —
 reads a real 0 there, and `n/a` in its mean, max,
 p99, p95, p50, min, spread, stddev, p90, p75, p25,
-p10, p5, p1, p99.9, p99.99, p99.999, IQR and MAD columns; a
+p10, p5, p1, p99.9, p99.99, p99.999, IQR, MAD and
+geomean columns; a
 result whose per-op or per-client latencies do not
 line up with its per-op or per-client times reads
 `n/a` in that mean, max, p99, p95, p50, min, spread,
@@ -2537,7 +2551,10 @@ mean, max, p99, p95, p50, min, spread, stddev, p90,
 p75, p25, p10, p5, p1, p99.9, p99.99, p99.999, iqr
 and mad; null for a bucket built before geomean was
 kept whose max differs from its min, where it cannot
-be derived from the other fields).
+be derived from the other fields) and its per-op
+geometric mean latencies under `geomean_ms_by_op`
+(that op's exp of the mean of its log latencies;
+null where the table reads `n/a`).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -2574,8 +2591,8 @@ those, and an `iqr_ms` column after those, per-op
 IQR columns after that, per-client IQR columns after
 those, and a `mad_ms` column after those, per-op
 MAD columns after that, per-client MAD columns after
-those, and a `geomean_ms` column after those (see
-below)
+those, a `geomean_ms` column after those, and
+per-op geomean columns after that (see below)
 and one
 column per operation type
 that ran or failed in any result
@@ -3227,7 +3244,19 @@ mean; a second with no ops reads 0.000 there, like
 a bucket built before geomean was kept whose max
 differs from its min reads `n/a` there, and the
 column is appended after the per-client MAD columns
-so existing positions do not move.
+so existing positions do not move. After those, one
+column per op that ran or failed (`set_geomean_ms`,
+`get_geomean_ms`, `incr_geomean_ms`,
+`del_geomean_ms`) carries that op's geometric mean
+latency (exp of the mean of its log latencies) in
+the same second — the same split the JSON buckets
+carry under `geomean_ms_by_op` and the Markdown
+table's per-op geomean columns show — so which op's
+multiplicative centre moved plots too; an op that
+completed nothing that second reads `n/a` (not
+0.000), and a result built before per-op completion
+times were kept, or whose per-op latencies do not
+line up with them, reads `n/a` there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -4875,19 +4904,34 @@ make test
   geomean was kept whose max differs from its min, so
   a multiplicative centre reads per second apart from
   the arithmetic mean.
-  Next: per-op per-second geometric mean latency —
-  `geomean_ms_by_op` on each JSON `time_series`
-  bucket (that op's exp of the mean of its log
-  latencies from the per-op latencies parallel to the
-  per-op completion times), per-op geomean columns
-  after the overall geomean in the Markdown table,
-  and `set_geomean_ms`-style columns after
-  `geomean_ms` in the CSV, appended so existing
+  Done in 0.173.0: per-op per-second geometric mean
+  latency — `geomean_ms_by_op` on each JSON
+  `time_series` bucket (that op's exp of the mean of
+  its log latencies from the per-op latencies
+  parallel to the per-op completion times), per-op
+  geomean columns after the overall geomean in the
+  Markdown table, and `set_geomean_ms`-style columns
+  after `geomean_ms` in the CSV, appended so existing
   positions do not move; null/n/a for an op that
   completed nothing that second and for a result
   whose per-op latencies do not line up with its
   per-op times, so which op's multiplicative centre
   moved does not read as uniform.
+  Next: per-client per-second geometric mean latency
+  — `geomean_ms_by_client` (client indices as
+  strings) on each JSON `time_series` bucket (that
+  client's exp of the mean of its log latencies from
+  the per-client latencies parallel to the
+  per-client completion times), per-client geomean
+  columns after the per-op geomean columns in the
+  Markdown table, and `client_0_geomean_ms`-style
+  columns after the per-op geomean columns in the
+  CSV, appended so existing positions do not move;
+  null/n/a for a client that completed nothing that
+  second and for a result whose per-client latencies
+  do not line up with its per-client times, so which
+  client's multiplicative centre moved does not read
+  as uniform.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -6026,7 +6070,20 @@ make test
   columns in the CSV, appended so existing positions
   do not move; 0.0 in a second with no ops, null/n/a
   for a bucket built before geomean was kept whose
-  max differs from its min. Done in 0.172.0.
+  max differs from its min. Done in 0.172.0. Per-op
+  per-second geometric mean latency:
+  `geomean_ms_by_op` (that op's exp of the mean of
+  its log latencies from the per-op latencies
+  parallel to the per-op completion times) on each
+  JSON `time_series` bucket, per-op geomean columns
+  after the overall geomean column in the Markdown
+  latency-over-time table, and `set_geomean_ms`-style
+  columns after `geomean_ms` in the CSV, appended so
+  existing positions do not move; null/n/a for an op
+  that completed nothing that second and for a result
+  built before per-op completion times were kept or
+  whose per-op latencies do not line up with them.
+  Done in 0.173.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

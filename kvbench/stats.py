@@ -1158,6 +1158,43 @@ def per_op_mad_time_series(times_by_op, latencies_by_op,
         "mad_ms_by_op")
 
 
+def per_op_geomean_time_series(times_by_op, latencies_by_op,
+                               n_seconds):
+    """Per-second geometric mean latency (ms) per op type.
+
+    ``times_by_op`` maps an op name to its successful completion
+    times (seconds since the run started) and ``latencies_by_op``
+    maps the same op to its latencies in ns, parallel to those
+    times — the same samples :func:`per_op_mean_time_series`
+    averages arithmetically, taking each op's geometric mean
+    (exp of the mean of its log latencies) in the second
+    instead (like the overall per-second ``geomean_ms``;
+    0.0 where a sample is 0, since the product is then 0).
+    Returns a list of ``{"second": int, "geomean_ms_by_op":
+    {op: geomean_ms or None}}`` dicts, one per second from 0
+    through at least ``n_seconds - 1``, extended past it when
+    a recorded completion lands there, so the geomeans line
+    up with the overall series and the per-op counts by
+    index: a second where SETs' multiplicative centre moved
+    while GETs stayed put no longer reads as uniform, and
+    each op's geomean sits between its min and its mean that
+    second. Every op in ``times_by_op`` carries an entry in
+    every bucket — ``None`` in a second where it completed
+    nothing, since a geomean over no ops is undefined, not
+    0.000. An empty mapping is a recorded run with no
+    successful ops and reads an empty map per second.
+    ``None`` — a result built before completion times were
+    kept by op, or whose per-op latencies do not line up
+    with its per-op times (a missing/short/long list,
+    samples for an op with no times, or unusable hand-made
+    values) — returns ``None``: the per-op geomeans are
+    unknown (n/a), not fabricated.
+    """
+    return _per_op_latency_time_series(
+        times_by_op, latencies_by_op, n_seconds,
+        "geomean_ms_by_op")
+
+
 def _per_op_latency_time_series(times_by_op, latencies_by_op,
                                 n_seconds, key):
     """Shared bucketing for the per-op latency series.
@@ -1170,8 +1207,8 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
     ``"p25_ms_by_op"``, ``"p10_ms_by_op"``,
     ``"p5_ms_by_op"``, ``"p1_ms_by_op"``,
     ``"p99_9_ms_by_op"``, ``"p99_99_ms_by_op"``,
-    ``"p99_999_ms_by_op"``, ``"iqr_ms_by_op"`` or
-    ``"mad_ms_by_op"``; the
+    ``"p99_999_ms_by_op"``, ``"iqr_ms_by_op"``,
+    ``"mad_ms_by_op"`` or ``"geomean_ms_by_op"``; the
     validation
     is identical either
     way, so the splits are known or unknown together.
@@ -1260,6 +1297,18 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
         return [
             {"second": s,
              key: {op: _iqr_ms(op, s) for op in totals}}
+            for s in range(n)
+        ]
+    if key == "geomean_ms_by_op":
+        def _geomean_ms(op, s):
+            if not counts[op].get(s):
+                return None
+            return geometric_mean(
+                [sample / 1_000_000
+                 for sample in samples_by_second[op][s]])
+        return [
+            {"second": s,
+             key: {op: _geomean_ms(op, s) for op in totals}}
             for s in range(n)
         ]
     if key == "mad_ms_by_op":

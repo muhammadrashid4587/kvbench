@@ -968,6 +968,31 @@ class TestDictBaseline(unittest.TestCase):
                     self.assertLessEqual(
                         mad_bucket["mad_ms_by_op"][op],
                         spread_bucket["spread_ms_by_op"][op])
+        # The per-op per-second geomeans line up with the
+        # counts too: an op that completed nothing that
+        # second has no geomean, and a geomean is at most
+        # that op's mean that second.
+        per_op_geomean = result.per_op_geomean_time_series
+        per_op_mean = result.per_op_mean_time_series
+        self.assertEqual(len(per_op_geomean),
+                         len(result.time_series))
+        for count_bucket, geomean_bucket, mean_bucket in zip(
+                per_op, per_op_geomean, per_op_mean):
+            self.assertEqual(
+                set(geomean_bucket["geomean_ms_by_op"]),
+                set(count_bucket["ops_by_op"]))
+            for op, count in count_bucket["ops_by_op"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        geomean_bucket["geomean_ms_by_op"][op])
+                else:
+                    self.assertGreaterEqual(
+                        geomean_bucket["geomean_ms_by_op"][op],
+                        0.0)
+                    self.assertLessEqual(
+                        geomean_bucket["geomean_ms_by_op"][op],
+                        mean_bucket["mean_ms_by_op"][op]
+                        + 1e-9)
         # The per-client per-second means line up the same way:
         # weighting each client's mean by its count that second
         # reproduces the overall mean, and a client that
