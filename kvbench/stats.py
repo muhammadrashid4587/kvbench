@@ -338,7 +338,7 @@ def time_series(latencies_ns, times_s):
     "p75_ms": float, "p25_ms": float,
     "p10_ms": float, "p5_ms": float,
     "p1_ms": float, "p99_9_ms": float,
-    "p99_99_ms": float}``
+    "p99_99_ms": float, "p99_999_ms": float}``
     dicts, one per second from 0 through the last second
     that holds a sample. The p99, p95 and p50 are that
     second's nearest-rank 99th, 95th and 50th percentiles,
@@ -375,9 +375,12 @@ def time_series(latencies_ns, times_s):
     too; ``p99_99_ms`` is that second's
     nearest-rank 99.99th percentile, so the shape
     between the p99.9 and the max reads per second
+    too; ``p99_999_ms`` is that second's
+    nearest-rank 99.999th percentile, so the shape
+    between the p99.99 and the max reads per second
     too.
     Seconds with no ops are kept
-    (ops 0, mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99 0.0):
+    (ops 0, mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999 0.0):
     a stall shows up as an
     empty second
     instead of disappearing from the series.
@@ -394,7 +397,8 @@ def time_series(latencies_ns, times_s):
                 "p90_ms": 0.0, "p75_ms": 0.0,
                 "p25_ms": 0.0, "p10_ms": 0.0,
                 "p5_ms": 0.0, "p1_ms": 0.0,
-                "p99_9_ms": 0.0, "p99_99_ms": 0.0}
+                "p99_9_ms": 0.0, "p99_99_ms": 0.0,
+                "p99_999_ms": 0.0}
                for s in range(last_second + 1)]
     totals_ns = [0] * (last_second + 1)
     samples_ns = [[] for _ in range(last_second + 1)]
@@ -443,6 +447,8 @@ def time_series(latencies_ns, times_s):
                                   / 1_000_000)
             bucket["p99_99_ms"] = (percentile(ordered, 99.99)
                                    / 1_000_000)
+            bucket["p99_999_ms"] = (percentile(ordered, 99.999)
+                                    / 1_000_000)
     return buckets
 
 
