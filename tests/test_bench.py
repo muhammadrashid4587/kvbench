@@ -993,6 +993,33 @@ class TestDictBaseline(unittest.TestCase):
                         geomean_bucket["geomean_ms_by_op"][op],
                         mean_bucket["mean_ms_by_op"][op]
                         + 1e-9)
+        # The per-op per-second harmonic means line up
+        # with the counts too: an op that completed
+        # nothing that second has no harmonic mean, and a
+        # harmonic mean is at most that op's geomean that
+        # second.
+        per_op_harmonic = result.per_op_harmonic_time_series
+        per_op_geomean = result.per_op_geomean_time_series
+        self.assertEqual(len(per_op_harmonic),
+                         len(result.time_series))
+        for count_bucket, harmonic_bucket, \
+                geomean_bucket in zip(
+                    per_op, per_op_harmonic, per_op_geomean):
+            self.assertEqual(
+                set(harmonic_bucket["harmonic_ms_by_op"]),
+                set(count_bucket["ops_by_op"]))
+            for op, count in count_bucket["ops_by_op"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        harmonic_bucket["harmonic_ms_by_op"][op])
+                else:
+                    self.assertGreaterEqual(
+                        harmonic_bucket["harmonic_ms_by_op"][op],
+                        0.0)
+                    self.assertLessEqual(
+                        harmonic_bucket["harmonic_ms_by_op"][op],
+                        geomean_bucket["geomean_ms_by_op"][op]
+                        + 1e-9)
         # The per-client per-second means line up the same way:
         # weighting each client's mean by its count that second
         # reproduces the overall mean, and a client that

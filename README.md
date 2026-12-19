@@ -448,7 +448,10 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # client's geometric mean latency in each second, and
 # a harmonic_ms column with that second's overall
 # harmonic mean latency (the reciprocal of the mean of
-# the reciprocal latencies)
+# the reciprocal latencies), and one column per op
+# (set_harmonic_ms, get_harmonic_ms, incr_harmonic_ms,
+# del_harmonic_ms) carrying that op's harmonic mean
+# latency in each second
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -746,7 +749,11 @@ latency in the same second, and one column per client
 carrying that client's geometric mean latency in the
 same second, and a `harmonic_ms` column with that
 second's overall harmonic mean latency (the
-reciprocal of the mean of the reciprocal latencies)
+reciprocal of the mean of the reciprocal latencies),
+and one column per op (`set_harmonic_ms`,
+`get_harmonic_ms`, `incr_harmonic_ms`,
+`del_harmonic_ms`) carrying that op's harmonic mean
+latency in the same second
 — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
@@ -2368,6 +2375,15 @@ spread, stddev, p90, p75, p25, p10, p5, p1, p99.9,
 p99.99, p99.999, IQR, MAD and geomean columns, and a
 bucket built before harmonic was kept whose max
 differs from its min reads `n/a` there, not 0.000.
+One column per op that ran or failed
+(`SET harmonic (ms)` and so on) follows that,
+carrying that op's harmonic mean latency (the
+reciprocal of the mean of its reciprocal latencies)
+in the second from the per-op latencies, so which
+op's fastest-weighted centre moved does not read as
+uniform; an op that completed nothing that second
+reads `n/a` there, not 0.000 — a harmonic mean over
+no ops is undefined.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -2381,13 +2397,14 @@ client or op that completed nothing — every attempt failed,
 or an error-only second past the last successful op —
 reads a real 0 there, and `n/a` in its mean, max,
 p99, p95, p50, min, spread, stddev, p90, p75, p25,
-p10, p5, p1, p99.9, p99.99, p99.999, IQR, MAD and
-geomean columns; a
+p10, p5, p1, p99.9, p99.99, p99.999, IQR, MAD,
+geomean and harmonic columns; a
 result whose per-op or per-client latencies do not
 line up with its per-op or per-client times reads
 `n/a` in that mean, max, p99, p95, p50, min, spread,
 stddev, p90, p75, p25, p10, p5, p1, p99.9, p99.99,
-p99.999, IQR, MAD and geomean split too, while
+p99.999, IQR, MAD, geomean and harmonic split too,
+while
 its counts still show).
 The JSON report carries the same series per result under
 `time_series`, each bucket carrying its count under `errors`, its
@@ -2597,7 +2614,11 @@ max, p99, p95, p50, min, spread, stddev, p90, p75,
 p25, p10, p5, p1, p99.9, p99.99, p99.999, iqr, mad
 and geomean; null for a bucket built before harmonic
 was kept whose max differs from its min, where it
-cannot be derived from the other fields).
+cannot be derived from the other fields) and its
+per-op harmonic mean latencies under
+`harmonic_ms_by_op` (that op's reciprocal of the
+mean of its reciprocal latencies; null where the
+table reads `n/a`).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -2637,7 +2658,8 @@ MAD columns after that, per-client MAD columns after
 those, a `geomean_ms` column after those, per-op
 geomean columns after that, per-client geomean
 columns after those, and a `harmonic_ms` column
-after those (see below)
+after those, per-op harmonic columns after that
+(see below)
 and one
 column per operation type
 that ran or failed in any result
@@ -3327,7 +3349,20 @@ arithmetic and geometric means; a second with no ops
 a bucket built before harmonic was kept whose max
 differs from its min reads `n/a` there, and the
 column is appended after the per-client geomean
-columns so existing positions do not move.
+columns so existing positions do not move. After
+those, one column per op that ran or failed
+(`set_harmonic_ms`, `get_harmonic_ms`,
+`incr_harmonic_ms`, `del_harmonic_ms`) carries that
+op's harmonic mean latency (the reciprocal of the
+mean of its reciprocal latencies) in the same
+second — the same split the JSON buckets carry under
+`harmonic_ms_by_op` and the Markdown table's per-op
+harmonic columns show — so which op's
+fastest-weighted centre moved plots too; an op that
+completed nothing that second reads `n/a` (not
+0.000), and a result built before per-op completion
+times were kept, or whose per-op latencies do not
+line up with them, reads `n/a` there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -5016,18 +5051,34 @@ make test
   whose max differs from its min, so a centre weighted
   toward the fastest ops reads per second apart from
   the arithmetic and geometric means.
-  Next: per-op per-second harmonic mean latency —
-  `harmonic_ms_by_op` on each JSON `time_series`
-  bucket (that op's reciprocal of the mean of its
-  reciprocal latencies from the per-op latencies
-  parallel to the per-op completion times; 0.0 where
-  a sample is 0), per-op harmonic columns after the
-  overall harmonic column in the Markdown table, and
-  `set_harmonic_ms`-style columns after `harmonic_ms`
-  in the CSV, appended so existing positions do not
-  move; null/n/a for an op that completed nothing that
-  second and for a result whose per-op latencies do
-  not line up with its per-op times, so which op's
+  Done in 0.176.0: per-op per-second harmonic mean
+  latency — `harmonic_ms_by_op` on each JSON
+  `time_series` bucket (that op's reciprocal of the
+  mean of its reciprocal latencies from the per-op
+  latencies parallel to the per-op completion times;
+  0.0 where a sample is 0), per-op harmonic columns
+  after the overall harmonic column in the Markdown
+  table, and `set_harmonic_ms`-style columns after
+  `harmonic_ms` in the CSV, appended so existing
+  positions do not move; null/n/a for an op that
+  completed nothing that second and for a result whose
+  per-op latencies do not line up with its per-op
+  times, so which op's fastest-weighted centre moved
+  does not read as uniform.
+  Next: per-client per-second harmonic mean latency —
+  `harmonic_ms_by_client` (client indices as strings)
+  on each JSON `time_series` bucket (that client's
+  reciprocal of the mean of its reciprocal latencies
+  from the per-client latencies parallel to the
+  per-client completion times; 0.0 where a sample is
+  0), per-client harmonic columns after the per-op
+  harmonic columns in the Markdown table, and
+  `client_0_harmonic_ms`-style columns after the
+  per-op harmonic columns in the CSV, appended so
+  existing positions do not move; null/n/a for a
+  client that completed nothing that second and for a
+  result whose per-client latencies do not line up
+  with its per-client times, so which client's
   fastest-weighted centre moved does not read as
   uniform.
 - `--compare-file-json PATH`: with `--compare-file`, also
@@ -6206,7 +6257,21 @@ make test
   appended so existing positions do not move; 0.0 in
   a second with no ops or with a zero sample, null/n/a
   for a bucket built before harmonic was kept whose
-  max differs from its min. Done in 0.175.0.
+  max differs from its min. Done in 0.175.0. Per-op
+  per-second harmonic mean latency:
+  `harmonic_ms_by_op` (that op's reciprocal of the
+  mean of its reciprocal latencies from the per-op
+  latencies parallel to the per-op completion times)
+  on each JSON `time_series` bucket, per-op harmonic
+  columns after the overall harmonic column in the
+  Markdown latency-over-time table, and
+  `set_harmonic_ms`-style columns after `harmonic_ms`
+  in the CSV, appended so existing positions do not
+  move; null/n/a for an op that completed nothing
+  that second and for a result built before per-op
+  completion times were kept or whose per-op
+  latencies do not line up with them. Done in
+  0.176.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

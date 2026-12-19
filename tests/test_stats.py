@@ -26,7 +26,8 @@ from kvbench.stats import error_time_series, geometric_mean, \
     per_client_spread_time_series, \
     per_client_stddev_time_series, per_client_time_series, \
     per_op_error_time_series, \
-    per_op_geomean_time_series, per_op_iqr_time_series, \
+    per_op_geomean_time_series, \
+    per_op_harmonic_time_series, per_op_iqr_time_series, \
     per_op_mad_time_series, \
     per_op_max_time_series, \
     per_op_mean_time_series, per_op_min_time_series, \
@@ -2035,6 +2036,83 @@ class TestPerOpGeomeanTimeSeries(unittest.TestCase):
         self.assertEqual(series[0]["geomean_ms_by_op"],
                          {"DEL": None})
         self.assertEqual(series[4]["geomean_ms_by_op"],
+                         {"DEL": 2.0})
+
+
+class TestPerOpHarmonicTimeSeries(unittest.TestCase):
+    def test_known_times_and_latencies(self):
+        # SETs in second 0: 1 ms and 4 ms (harmonic 1.6,
+        # below the 2.0 geomean and 2.5 mean); GETs in
+        # second 0: 2 ms and 8 ms (harmonic 3.2); a lone
+        # 4 ms SET in second 2 (harmonic 4.0). An op that
+        # completed nothing in a second reads None, not
+        # 0.0, and each per-op harmonic mean sits between
+        # that op's min and geomean.
+        times = {"SET": [0.1, 0.2, 2.3], "GET": [0.5, 0.6]}
+        latencies = {"SET": [1_000_000, 4_000_000, 4_000_000],
+                     "GET": [2_000_000, 8_000_000]}
+        series = per_op_harmonic_time_series(
+            times, latencies, 3)
+        self.assertEqual(series[0]["harmonic_ms_by_op"],
+                         {"SET": 1.6, "GET": 3.2})
+        self.assertEqual(series[1]["harmonic_ms_by_op"],
+                         {"SET": None, "GET": None})
+        self.assertEqual(series[2]["harmonic_ms_by_op"],
+                         {"SET": 4.0, "GET": None})
+        geomeans = per_op_geomean_time_series(
+            times, latencies, 3)
+        mins = per_op_min_time_series(times, latencies, 3)
+        for bucket, geomean_bucket, min_bucket in zip(
+                series, geomeans, mins):
+            for op, harmonic in \
+                    bucket["harmonic_ms_by_op"].items():
+                if harmonic is not None:
+                    self.assertGreaterEqual(
+                        harmonic,
+                        min_bucket["min_ms_by_op"][op])
+                    self.assertLessEqual(
+                        harmonic,
+                        geomean_bucket["geomean_ms_by_op"][op]
+                        + 1e-9)
+        # A zero sample makes a reciprocal infinite, so
+        # that op's harmonic mean is exactly 0.0.
+        zero = per_op_harmonic_time_series(
+            {"SET": [0.1, 0.2]}, {"SET": [0, 4_000_000]}, 1)
+        self.assertEqual(zero[0]["harmonic_ms_by_op"],
+                         {"SET": 0.0})
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(
+            per_op_harmonic_time_series({}, {}, 2),
+            [{"second": 0, "harmonic_ms_by_op": {}},
+             {"second": 1, "harmonic_ms_by_op": {}}])
+        self.assertEqual(
+            per_op_harmonic_time_series({}, {}, 0), [])
+        self.assertEqual(
+            per_op_harmonic_time_series({"SET": []}, {}, 1),
+            [{"second": 0,
+              "harmonic_ms_by_op": {"SET": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        self.assertIsNone(per_op_harmonic_time_series(
+            None, {"SET": [1_000_000]}, 3))
+        self.assertIsNone(per_op_harmonic_time_series(
+            {"SET": [0.1]}, None, 3))
+        for latencies in ({}, {"SET": []},
+                          {"SET": [1_000_000, 2_000_000]},
+                          {"SET": [1_000_000],
+                           "GET": [1_000_000]},
+                          {"SET": [-1]}, {"BOGUS": [1]}):
+            self.assertIsNone(per_op_harmonic_time_series(
+                {"SET": [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_op_harmonic_time_series(
+            {"DEL": [4.1]}, {"DEL": [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["harmonic_ms_by_op"],
+                         {"DEL": None})
+        self.assertEqual(series[4]["harmonic_ms_by_op"],
                          {"DEL": 2.0})
 
 
