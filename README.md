@@ -453,7 +453,10 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # del_harmonic_ms) carrying that op's harmonic mean
 # latency in each second, and one column per client
 # (client_0_harmonic_ms, ...) carrying that client's
-# harmonic mean latency in each second
+# harmonic mean latency in each second, and an rms_ms
+# column with that second's overall root mean square
+# latency (the square root of the mean of the squared
+# latencies)
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -758,7 +761,9 @@ and one column per op (`set_harmonic_ms`,
 latency in the same second, and one column per client
 (`client_0_harmonic_ms`, `client_1_harmonic_ms`, ...)
 carrying that client's harmonic mean latency in the
-same second
+same second, and an `rms_ms` column with that
+second's overall root mean square latency (the
+square root of the mean of the squared latencies)
 — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
@@ -2397,7 +2402,19 @@ per-client latencies, so which client's
 fastest-weighted centre moved does not read as
 uniform either; a client that completed nothing that
 second reads `n/a` there, not 0.000 — a harmonic
-mean over no ops is undefined.
+mean over no ops is undefined. An `rms (ms)` column
+follows those, carrying that second's overall root
+mean square latency (the square root of the mean of
+the squared latencies) from the same per-second
+samples, so a centre weighted toward the slowest
+ops reads per second apart from the arithmetic,
+geometric and harmonic means; a second with no ops
+reads 0.000 there, like the Mean, Max, p99, p95,
+p50, min, spread, stddev, p90, p75, p25, p10, p5,
+p1, p99.9, p99.99, p99.999, IQR, MAD, geomean and
+harmonic columns, and a bucket built before rms
+was kept whose max differs from its min reads
+`n/a` there, not 0.000.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -2636,7 +2653,15 @@ table reads `n/a`) and its per-client harmonic mean
 latencies under `harmonic_ms_by_client` (client
 indices as strings, that client's reciprocal of the
 mean of its reciprocal latencies; null where the
-table reads `n/a`).
+table reads `n/a`) and its overall per-second root
+mean square latency under `rms_ms` (the square
+root of the mean of the squared latencies, 0.0 in
+a second with no ops, like the mean, max, p99,
+p95, p50, min, spread, stddev, p90, p75, p25, p10,
+p5, p1, p99.9, p99.99, p99.999, iqr, mad, geomean
+and harmonic; null for a bucket built before rms
+was kept whose max differs from its min, where it
+cannot be derived from the other fields).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -2677,7 +2702,8 @@ those, a `geomean_ms` column after those, per-op
 geomean columns after that, per-client geomean
 columns after those, and a `harmonic_ms` column
 after those, per-op harmonic columns after that,
-per-client harmonic columns after those
+per-client harmonic columns after those, and an
+`rms_ms` column after those
 (see below)
 and one
 column per operation type
@@ -3394,7 +3420,19 @@ moved plots too; a client that completed nothing
 that second reads `n/a` (not 0.000), and a result
 built before per-client completion times were kept,
 or whose per-client latencies do not line up with
-them, reads `n/a` there.
+them, reads `n/a` there. After those, an `rms_ms`
+column carries that second's overall root mean
+square latency (the square root of the mean of the
+squared latencies) — the same value the JSON bucket
+carries under `rms_ms` and the Markdown table's rms
+column shows — so a centre weighted toward the
+slowest ops plots per second apart from the
+arithmetic, geometric and harmonic means; a second
+with no ops reads 0.000 there, and a bucket built
+before rms was kept whose max differs from its min
+reads `n/a` there. The column is appended after the
+per-client harmonic columns so existing positions
+do not move.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -5113,19 +5151,32 @@ make test
   do not line up with its per-client times, so which
   client's fastest-weighted centre moved does not
   read as uniform.
-  Next: overall per-second RMS (quadratic mean)
-  latency — `rms_ms` (the square root of the mean of
-  the squared latencies from the same per-second
-  samples; 0.0 in a second with no ops) on each JSON
-  `time_series` bucket, an `rms (ms)` column after
-  the per-client harmonic columns in the Markdown
-  table, and an `rms_ms` column after the per-client
-  harmonic columns in the CSV, appended so existing
-  positions do not move; null/n/a for a bucket built
-  before rms was kept whose max differs from its
-  min, so a centre weighted toward the slowest ops
-  reads per second apart from the arithmetic,
-  geometric and harmonic means.
+  Done in 0.178.0: overall per-second RMS (quadratic
+  mean) latency — `rms_ms` (the square root of the
+  mean of the squared latencies from the same
+  per-second samples; 0.0 in a second with no ops) on
+  each JSON `time_series` bucket, an `rms (ms)`
+  column after the per-client harmonic columns in the
+  Markdown table, and an `rms_ms` column after the
+  per-client harmonic columns in the CSV, appended so
+  existing positions do not move; null/n/a for a
+  bucket built before rms was kept whose max differs
+  from its min, so a centre weighted toward the
+  slowest ops reads per second apart from the
+  arithmetic, geometric and harmonic means.
+  Next: per-op per-second RMS (quadratic mean)
+  latency — `rms_ms_by_op` on each JSON `time_series`
+  bucket (that op's square root of the mean of its
+  squared latencies from the per-op latencies
+  parallel to the per-op completion times), per-op
+  rms columns after the overall rms column in the
+  Markdown table, and `set_rms_ms`-style columns
+  after `rms_ms` in the CSV, appended so existing
+  positions do not move; null/n/a for an op that
+  completed nothing that second and for a result
+  whose per-op latencies do not line up with its
+  per-op times, so which op's slowest-weighted centre
+  moved does not read as uniform.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -6331,7 +6382,18 @@ make test
   client that completed nothing that second and for
   a result built before per-client completion times
   were kept or whose per-client latencies do not
-  line up with them. Done in 0.177.0.
+  line up with them. Done in 0.177.0. Overall per-second RMS
+  (quadratic mean) latency: `rms_ms` (the square
+  root of the mean of the squared latencies from
+  the same per-second samples) on each JSON
+  `time_series` bucket, an rms column after the
+  per-client harmonic columns in the Markdown
+  latency-over-time table, and an `rms_ms` column
+  after the per-client harmonic columns in the CSV,
+  appended so existing positions do not move; 0.0
+  in a second with no ops, null/n/a for a bucket
+  built before rms was kept whose max differs from
+  its min. Done in 0.178.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

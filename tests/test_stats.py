@@ -1,9 +1,10 @@
 """Tests for kvbench.stats percentile math."""
 
+import math
 import unittest
 
 from kvbench.stats import error_time_series, geometric_mean, \
-    harmonic_mean, \
+    harmonic_mean, root_mean_square, \
     histogram, percentile, \
     per_client_error_time_series, \
     per_client_geomean_time_series, \
@@ -140,7 +141,8 @@ class TestTimeSeries(unittest.TestCase):
                           "p99_999_ms": 2.0,
                           "iqr_ms": 1.0, "mad_ms": 0.5,
                           "geomean_ms": 1.414213562373095,
-                          "harmonic_ms": 1.3333333333333333})
+                          "harmonic_ms": 1.3333333333333333,
+                          "rms_ms": 1.5811388300841898})
         self.assertEqual(series[1],
                          {"second": 1, "ops": 0, "mean_ms": 0.0,
                           "max_ms": 0.0, "p99_ms": 0.0,
@@ -154,7 +156,8 @@ class TestTimeSeries(unittest.TestCase):
                           "p99_999_ms": 0.0,
                           "iqr_ms": 0.0, "mad_ms": 0.0,
                           "geomean_ms": 0.0,
-                          "harmonic_ms": 0.0})
+                          "harmonic_ms": 0.0,
+                          "rms_ms": 0.0})
         self.assertEqual(series[2],
                          {"second": 2, "ops": 1, "mean_ms": 4.0,
                           "max_ms": 4.0, "p99_ms": 4.0,
@@ -168,7 +171,8 @@ class TestTimeSeries(unittest.TestCase):
                           "p99_999_ms": 4.0,
                           "iqr_ms": 0.0, "mad_ms": 0.0,
                           "geomean_ms": 4.0,
-                          "harmonic_ms": 4.0})
+                          "harmonic_ms": 4.0,
+                          "rms_ms": 4.0})
 
     def test_p99_distinguishes_outlier_from_broadly_slow(self):
         # Second 0: 99 ops at 1 ms and one 100 ms outlier —
@@ -650,6 +654,39 @@ class TestTimeSeries(unittest.TestCase):
             harmonic_mean([])
         with self.assertRaises(ValueError):
             harmonic_mean([-1.0, 4.0])
+
+    def test_rms_slowest_weighted_centre_per_second(self):
+        # Second 0: 1 ms and 4 ms — RMS sqrt(8.5), above
+        # the 2.5 arithmetic, 2.0 geometric and 1.6
+        # harmonic means, weighted toward the slowest op.
+        # Second 2: 2 ms and 8 ms — RMS sqrt(34). The
+        # empty second 1 reads rms 0.0, like mean/max. A
+        # zero sample contributes nothing to the sum of
+        # squares, so [0, 4] reads sqrt(8), not 0.0.
+        series = time_series(
+            [1_000_000, 4_000_000, 2_000_000, 8_000_000],
+            [0.1, 0.2, 2.1, 2.2])
+        self.assertEqual([b["rms_ms"] for b in series],
+                         [math.sqrt(8.5), 0.0, math.sqrt(34.0)])
+        for bucket in series:
+            if bucket["ops"]:
+                self.assertGreaterEqual(bucket["rms_ms"],
+                                        bucket["mean_ms"])
+                self.assertGreaterEqual(bucket["rms_ms"],
+                                        bucket["geomean_ms"])
+                self.assertLessEqual(bucket["rms_ms"],
+                                     bucket["max_ms"])
+        zero = time_series([0, 4_000_000], [0.1, 0.2])
+        self.assertEqual(zero[0]["rms_ms"], math.sqrt(8.0))
+        self.assertEqual(root_mean_square([1.0, 4.0]),
+                         math.sqrt(8.5))
+        self.assertEqual(root_mean_square([0.0, 4.0]),
+                         math.sqrt(8.0))
+        self.assertEqual(root_mean_square([4.0]), 4.0)
+        with self.assertRaises(ValueError):
+            root_mean_square([])
+        with self.assertRaises(ValueError):
+            root_mean_square([-1.0, 4.0])
 
     def test_empty(self):
         self.assertEqual(time_series([], []), [])

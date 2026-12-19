@@ -222,7 +222,7 @@ def _time_series_buckets(result):
     """Per-second buckets with that second's split counts.
 
     The overall series (second, ops,
-    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic latency)
+    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms latency)
     plus an ``errors`` count, an ``errors_by_op`` map, an
     ``errors_by_client`` map, an ``ops_by_client`` map
     (client indices as strings), an ``ops_by_op`` map, a
@@ -458,7 +458,15 @@ def _time_series_buckets(result):
     second — and the per-client harmonic means, which name
     which client's fastest-weighted centre moved, each
     likewise the reciprocal of the mean of that client's
-    reciprocal latencies.
+    reciprocal latencies — and the bucket's overall
+    ``rms_ms`` (that second's root mean square latency,
+    the square root of the mean of the squared
+    latencies over the same samples; 0.0 in a second
+    with no ops, like
+    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms)
+    shows a centre weighted toward the slowest ops
+    apart from the arithmetic, geometric and harmonic
+    means.
     A bucket
     built before spread was kept derives it from its max
     and min, which are the same samples; a bucket built
@@ -525,11 +533,16 @@ def _time_series_buckets(result):
     other fields (except where max equals min, when every
     sample is that value and the harmonic mean is exactly
     it, including 0.0 with no ops), so it reads None
-    there too.
+    there too; likewise a bucket built before rms was
+    kept cannot derive it from the other fields (except
+    where max equals min, when every sample is that
+    value and the root mean square is exactly it,
+    including 0.0 with no ops), so it reads None there
+    too.
     Errors landing
     after the
     last successful op extend the buckets (0 ops, 0.0
-    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic)
+    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms)
     instead of being dropped — including a run where nothing
     succeeded, whose failure seconds still show — so the counts
     sum to the run's error total. A recorded run with no
@@ -728,7 +741,7 @@ def _time_series_buckets(result):
                       "p99_9_ms": 0.0, "p99_99_ms": 0.0,
                       "p99_999_ms": 0.0, "iqr_ms": 0.0,
                       "mad_ms": 0.0, "geomean_ms": 0.0,
-                      "harmonic_ms": 0.0}
+                      "harmonic_ms": 0.0, "rms_ms": 0.0}
         bucket["errors"] = (counts[i] if counts is not None
                             and i < len(counts) else None)
         bucket["errors_by_op"] = (
@@ -1255,6 +1268,17 @@ def _time_series_buckets(result):
                 bucket["max_ms"]
                 if bucket["max_ms"] == bucket["min_ms"]
                 else None)
+        # A bucket built before rms was kept cannot
+        # derive it from the other fields — except where
+        # max equals min, when every sample is that value
+        # (including no ops, where both read 0.0) and the
+        # root mean square is exactly it. Otherwise it is
+        # unknown: None, not a fabricated 0.
+        if "rms_ms" not in bucket:
+            bucket["rms_ms"] = (
+                bucket["max_ms"]
+                if bucket["max_ms"] == bucket["min_ms"]
+                else None)
         buckets.append(bucket)
     return buckets
 
@@ -1592,7 +1616,15 @@ def _result_dict(result, top_n=5):
         # (client indices as strings, that client's
         # reciprocal of the mean of its reciprocal
         # latencies, null for a client that completed
-        # nothing that second)
+        # nothing that second), and its overall per-second
+        # root mean square latency under ``rms_ms`` (the
+        # square root of the mean of the squared latencies
+        # over that second's samples, 0.0 in a second with
+        # no ops, like
+        # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic;
+        # null for a bucket built before rms was kept
+        # whose max differs from its min, where it cannot
+        # be derived)
         # — the
         # same
         # counts the
@@ -1786,7 +1818,7 @@ def render_csv(results):
     Results with no time series (built without completion times)
     contribute no rows — unless they carry error completion times,
     in which case their failure seconds still get rows (0 ops,
-    0.000 mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic) so an
+    0.000 mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms) so an
     all-failure run is not invisible.
     One column per operation type that ran or failed in any result
     (``set_ops``, ``get_ops``, ``incr_ops``, ``del_ops``) carries
@@ -2390,7 +2422,19 @@ def render_csv(results):
     (not 0.000), and a result built before per-client
     completion times were kept — or whose per-client
     latencies do not line up with them — reads ``n/a``
-    there.
+    there. An ``rms_ms`` column, appended after
+    those so existing positions do not move, carries
+    that second's overall root mean square latency (the
+    square root of the mean of the squared latencies)
+    — the same value the JSON bucket carries under
+    ``rms_ms`` and the Markdown table's rms column shows
+    — so a centre weighted toward the slowest ops plots
+    per second apart from the arithmetic, geometric and
+    harmonic means; a second with no ops reads 0.000
+    there, like
+    ``mean_ms``/``max_ms``/``p99_ms``/``p95_ms``/``p50_ms``/``min_ms``/``spread_ms``/``stddev_ms``/``p90_ms``/``p75_ms``/``p25_ms``/``p10_ms``/``p5_ms``/``p1_ms``/``p99_9_ms``/``p99_99_ms``/``p99_999_ms``/``iqr_ms``/``mad_ms``/``geomean_ms``/``harmonic_ms``,
+    and a bucket built before rms was kept whose max
+    differs from its min reads ``n/a`` there.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
@@ -2467,7 +2511,8 @@ def render_csv(results):
                     [f"client_{c}_geomean_ms" for c in clients] +
                     ["harmonic_ms"] +
                     [f"{op.lower()}_harmonic_ms" for op in ops] +
-                    [f"client_{c}_harmonic_ms" for c in clients])
+                    [f"client_{c}_harmonic_ms" for c in clients] +
+                    ["rms_ms"])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -2728,6 +2773,7 @@ def render_csv(results):
                         by_client_harmonic.get(str(c))
                         if by_client_harmonic is not None else None)
                     for c in clients]
+            row.append(_fmt_latency_ms(bucket["rms_ms"]))
             writer.writerow(row)
     return buf.getvalue()
 
@@ -4883,7 +4929,19 @@ def _time_series_lines(result):
     0.000 — a harmonic mean over no ops is undefined, as
     does a result built before per-client completion
     times were kept (or whose per-client latencies do
-    not line up with them).
+    not line up with them). An ``rms (ms)`` column
+    follows those, carrying that second's overall root
+    mean square latency (the square root of the mean of
+    the squared latencies) from the same buckets, so a
+    centre weighted toward the slowest ops reads per
+    second apart from the arithmetic, geometric and
+    harmonic means; a second with no ops reads 0.000
+    there, like
+    Mean/Max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/IQR/MAD/geomean/harmonic;
+    appended after the per-client harmonic columns so
+    existing column positions do not move, and a bucket
+    built before rms was kept whose max differs from
+    its min reads n/a there, not 0.000.
     Seconds
     past
     the last successful op that hold only errors still get
@@ -4965,9 +5023,10 @@ def _time_series_lines(result):
         " harmonic (ms) |" +
         "".join(f" {op} harmonic (ms) |" for op in error_ops) +
         "".join(f" Client {c} harmonic (ms) |"
-                for c in clients),
+                for c in clients) +
+        " rms (ms) |",
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (23 * len(error_ops) + 23 * len(clients) + 19),
+        " ---: |" * (23 * len(error_ops) + 23 * len(clients) + 20),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -5267,7 +5326,8 @@ def _time_series_lines(result):
                 " {} |".format(_fmt_latency_ms(
                     by_client_harmonic.get(str(c))
                     if by_client_harmonic is not None else None))
-                for c in clients)
+                for c in clients) +
+            " {} |".format(_fmt_latency_ms(bucket["rms_ms"]))
         )
     lines.append("")
     return lines
@@ -6798,7 +6858,19 @@ def render_markdown(results, workload, command_line, comparison=None,
         "line up with them), the same harmonic means the "
         "buckets carry under `harmonic_ms_by_client`, so "
         "which client's fastest-weighted centre moved "
-        "does not read as uniform either.",
+        "does not read as uniform either, and the rms "
+        "column "
+        "after those carries that second's overall root "
+        "mean square latency (the square root of the mean "
+        "of the squared latencies; 0.000 in a second with "
+        "no ops, like "
+        "Mean/Max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/IQR/MAD/geomean/harmonic; "
+        "n/a for a bucket built before rms was kept whose "
+        "max differs from its min), the same value the "
+        "buckets carry under `rms_ms`, so a centre "
+        "weighted toward the slowest ops reads per second "
+        "apart from the arithmetic, geometric and harmonic "
+        "means.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",
