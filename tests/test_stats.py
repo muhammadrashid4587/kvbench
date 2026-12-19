@@ -44,6 +44,7 @@ from kvbench.stats import error_time_series, geometric_mean, \
     per_op_p75_time_series, \
     per_op_p90_time_series, per_op_p95_time_series, \
     per_op_p99_time_series, \
+    per_op_rms_time_series, \
     per_op_spread_time_series, per_op_stddev_time_series, \
     per_op_time_series, summarize, \
     time_series
@@ -2151,6 +2152,76 @@ class TestPerOpHarmonicTimeSeries(unittest.TestCase):
         self.assertEqual(series[0]["harmonic_ms_by_op"],
                          {"DEL": None})
         self.assertEqual(series[4]["harmonic_ms_by_op"],
+                         {"DEL": 2.0})
+
+
+
+class TestPerOpRmsTimeSeries(unittest.TestCase):
+    def test_known_times_and_latencies(self):
+        # SETs in second 0: 1 ms and 4 ms (rms sqrt(8.5),
+        # above the 2.5 mean); GETs in second 0: 2 ms and
+        # 8 ms (rms sqrt(34)); a lone 4 ms SET in second 2
+        # (rms 4.0). An op that completed nothing in a
+        # second reads None, not 0.0, and each per-op rms
+        # sits between that op's mean and max.
+        times = {"SET": [0.1, 0.2, 2.3], "GET": [0.5, 0.6]}
+        latencies = {"SET": [1_000_000, 4_000_000, 4_000_000],
+                     "GET": [2_000_000, 8_000_000]}
+        series = per_op_rms_time_series(times, latencies, 3)
+        self.assertEqual(series[0]["rms_ms_by_op"],
+                         {"SET": 8.5 ** 0.5, "GET": 34.0 ** 0.5})
+        self.assertEqual(series[1]["rms_ms_by_op"],
+                         {"SET": None, "GET": None})
+        self.assertEqual(series[2]["rms_ms_by_op"],
+                         {"SET": 4.0, "GET": None})
+        means = per_op_mean_time_series(times, latencies, 3)
+        maxima = per_op_max_time_series(times, latencies, 3)
+        for bucket, mean_bucket, max_bucket in zip(
+                series, means, maxima):
+            for op, rms in bucket["rms_ms_by_op"].items():
+                if rms is not None:
+                    self.assertGreaterEqual(
+                        rms + 1e-9,
+                        mean_bucket["mean_ms_by_op"][op])
+                    self.assertLessEqual(
+                        rms, max_bucket["max_ms_by_op"][op])
+        # A zero sample contributes nothing to the sum of
+        # squares, so [0, 4 ms] reads sqrt(8), not 0.0.
+        zero = per_op_rms_time_series(
+            {"SET": [0.1, 0.2]}, {"SET": [0, 4_000_000]}, 1)
+        self.assertEqual(zero[0]["rms_ms_by_op"],
+                         {"SET": 8.0 ** 0.5})
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(
+            per_op_rms_time_series({}, {}, 2),
+            [{"second": 0, "rms_ms_by_op": {}},
+             {"second": 1, "rms_ms_by_op": {}}])
+        self.assertEqual(per_op_rms_time_series({}, {}, 0), [])
+        self.assertEqual(
+            per_op_rms_time_series({"SET": []}, {}, 1),
+            [{"second": 0, "rms_ms_by_op": {"SET": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        self.assertIsNone(per_op_rms_time_series(
+            None, {"SET": [1_000_000]}, 3))
+        self.assertIsNone(per_op_rms_time_series(
+            {"SET": [0.1]}, None, 3))
+        for latencies in ({}, {"SET": []},
+                          {"SET": [1_000_000, 2_000_000]},
+                          {"SET": [1_000_000],
+                           "GET": [1_000_000]},
+                          {"SET": [-1]}, {"BOGUS": [1]}):
+            self.assertIsNone(per_op_rms_time_series(
+                {"SET": [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_op_rms_time_series(
+            {"DEL": [4.1]}, {"DEL": [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["rms_ms_by_op"],
+                         {"DEL": None})
+        self.assertEqual(series[4]["rms_ms_by_op"],
                          {"DEL": 2.0})
 
 
