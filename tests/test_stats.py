@@ -25,6 +25,7 @@ from kvbench.stats import error_time_series, geometric_mean, \
     per_client_p90_time_series, \
     per_client_p95_time_series, \
     per_client_p99_time_series, \
+    per_client_rms_time_series, \
     per_client_spread_time_series, \
     per_client_stddev_time_series, per_client_time_series, \
     per_op_error_time_series, \
@@ -3919,6 +3920,86 @@ class TestPerClientHarmonicTimeSeries(unittest.TestCase):
         self.assertEqual(series[0]["harmonic_ms_by_client"],
                          {"1": None})
         self.assertEqual(series[4]["harmonic_ms_by_client"],
+                         {"1": 2.0})
+
+
+class TestPerClientRmsTimeSeries(unittest.TestCase):
+    def test_known_times_and_latencies(self):
+        # Client 0 in second 0: 1 ms and 4 ms (rms
+        # sqrt(8.5), above the 2.5 mean); client 1 in
+        # second 0: 2 ms and 8 ms (rms sqrt(34)); a lone
+        # 4 ms client-0 op in second 2 (rms 4.0). A
+        # client that completed nothing in a second reads
+        # None, not 0.0 (keys as strings for JSON), and
+        # each per-client rms sits between that client's
+        # mean and max that second.
+        times = {0: [0.1, 0.2, 2.3], 1: [0.5, 0.6]}
+        latencies = {0: [1_000_000, 4_000_000, 4_000_000],
+                     1: [2_000_000, 8_000_000]}
+        series = per_client_rms_time_series(
+            times, latencies, 3)
+        self.assertEqual(series[0]["rms_ms_by_client"],
+                         {"0": math.sqrt(8.5),
+                          "1": math.sqrt(34.0)})
+        self.assertEqual(series[1]["rms_ms_by_client"],
+                         {"0": None, "1": None})
+        self.assertEqual(series[2]["rms_ms_by_client"],
+                         {"0": 4.0, "1": None})
+        means = per_client_mean_time_series(
+            times, latencies, 3)
+        maxima = per_client_max_time_series(
+            times, latencies, 3)
+        for bucket, mean_bucket, max_bucket in zip(
+                series, means, maxima):
+            for client, rms in \
+                    bucket["rms_ms_by_client"].items():
+                if rms is not None:
+                    self.assertGreaterEqual(
+                        rms + 1e-9,
+                        mean_bucket["mean_ms_by_client"]
+                        [client])
+                    self.assertLessEqual(
+                        rms,
+                        max_bucket["max_ms_by_client"][client])
+        # A zero sample contributes nothing to the sum of
+        # squares, so [0, 4] reads sqrt(8), not 0.0.
+        zero = per_client_rms_time_series(
+            {0: [0.1, 0.2]}, {0: [0, 4_000_000]}, 1)
+        self.assertEqual(zero[0]["rms_ms_by_client"],
+                         {"0": math.sqrt(8.0)})
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(
+            per_client_rms_time_series({}, {}, 2),
+            [{"second": 0, "rms_ms_by_client": {}},
+             {"second": 1, "rms_ms_by_client": {}}])
+        self.assertEqual(
+            per_client_rms_time_series({}, {}, 0), [])
+        self.assertEqual(
+            per_client_rms_time_series({0: []}, {}, 1),
+            [{"second": 0,
+              "rms_ms_by_client": {"0": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        self.assertIsNone(per_client_rms_time_series(
+            None, {0: [1_000_000]}, 3))
+        self.assertIsNone(per_client_rms_time_series(
+            {0: [0.1]}, None, 3))
+        for latencies in ({}, {0: []},
+                          {0: [1_000_000, 2_000_000]},
+                          {0: [1_000_000], 1: [1_000_000]},
+                          {0: [-1]}, {-1: [1]}):
+            self.assertIsNone(
+                per_client_rms_time_series(
+                    {0: [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_client_rms_time_series(
+            {1: [4.1]}, {1: [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["rms_ms_by_client"],
+                         {"1": None})
+        self.assertEqual(series[4]["rms_ms_by_client"],
                          {"1": 2.0})
 
 

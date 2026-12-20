@@ -621,7 +621,9 @@ def build_parser():
                         "harmonic mean latency, "
                         "per-second root mean square "
                         "latency, per-op per-second root "
-                        "mean square latency) "
+                        "mean square latency, per-client "
+                        "per-second root mean square "
+                        "latency) "
                         "for "
                         "plotting, "
                         "e.g. timeseries.csv")

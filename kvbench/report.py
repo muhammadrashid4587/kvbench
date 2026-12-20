@@ -261,7 +261,9 @@ def _time_series_buckets(result):
     ``geomean_ms_by_client`` map (client indices as strings),
     a ``harmonic_ms_by_op`` map, a
     ``harmonic_ms_by_client`` map (client indices as
-    strings) and a ``rms_ms_by_op`` map per bucket,
+    strings), a ``rms_ms_by_op`` map and a
+    ``rms_ms_by_client`` map (client indices as strings)
+    per bucket,
     from the same recorded error completion times the CSV
     export's ``errors`` column uses, so the JSON
     ``time_series``, the Markdown latency-over-time table and
@@ -469,7 +471,9 @@ def _time_series_buckets(result):
     means, as do the per-op root mean squares, which
     name which op's slowest-weighted centre moved —
     each is the square root of the mean of that op's
-    squared latencies that second.
+    squared latencies that second — and the per-client
+    root mean squares, which name which client's
+    slowest-weighted centre moved likewise.
     A bucket
     built before spread was kept derives it from its max
     and min, which are the same samples; a bucket built
@@ -576,7 +580,8 @@ def _time_series_buckets(result):
     MAD split, the per-client MAD split, the per-op
     geomean split, the per-client geomean split, the
     per-op harmonic split, the per-client harmonic
-    split and the per-op rms split are judged
+    split, the per-op rms split and the per-client rms
+    split are judged
     separately, so a result
     that
     kept some of those times but not others still shows the
@@ -634,6 +639,7 @@ def _time_series_buckets(result):
     per_client_harmonic = \
         result.per_client_harmonic_time_series
     per_op_rms = result.per_op_rms_time_series
+    per_client_rms = result.per_client_rms_time_series
     n = len(series)
     if counts is not None:
         n = max(n, len(counts))
@@ -731,6 +737,8 @@ def _time_series_buckets(result):
         n = max(n, len(per_client_harmonic))
     if per_op_rms is not None:
         n = max(n, len(per_op_rms))
+    if per_client_rms is not None:
+        n = max(n, len(per_client_rms))
     buckets = []
     for i in range(n):
         if i < len(series):
@@ -1121,6 +1129,15 @@ def _time_series_buckets(result):
             dict(per_op_rms[i]["rms_ms_by_op"])
             if per_op_rms is not None
             and i < len(per_op_rms) else None)
+        # A client absent from the map (it only ever failed,
+        # or another result named it) has no root mean
+        # square that second; readers render that n/a, like
+        # a recorded client that completed nothing, whose
+        # entry is None.
+        bucket["rms_ms_by_client"] = (
+            dict(per_client_rms[i]["rms_ms_by_client"])
+            if per_client_rms is not None
+            and i < len(per_client_rms) else None)
         # A bucket built before spread was kept still
         # carries that second's max and min from the same
         # samples, so its spread is exactly their
@@ -1643,7 +1660,11 @@ def _result_dict(result, top_n=5):
         # square latencies under ``rms_ms_by_op`` (that
         # op's square root of the mean of its squared
         # latencies, null for an op that completed nothing
-        # that second)
+        # that second) and its per-client root mean square
+        # latencies under ``rms_ms_by_client`` (client
+        # indices as strings, that client's square root of
+        # the mean of its squared latencies, null for a
+        # client that completed nothing that second)
         # — the
         # same
         # counts the
@@ -2463,6 +2484,19 @@ def render_csv(results):
     reads ``n/a`` (not 0.000), and a result built before
     per-op completion times were kept — or whose per-op
     latencies do not line up with them — reads ``n/a``
+    there. After those, one column per client that ran or
+    failed in any result (``client_0_rms_ms``,
+    ``client_1_rms_ms``, ...) carries that client's root
+    mean square latency (the square root of the mean of
+    its squared latencies) in the same second — the same
+    split the JSON buckets carry under
+    ``rms_ms_by_client`` and the Markdown table's
+    per-client rms columns show — so which client's
+    slowest-weighted centre moved plots too; a client
+    that completed nothing that second reads ``n/a``
+    (not 0.000), and a result built before per-client
+    completion times were kept, or whose per-client
+    latencies do not line up with them, reads ``n/a``
     there.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
@@ -2542,7 +2576,8 @@ def render_csv(results):
                     [f"{op.lower()}_harmonic_ms" for op in ops] +
                     [f"client_{c}_harmonic_ms" for c in clients] +
                     ["rms_ms"] +
-                    [f"{op.lower()}_rms_ms" for op in ops])
+                    [f"{op.lower()}_rms_ms" for op in ops] +
+                    [f"client_{c}_rms_ms" for c in clients])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -2809,6 +2844,11 @@ def render_csv(results):
                         by_op_rms.get(op)
                         if by_op_rms is not None else None)
                     for op in ops]
+            by_client_rms = bucket["rms_ms_by_client"]
+            row += [_fmt_latency_ms(
+                        by_client_rms.get(str(c))
+                        if by_client_rms is not None else None)
+                    for c in clients]
             writer.writerow(row)
     return buf.getvalue()
 
@@ -4988,7 +5028,19 @@ def _time_series_lines(result):
     reads n/a there, not 0.000 — a root mean square
     over no ops is undefined, as does a result built
     before per-op completion times were kept (or whose
-    per-op latencies do not line up with them).
+    per-op latencies do not line up with them). One
+    column per client that ran or failed
+    (``Client 0 rms (ms)``, ``Client 1 rms (ms)``, ...)
+    follows those, carrying that client's root mean
+    square latency (the square root of the mean of its
+    squared latencies) in the second from the per-client
+    latencies, so which client's slowest-weighted centre
+    moved does not read as uniform; a client that
+    completed nothing that second reads n/a there, not
+    0.000 — a root mean square over no ops is undefined,
+    as does a result built before per-client completion
+    times were kept (or whose per-client latencies do
+    not line up with them).
     Seconds
     past
     the last successful op that hold only errors still get
@@ -5072,9 +5124,11 @@ def _time_series_lines(result):
         "".join(f" Client {c} harmonic (ms) |"
                 for c in clients) +
         " rms (ms) |" +
-        "".join(f" {op} rms (ms) |" for op in error_ops),
+        "".join(f" {op} rms (ms) |" for op in error_ops) +
+        "".join(f" Client {c} rms (ms) |"
+                for c in clients),
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (24 * len(error_ops) + 23 * len(clients) + 20),
+        " ---: |" * (24 * len(error_ops) + 24 * len(clients) + 20),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -5124,6 +5178,7 @@ def _time_series_lines(result):
         by_op_harmonic = bucket["harmonic_ms_by_op"]
         by_client_harmonic = bucket["harmonic_ms_by_client"]
         by_op_rms = bucket["rms_ms_by_op"]
+        by_client_rms = bucket["rms_ms_by_client"]
         lines.append(
             f"| {bucket['second']} | {bucket['ops']} | "
             f"{bucket['mean_ms']:.3f} | {bucket['max_ms']:.3f} | "
@@ -5381,7 +5436,12 @@ def _time_series_lines(result):
                 " {} |".format(_fmt_latency_ms(
                     by_op_rms.get(op)
                     if by_op_rms is not None else None))
-                for op in error_ops)
+                for op in error_ops) +
+            "".join(
+                " {} |".format(_fmt_latency_ms(
+                    by_client_rms.get(str(c))
+                    if by_client_rms is not None else None))
+                for c in clients)
         )
     lines.append("")
     return lines
@@ -6933,7 +6993,18 @@ def render_markdown(results, workload, command_line, comparison=None,
         "per-op latencies do not line up with them), the "
         "same root mean squares the buckets carry under "
         "`rms_ms_by_op`, so which op's slowest-weighted "
-        "centre moved does not read as uniform.",
+        "centre moved does not read as uniform, and the "
+        "per-client rms columns after those carry each "
+        "client's root mean square latency that second "
+        "(the square root of the mean of its squared "
+        "latencies; n/a for a client that completed "
+        "nothing that second, and for a result built "
+        "before per-client completion times were kept or "
+        "whose per-client latencies do not line up with "
+        "them), the same root mean squares the buckets "
+        "carry under `rms_ms_by_client`, so which "
+        "client's slowest-weighted centre moved does not "
+        "read as uniform either.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",

@@ -1589,6 +1589,32 @@ class TestDictBaseline(unittest.TestCase):
                         geomean_bucket["geomean_ms_by_client"]
                         [client] + 1e-9)
 
+        # The per-client per-second root mean squares
+        # line up with the counts too: a client that
+        # completed nothing that second has no rms, and
+        # an rms is at least that client's mean that
+        # second.
+        per_client_rms = result.per_client_rms_time_series
+        self.assertEqual(len(per_client_rms),
+                         len(result.time_series))
+        for count_bucket, rms_bucket, mean_bucket in zip(
+                per_client, per_client_rms,
+                per_client_mean):
+            self.assertEqual(
+                set(rms_bucket["rms_ms_by_client"]),
+                set(count_bucket["ops_by_client"]))
+            for client, count in \
+                    count_bucket["ops_by_client"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        rms_bucket["rms_ms_by_client"][client])
+                else:
+                    self.assertGreaterEqual(
+                        rms_bucket["rms_ms_by_client"][client]
+                        + 1e-9,
+                        mean_bucket["mean_ms_by_client"]
+                        [client])
+
     def test_per_op_time_series_read_only_mix(self):
         # A read-only mix records GET times only: no SET column data.
         workload = Workload(ops=100, clients=2, keys=20, value_size=8,
