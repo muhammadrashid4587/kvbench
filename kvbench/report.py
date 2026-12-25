@@ -222,7 +222,7 @@ def _time_series_buckets(result):
     """Per-second buckets with that second's split counts.
 
     The overall series (second, ops,
-    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms latency)
+    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean latency)
     plus an ``errors`` count, an ``errors_by_op`` map, an
     ``errors_by_client`` map, an ``ops_by_client`` map
     (client indices as strings), an ``ops_by_op`` map, a
@@ -473,7 +473,15 @@ def _time_series_buckets(result):
     each is the square root of the mean of that op's
     squared latencies that second — and the per-client
     root mean squares, which name which client's
-    slowest-weighted centre moved likewise.
+    slowest-weighted centre moved likewise — and the
+    bucket's overall ``trimean_ms`` (that second's
+    trimean latency, (p25 + 2*p50 + p75) / 4 over the
+    same samples' nearest-rank quartiles; 0.0 in a
+    second with no ops, like
+    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms)
+    shows a robust centre between the median and the
+    quartiles apart from the arithmetic mean, which a
+    single outlier inflates.
     A bucket
     built before spread was kept derives it from its max
     and min, which are the same samples; a bucket built
@@ -545,11 +553,16 @@ def _time_series_buckets(result):
     where max equals min, when every sample is that
     value and the root mean square is exactly it,
     including 0.0 with no ops), so it reads None there
-    too.
+    too; a bucket built before trimean was kept derives
+    it from its p25, p50 and p75 where all three were
+    kept (including where max equals min, when all
+    three are that value and the trimean is exactly
+    it, including 0.0 with no ops), and reads None
+    where any quartile is unknown, not a fabricated 0.
     Errors landing
     after the
     last successful op extend the buckets (0 ops, 0.0
-    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms)
+    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean)
     instead of being dropped — including a run where nothing
     succeeded, whose failure seconds still show — so the counts
     sum to the run's error total. A recorded run with no
@@ -755,7 +768,8 @@ def _time_series_buckets(result):
                       "p99_9_ms": 0.0, "p99_99_ms": 0.0,
                       "p99_999_ms": 0.0, "iqr_ms": 0.0,
                       "mad_ms": 0.0, "geomean_ms": 0.0,
-                      "harmonic_ms": 0.0, "rms_ms": 0.0}
+                      "harmonic_ms": 0.0, "rms_ms": 0.0,
+                      "trimean_ms": 0.0}
         bucket["errors"] = (counts[i] if counts is not None
                             and i < len(counts) else None)
         bucket["errors_by_op"] = (
@@ -1311,6 +1325,21 @@ def _time_series_buckets(result):
                 bucket["max_ms"]
                 if bucket["max_ms"] == bucket["min_ms"]
                 else None)
+        # A bucket built before trimean was kept derives
+        # it from its p25, p50 and p75 where all three
+        # are known (the backfills above make all three
+        # the sample value where max equals min, so the
+        # trimean is exactly it there, including 0.0
+        # with no ops). Where any quartile is unknown it
+        # is unknown too: None, not a fabricated 0.
+        if "trimean_ms" not in bucket:
+            bucket["trimean_ms"] = (
+                (bucket["p25_ms"] + 2 * bucket["p50_ms"]
+                 + bucket["p75_ms"]) / 4
+                if bucket.get("p25_ms") is not None
+                and bucket.get("p50_ms") is not None
+                and bucket.get("p75_ms") is not None
+                else None)
         buckets.append(bucket)
     return buckets
 
@@ -1664,7 +1693,14 @@ def _result_dict(result, top_n=5):
         # latencies under ``rms_ms_by_client`` (client
         # indices as strings, that client's square root of
         # the mean of its squared latencies, null for a
-        # client that completed nothing that second)
+        # client that completed nothing that second), and
+        # its overall per-second trimean latency under
+        # ``trimean_ms`` ((p25 + 2*p50 + p75) / 4 over
+        # that second's nearest-rank quartiles, 0.0 in a
+        # second with no ops, like
+        # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms;
+        # null for a bucket built before trimean was kept
+        # whose quartiles cannot be derived)
         # — the
         # same
         # counts the
@@ -1858,7 +1894,7 @@ def render_csv(results):
     Results with no time series (built without completion times)
     contribute no rows — unless they carry error completion times,
     in which case their failure seconds still get rows (0 ops,
-    0.000 mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms) so an
+    0.000 mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean) so an
     all-failure run is not invisible.
     One column per operation type that ran or failed in any result
     (``set_ops``, ``get_ops``, ``incr_ops``, ``del_ops``) carries
@@ -2497,7 +2533,20 @@ def render_csv(results):
     (not 0.000), and a result built before per-client
     completion times were kept, or whose per-client
     latencies do not line up with them, reads ``n/a``
-    there.
+    there. A ``trimean_ms`` column, appended after
+    those so existing positions do not move, carries
+    that second's overall trimean latency
+    ((p25 + 2*p50 + p75) / 4 over the nearest-rank
+    quartiles) — the same value the JSON bucket carries
+    under ``trimean_ms`` and the Markdown table's
+    trimean column shows — so a robust centre between
+    the median and the quartiles plots per second apart
+    from the arithmetic mean, which a single outlier
+    inflates; a second with no ops reads 0.000 there,
+    like
+    ``mean_ms``/``max_ms``/``p99_ms``/``p95_ms``/``p50_ms``/``min_ms``/``spread_ms``/``stddev_ms``/``p90_ms``/``p75_ms``/``p25_ms``/``p10_ms``/``p5_ms``/``p1_ms``/``p99_9_ms``/``p99_99_ms``/``p99_999_ms``/``iqr_ms``/``mad_ms``/``geomean_ms``/``harmonic_ms``/``rms_ms``,
+    and a bucket built before trimean was kept whose
+    quartiles cannot be derived reads ``n/a`` there.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
@@ -2577,7 +2626,8 @@ def render_csv(results):
                     [f"client_{c}_harmonic_ms" for c in clients] +
                     ["rms_ms"] +
                     [f"{op.lower()}_rms_ms" for op in ops] +
-                    [f"client_{c}_rms_ms" for c in clients])
+                    [f"client_{c}_rms_ms" for c in clients] +
+                    ["trimean_ms"])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -2849,6 +2899,7 @@ def render_csv(results):
                         by_client_rms.get(str(c))
                         if by_client_rms is not None else None)
                     for c in clients]
+            row.append(_fmt_latency_ms(bucket["trimean_ms"]))
             writer.writerow(row)
     return buf.getvalue()
 
@@ -5040,7 +5091,19 @@ def _time_series_lines(result):
     0.000 — a root mean square over no ops is undefined,
     as does a result built before per-client completion
     times were kept (or whose per-client latencies do
-    not line up with them).
+    not line up with them). A ``trimean (ms)`` column
+    follows those, carrying that second's overall
+    trimean latency ((p25 + 2*p50 + p75) / 4 over the
+    nearest-rank quartiles) from the same buckets, so a
+    robust centre between the median and the quartiles
+    reads per second apart from the arithmetic mean,
+    which a single outlier inflates; a second with no
+    ops reads 0.000 there, like
+    Mean/Max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/IQR/MAD/geomean/harmonic/rms;
+    appended after the per-client rms columns so
+    existing column positions do not move, and a bucket
+    built before trimean was kept whose quartiles
+    cannot be derived reads n/a there, not 0.000.
     Seconds
     past
     the last successful op that hold only errors still get
@@ -5126,9 +5189,10 @@ def _time_series_lines(result):
         " rms (ms) |" +
         "".join(f" {op} rms (ms) |" for op in error_ops) +
         "".join(f" Client {c} rms (ms) |"
-                for c in clients),
+                for c in clients) +
+        " trimean (ms) |",
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (24 * len(error_ops) + 24 * len(clients) + 20),
+        " ---: |" * (24 * len(error_ops) + 24 * len(clients) + 21),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -5441,7 +5505,8 @@ def _time_series_lines(result):
                 " {} |".format(_fmt_latency_ms(
                     by_client_rms.get(str(c))
                     if by_client_rms is not None else None))
-                for c in clients)
+                for c in clients) +
+            " {} |".format(_fmt_latency_ms(bucket["trimean_ms"]))
         )
     lines.append("")
     return lines
@@ -7004,7 +7069,19 @@ def render_markdown(results, workload, command_line, comparison=None,
         "them), the same root mean squares the buckets "
         "carry under `rms_ms_by_client`, so which "
         "client's slowest-weighted centre moved does not "
-        "read as uniform either.",
+        "read as uniform either, and the trimean column "
+        "after those carries that second's overall "
+        "trimean latency ((p25 + 2*p50 + p75) / 4 over "
+        "the nearest-rank quartiles; 0.000 in a second "
+        "with no ops, like "
+        "Mean/Max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/IQR/MAD/geomean/harmonic/rms; "
+        "n/a for a bucket built before trimean was kept "
+        "whose quartiles cannot be derived), the same "
+        "value the buckets carry under `trimean_ms`, so "
+        "a robust centre between the median and the "
+        "quartiles reads per second apart from the "
+        "arithmetic mean, which a single outlier "
+        "inflates.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",

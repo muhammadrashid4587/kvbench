@@ -4,7 +4,7 @@ import math
 import unittest
 
 from kvbench.stats import error_time_series, geometric_mean, \
-    harmonic_mean, root_mean_square, \
+    harmonic_mean, root_mean_square, trimean, \
     histogram, percentile, \
     per_client_error_time_series, \
     per_client_geomean_time_series, \
@@ -144,7 +144,8 @@ class TestTimeSeries(unittest.TestCase):
                           "iqr_ms": 1.0, "mad_ms": 0.5,
                           "geomean_ms": 1.414213562373095,
                           "harmonic_ms": 1.3333333333333333,
-                          "rms_ms": 1.5811388300841898})
+                          "rms_ms": 1.5811388300841898,
+                          "trimean_ms": 1.25})
         self.assertEqual(series[1],
                          {"second": 1, "ops": 0, "mean_ms": 0.0,
                           "max_ms": 0.0, "p99_ms": 0.0,
@@ -159,7 +160,8 @@ class TestTimeSeries(unittest.TestCase):
                           "iqr_ms": 0.0, "mad_ms": 0.0,
                           "geomean_ms": 0.0,
                           "harmonic_ms": 0.0,
-                          "rms_ms": 0.0})
+                          "rms_ms": 0.0,
+                          "trimean_ms": 0.0})
         self.assertEqual(series[2],
                          {"second": 2, "ops": 1, "mean_ms": 4.0,
                           "max_ms": 4.0, "p99_ms": 4.0,
@@ -174,7 +176,8 @@ class TestTimeSeries(unittest.TestCase):
                           "iqr_ms": 0.0, "mad_ms": 0.0,
                           "geomean_ms": 4.0,
                           "harmonic_ms": 4.0,
-                          "rms_ms": 4.0})
+                          "rms_ms": 4.0,
+                          "trimean_ms": 4.0})
 
     def test_p99_distinguishes_outlier_from_broadly_slow(self):
         # Second 0: 99 ops at 1 ms and one 100 ms outlier —
@@ -689,6 +692,40 @@ class TestTimeSeries(unittest.TestCase):
             root_mean_square([])
         with self.assertRaises(ValueError):
             root_mean_square([-1.0, 4.0])
+
+    def test_trimean_robust_centre_per_second(self):
+        # Second 0: 1, 2, 3 ms and a 100 ms outlier —
+        # nearest-rank quartiles p25 1, p50 2, p75 3, so
+        # the trimean is (1 + 2*2 + 3) / 4 = 2.0, far
+        # below the 26.5 arithmetic mean the outlier
+        # inflates. Second 2: 2, 4, 6, 8 ms — quartiles
+        # 2, 4, 6, trimean (2 + 8 + 6) / 4 = 4.0. The
+        # empty second 1 reads trimean 0.0, like
+        # mean/max.
+        series = time_series(
+            [1_000_000, 2_000_000, 3_000_000, 100_000_000,
+             2_000_000, 4_000_000, 6_000_000, 8_000_000],
+            [0.1, 0.2, 0.3, 0.4, 2.1, 2.2, 2.3, 2.4])
+        self.assertEqual([b["trimean_ms"] for b in series],
+                         [2.0, 0.0, 4.0])
+        for bucket in series:
+            if bucket["ops"]:
+                self.assertEqual(
+                    bucket["trimean_ms"],
+                    (bucket["p25_ms"] + 2 * bucket["p50_ms"]
+                     + bucket["p75_ms"]) / 4)
+                self.assertGreaterEqual(bucket["trimean_ms"],
+                                        bucket["p25_ms"])
+                self.assertLessEqual(bucket["trimean_ms"],
+                                     bucket["p75_ms"])
+        self.assertLess(series[0]["trimean_ms"],
+                        series[0]["mean_ms"])
+        self.assertEqual(trimean([1.0, 2.0, 3.0, 100.0]),
+                         2.0)
+        self.assertEqual(trimean([4.0]), 4.0)
+        self.assertEqual(trimean([0.0, 4.0]), 1.0)
+        with self.assertRaises(ValueError):
+            trimean([])
 
     def test_empty(self):
         self.assertEqual(time_series([], []), [])

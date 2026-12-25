@@ -623,6 +623,7 @@ def build_parser():
                         "latency, per-op per-second root "
                         "mean square latency, per-client "
                         "per-second root mean square "
+                        "latency, per-second trimean "
                         "latency) "
                         "for "
                         "plotting, "
