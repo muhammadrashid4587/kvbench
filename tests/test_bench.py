@@ -1041,6 +1041,32 @@ class TestDictBaseline(unittest.TestCase):
                     self.assertGreaterEqual(
                         rms_bucket["rms_ms_by_op"][op] + 1e-9,
                         mean_bucket["mean_ms_by_op"][op])
+        # The per-op per-second trimeans line up with the
+        # counts too: an op that completed nothing that
+        # second has no trimean, and a trimean sits
+        # between that op's p25 and p75 that second.
+        per_op_trimean = result.per_op_trimean_time_series
+        per_op_p25 = result.per_op_p25_time_series
+        per_op_p75 = result.per_op_p75_time_series
+        self.assertEqual(len(per_op_trimean),
+                         len(result.time_series))
+        for count_bucket, trimean_bucket, p25_bucket, \
+                p75_bucket in zip(per_op, per_op_trimean,
+                                  per_op_p25, per_op_p75):
+            self.assertEqual(
+                set(trimean_bucket["trimean_ms_by_op"]),
+                set(count_bucket["ops_by_op"]))
+            for op, count in count_bucket["ops_by_op"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        trimean_bucket["trimean_ms_by_op"][op])
+                else:
+                    self.assertGreaterEqual(
+                        trimean_bucket["trimean_ms_by_op"][op],
+                        p25_bucket["p25_ms_by_op"][op])
+                    self.assertLessEqual(
+                        trimean_bucket["trimean_ms_by_op"][op],
+                        p75_bucket["p75_ms_by_op"][op])
         # The per-client per-second means line up the same way:
         # weighting each client's mean by its count that second
         # reproduces the overall mean, and a client that
