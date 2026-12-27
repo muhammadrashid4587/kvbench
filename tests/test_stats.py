@@ -28,6 +28,7 @@ from kvbench.stats import error_time_series, geometric_mean, \
     per_client_rms_time_series, \
     per_client_spread_time_series, \
     per_client_stddev_time_series, per_client_time_series, \
+    per_client_trimean_time_series, \
     per_op_error_time_series, \
     per_op_geomean_time_series, \
     per_op_harmonic_time_series, per_op_iqr_time_series, \
@@ -4118,6 +4119,87 @@ class TestPerClientRmsTimeSeries(unittest.TestCase):
         self.assertEqual(series[0]["rms_ms_by_client"],
                          {"1": None})
         self.assertEqual(series[4]["rms_ms_by_client"],
+                         {"1": 2.0})
+
+
+class TestPerClientTrimeanTimeSeries(unittest.TestCase):
+    def test_known_times_and_latencies(self):
+        # Client 0 in second 0: 1, 2, 3 ms and a 100 ms
+        # outlier (quartiles 1, 2, 3, trimean 2.0, far
+        # below the 26.5 mean); client 1 in second 0: 2,
+        # 4, 6, 8 ms (quartiles 2, 4, 6, trimean 4.0); a
+        # lone 4 ms client-0 op in second 2 (trimean
+        # 4.0). A client that completed nothing in a
+        # second reads None, not 0.0 (keys as strings for
+        # JSON), and each per-client trimean sits between
+        # that client's p25 and p75.
+        times = {0: [0.1, 0.2, 0.3, 0.4, 2.3],
+                 1: [0.5, 0.6, 0.7, 0.8]}
+        latencies = {
+            0: [1_000_000, 2_000_000, 3_000_000,
+                100_000_000, 4_000_000],
+            1: [2_000_000, 4_000_000, 6_000_000,
+                8_000_000]}
+        series = per_client_trimean_time_series(
+            times, latencies, 3)
+        self.assertEqual(series[0]["trimean_ms_by_client"],
+                         {"0": 2.0, "1": 4.0})
+        self.assertEqual(series[1]["trimean_ms_by_client"],
+                         {"0": None, "1": None})
+        self.assertEqual(series[2]["trimean_ms_by_client"],
+                         {"0": 4.0, "1": None})
+        p25s = per_client_p25_time_series(times, latencies, 3)
+        p75s = per_client_p75_time_series(times, latencies, 3)
+        for bucket, p25_bucket, p75_bucket in zip(
+                series, p25s, p75s):
+            for client, value in \
+                    bucket["trimean_ms_by_client"].items():
+                if value is not None:
+                    self.assertGreaterEqual(
+                        value,
+                        p25_bucket["p25_ms_by_client"][client])
+                    self.assertLessEqual(
+                        value,
+                        p75_bucket["p75_ms_by_client"][client])
+        # A zero sample is a real quartile sample:
+        # [0, 4 ms] has quartiles 0, 0, 4, trimean 1.0.
+        zero = per_client_trimean_time_series(
+            {0: [0.1, 0.2]}, {0: [0, 4_000_000]}, 1)
+        self.assertEqual(zero[0]["trimean_ms_by_client"],
+                         {"0": 1.0})
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(
+            per_client_trimean_time_series({}, {}, 2),
+            [{"second": 0, "trimean_ms_by_client": {}},
+             {"second": 1, "trimean_ms_by_client": {}}])
+        self.assertEqual(
+            per_client_trimean_time_series({}, {}, 0), [])
+        self.assertEqual(
+            per_client_trimean_time_series({0: []}, {}, 1),
+            [{"second": 0,
+              "trimean_ms_by_client": {"0": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        self.assertIsNone(per_client_trimean_time_series(
+            None, {0: [1_000_000]}, 3))
+        self.assertIsNone(per_client_trimean_time_series(
+            {0: [0.1]}, None, 3))
+        for latencies in ({}, {0: []},
+                          {0: [1_000_000, 2_000_000]},
+                          {0: [1_000_000], 1: [1_000_000]},
+                          {0: [-1]}, {-1: [1]}):
+            self.assertIsNone(
+                per_client_trimean_time_series(
+                    {0: [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_client_trimean_time_series(
+            {1: [4.1]}, {1: [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["trimean_ms_by_client"],
+                         {"1": None})
+        self.assertEqual(series[4]["trimean_ms_by_client"],
                          {"1": 2.0})
 
 

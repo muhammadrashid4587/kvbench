@@ -1641,6 +1641,41 @@ class TestDictBaseline(unittest.TestCase):
                         mean_bucket["mean_ms_by_client"]
                         [client])
 
+        # The per-client per-second trimeans line up
+        # with the counts too: a client that completed
+        # nothing that second has no trimean, and a
+        # trimean sits between that client's p25 and
+        # p75 that second.
+        per_client_trimean = \
+            result.per_client_trimean_time_series
+        per_client_p25 = result.per_client_p25_time_series
+        per_client_p75 = result.per_client_p75_time_series
+        self.assertEqual(len(per_client_trimean),
+                         len(result.time_series))
+        for count_bucket, trimean_bucket, p25_bucket, \
+                p75_bucket in zip(per_client,
+                                  per_client_trimean,
+                                  per_client_p25,
+                                  per_client_p75):
+            self.assertEqual(
+                set(trimean_bucket["trimean_ms_by_client"]),
+                set(count_bucket["ops_by_client"]))
+            for client, count in \
+                    count_bucket["ops_by_client"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        trimean_bucket["trimean_ms_by_client"]
+                        [client])
+                else:
+                    self.assertGreaterEqual(
+                        trimean_bucket["trimean_ms_by_client"]
+                        [client],
+                        p25_bucket["p25_ms_by_client"][client])
+                    self.assertLessEqual(
+                        trimean_bucket["trimean_ms_by_client"]
+                        [client],
+                        p75_bucket["p75_ms_by_client"][client])
+
     def test_per_op_time_series_read_only_mix(self):
         # A read-only mix records GET times only: no SET column data.
         workload = Workload(ops=100, clients=2, keys=20, value_size=8,

@@ -262,8 +262,10 @@ def _time_series_buckets(result):
     a ``harmonic_ms_by_op`` map, a
     ``harmonic_ms_by_client`` map (client indices as
     strings), a ``rms_ms_by_op`` map, a
-    ``rms_ms_by_client`` map (client indices as strings)
-    and a ``trimean_ms_by_op`` map per bucket,
+    ``rms_ms_by_client`` map (client indices as strings),
+    a ``trimean_ms_by_op`` map and a
+    ``trimean_ms_by_client`` map (client indices as
+    strings) per bucket,
     from the same recorded error completion times the CSV
     export's ``errors`` column uses, so the JSON
     ``time_series``, the Markdown latency-over-time table and
@@ -484,7 +486,9 @@ def _time_series_buckets(result):
     single outlier inflates, as do the per-op trimeans,
     which name which op's robust centre moved — each is
     (p25 + 2*p50 + p75) / 4 over that op's nearest-rank
-    quartiles that second.
+    quartiles that second — and the per-client trimeans,
+    which name which client's robust centre moved
+    likewise.
     A bucket
     built before spread was kept derives it from its max
     and min, which are the same samples; a bucket built
@@ -597,7 +601,8 @@ def _time_series_buckets(result):
     geomean split, the per-client geomean split, the
     per-op harmonic split, the per-client harmonic
     split, the per-op rms split, the per-client rms
-    split and the per-op trimean split are judged
+    split, the per-op trimean split and the per-client
+    trimean split are judged
     separately, so a result
     that
     kept some of those times but not others still shows the
@@ -657,6 +662,8 @@ def _time_series_buckets(result):
     per_op_rms = result.per_op_rms_time_series
     per_client_rms = result.per_client_rms_time_series
     per_op_trimean = result.per_op_trimean_time_series
+    per_client_trimean = \
+        result.per_client_trimean_time_series
     n = len(series)
     if counts is not None:
         n = max(n, len(counts))
@@ -758,6 +765,8 @@ def _time_series_buckets(result):
         n = max(n, len(per_client_rms))
     if per_op_trimean is not None:
         n = max(n, len(per_op_trimean))
+    if per_client_trimean is not None:
+        n = max(n, len(per_client_trimean))
     buckets = []
     for i in range(n):
         if i < len(series):
@@ -1166,6 +1175,16 @@ def _time_series_buckets(result):
             dict(per_op_trimean[i]["trimean_ms_by_op"])
             if per_op_trimean is not None
             and i < len(per_op_trimean) else None)
+        # A client absent from the map (it only ever
+        # failed, or another result named it) has no
+        # trimean that second; readers render that n/a,
+        # like a recorded client that completed nothing,
+        # whose entry is None.
+        bucket["trimean_ms_by_client"] = (
+            dict(per_client_trimean[i]
+                 ["trimean_ms_by_client"])
+            if per_client_trimean is not None
+            and i < len(per_client_trimean) else None)
         # A bucket built before spread was kept still
         # carries that second's max and min from the same
         # samples, so its spread is exactly their
@@ -1719,7 +1738,12 @@ def _result_dict(result, top_n=5):
         # ``trimean_ms_by_op`` (that op's
         # (p25 + 2*p50 + p75) / 4 over its nearest-rank
         # quartiles, null for an op that completed nothing
-        # that second)
+        # that second) and its per-client trimean
+        # latencies under ``trimean_ms_by_client``
+        # (client indices as strings, that client's
+        # (p25 + 2*p50 + p75) / 4 over its nearest-rank
+        # quartiles, null for a client that completed
+        # nothing that second)
         # — the
         # same
         # counts the
@@ -2575,7 +2599,20 @@ def render_csv(results):
     that second reads ``n/a`` (not 0.000), and a result
     built before per-op completion times were kept — or
     whose per-op latencies do not line up with them —
-    reads ``n/a`` there.
+    reads ``n/a`` there. After those, one column per
+    client that ran or failed in any result
+    (``client_0_trimean_ms``, ``client_1_trimean_ms``,
+    ...) carries that client's trimean latency
+    ((p25 + 2*p50 + p75) / 4 over its nearest-rank
+    quartiles) in the same second — the same split the
+    JSON buckets carry under ``trimean_ms_by_client``
+    and the Markdown table's per-client trimean columns
+    show — so which client's robust centre moved plots
+    too; a client that completed nothing that second
+    reads ``n/a`` (not 0.000), and a result built before
+    per-client completion times were kept, or whose
+    per-client latencies do not line up with them, reads
+    ``n/a`` there.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
@@ -2657,7 +2694,9 @@ def render_csv(results):
                     [f"{op.lower()}_rms_ms" for op in ops] +
                     [f"client_{c}_rms_ms" for c in clients] +
                     ["trimean_ms"] +
-                    [f"{op.lower()}_trimean_ms" for op in ops])
+                    [f"{op.lower()}_trimean_ms" for op in ops] +
+                    [f"client_{c}_trimean_ms"
+                     for c in clients])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -2935,6 +2974,12 @@ def render_csv(results):
                         by_op_trimean.get(op)
                         if by_op_trimean is not None else None)
                     for op in ops]
+            by_client_trimean = bucket["trimean_ms_by_client"]
+            row += [_fmt_latency_ms(
+                        by_client_trimean.get(str(c))
+                        if by_client_trimean is not None
+                        else None)
+                    for c in clients]
             writer.writerow(row)
     return buf.getvalue()
 
@@ -5150,7 +5195,19 @@ def _time_series_lines(result):
     reads n/a there, not 0.000 — a trimean over no ops
     is undefined, as does a result built before per-op
     completion times were kept (or whose per-op
-    latencies do not line up with them).
+    latencies do not line up with them). One column per
+    client that ran or failed (``Client 0 trimean
+    (ms)``, ``Client 1 trimean (ms)``, ...) follows
+    those, carrying that client's trimean latency
+    ((p25 + 2*p50 + p75) / 4 over its nearest-rank
+    quartiles) in the second from the per-client
+    latencies, so which client's robust centre moved
+    does not read as uniform; a client that completed
+    nothing that second reads n/a there, not 0.000 — a
+    trimean over no ops is undefined, as does a result
+    built before per-client completion times were kept
+    (or whose per-client latencies do not line up with
+    them).
     Seconds
     past
     the last successful op that hold only errors still get
@@ -5238,9 +5295,11 @@ def _time_series_lines(result):
         "".join(f" Client {c} rms (ms) |"
                 for c in clients) +
         " trimean (ms) |" +
-        "".join(f" {op} trimean (ms) |" for op in error_ops),
+        "".join(f" {op} trimean (ms) |" for op in error_ops) +
+        "".join(f" Client {c} trimean (ms) |"
+                for c in clients),
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (25 * len(error_ops) + 24 * len(clients) + 21),
+        " ---: |" * (25 * len(error_ops) + 25 * len(clients) + 21),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -5292,6 +5351,7 @@ def _time_series_lines(result):
         by_op_rms = bucket["rms_ms_by_op"]
         by_client_rms = bucket["rms_ms_by_client"]
         by_op_trimean = bucket["trimean_ms_by_op"]
+        by_client_trimean = bucket["trimean_ms_by_client"]
         lines.append(
             f"| {bucket['second']} | {bucket['ops']} | "
             f"{bucket['mean_ms']:.3f} | {bucket['max_ms']:.3f} | "
@@ -5560,7 +5620,12 @@ def _time_series_lines(result):
                 " {} |".format(_fmt_latency_ms(
                     by_op_trimean.get(op)
                     if by_op_trimean is not None else None))
-                for op in error_ops)
+                for op in error_ops) +
+            "".join(
+                " {} |".format(_fmt_latency_ms(
+                    by_client_trimean.get(str(c))
+                    if by_client_trimean is not None else None))
+                for c in clients)
         )
     lines.append("")
     return lines
@@ -7144,7 +7209,18 @@ def render_markdown(results, workload, command_line, comparison=None,
         "latencies do not line up with them), the same "
         "trimeans the buckets carry under "
         "`trimean_ms_by_op`, so which op's robust centre "
-        "moved does not read as uniform.",
+        "moved does not read as uniform, and the "
+        "per-client trimean columns after those carry "
+        "each client's trimean latency that second "
+        "((p25 + 2*p50 + p75) / 4 over its nearest-rank "
+        "quartiles; n/a for a client that completed "
+        "nothing that second, and for a result built "
+        "before per-client completion times were kept or "
+        "whose per-client latencies do not line up with "
+        "them), the same trimeans the buckets carry under "
+        "`trimean_ms_by_client`, so which client's "
+        "robust centre moved does not read as uniform "
+        "either.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",

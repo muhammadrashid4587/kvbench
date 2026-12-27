@@ -466,7 +466,9 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # trimean latency ((p25 + 2*p50 + p75) / 4), and one
 # column per op (set_trimean_ms, get_trimean_ms,
 # incr_trimean_ms, del_trimean_ms) carrying that op's
-# trimean latency in each second
+# trimean latency in each second, and one column per
+# client (client_0_trimean_ms, ...) carrying that
+# client's trimean latency in each second
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -784,7 +786,10 @@ mean square latency in the same second, and a
 trimean latency ((p25 + 2*p50 + p75) / 4), and one
 column per op (`set_trimean_ms`, `get_trimean_ms`,
 `incr_trimean_ms`, `del_trimean_ms`) carrying that
-op's trimean latency in the same second
+op's trimean latency in the same second, and one
+column per client (`client_0_trimean_ms`,
+`client_1_trimean_ms`, ...) carrying that client's
+trimean latency in the same second
 — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
@@ -2472,7 +2477,14 @@ quartiles) in the second from the per-op latencies,
 so which op's robust centre moved does not read as
 uniform; an op that completed nothing that second
 reads `n/a` there, not 0.000 — a trimean over no ops
-is undefined.
+is undefined. One column per client that ran or
+failed (`Client 0 trimean (ms)` and so on) follows
+those, carrying that client's trimean latency
+((p25 + 2*p50 + p75) / 4 over its nearest-rank
+quartiles) in the second from the per-client
+latencies, so which client's robust centre moved
+does not read as uniform; a client that completed
+nothing that second reads `n/a` there, not 0.000.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -2738,6 +2750,10 @@ kept whose quartiles cannot be derived) and its
 per-op trimean latencies under `trimean_ms_by_op`
 (that op's (p25 + 2*p50 + p75) / 4 over its
 nearest-rank quartiles; null where the table reads
+`n/a`) and its per-client trimean latencies under
+`trimean_ms_by_client` (client indices as strings,
+that client's (p25 + 2*p50 + p75) / 4 over its
+nearest-rank quartiles; null where the table reads
 `n/a`).
 
 With `--csv PATH` the same per-second series is also written as a
@@ -2783,7 +2799,8 @@ per-client harmonic columns after those, and an
 `rms_ms` column after those, per-op rms columns
 after that, per-client rms columns after those, and
 a `trimean_ms` column after those, per-op trimean
-columns after that
+columns after that, per-client trimean columns
+after those
 (see below)
 and one
 column per operation type
@@ -3562,7 +3579,20 @@ moved plots too; an op that completed nothing that
 second reads `n/a` (not 0.000), and a result built
 before per-op completion times were kept, or whose
 per-op latencies do not line up with them, reads
-`n/a` there.
+`n/a` there. After those, one column per client
+that ran or failed (`client_0_trimean_ms`,
+`client_1_trimean_ms`, ...) carries that client's
+trimean latency ((p25 + 2*p50 + p75) / 4 over its
+nearest-rank quartiles) in the same second — the
+same split the JSON buckets carry under
+`trimean_ms_by_client` and the Markdown table's
+per-client trimean columns show — so which client's
+robust centre moved plots too; a client that
+completed nothing that second reads `n/a` (not
+0.000), and a result built before per-client
+completion times were kept, or whose per-client
+latencies do not line up with them, reads `n/a`
+there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -5347,20 +5377,33 @@ make test
   whose per-op latencies do not line up with its
   per-op times, so which op's robust centre moved
   does not read as uniform.
-  Next: per-client per-second trimean latency —
-  `trimean_ms_by_client` (client indices as strings)
-  on each JSON `time_series` bucket (that client's
-  (p25 + 2*p50 + p75) / 4 from the per-client
-  latencies parallel to the per-client completion
-  times), per-client trimean columns after the
-  per-op trimean columns in the Markdown table, and
-  `client_0_trimean_ms`-style columns after the
-  per-op trimean columns in the CSV, appended so
-  existing positions do not move; null/n/a for a
-  client that completed nothing that second and for
-  a result whose per-client latencies do not line up
-  with its per-client times, so which client's
-  robust centre moved does not read as uniform.
+  Done in 0.183.0: per-client per-second trimean
+  latency — `trimean_ms_by_client` (client indices
+  as strings) on each JSON `time_series` bucket
+  (that client's (p25 + 2*p50 + p75) / 4 from the
+  per-client latencies parallel to the per-client
+  completion times), per-client trimean columns
+  after the per-op trimean columns in the Markdown
+  table, and `client_0_trimean_ms`-style columns
+  after the per-op trimean columns in the CSV,
+  appended so existing positions do not move;
+  null/n/a for a client that completed nothing that
+  second and for a result whose per-client
+  latencies do not line up with its per-client
+  times, so which client's robust centre moved does
+  not read as uniform.
+  Next: overall per-second midhinge latency —
+  `midhinge_ms` on each JSON `time_series` bucket
+  ((p25 + p75) / 2 of that second's latencies, a
+  robust centre between the quartiles apart from the
+  trimean and the arithmetic mean), a midhinge
+  column after the per-client trimean columns in
+  the Markdown table, and a `midhinge_ms` column
+  after the per-client trimean columns in the CSV,
+  appended so existing positions do not move; 0.0
+  in a second with no ops, null/n/a for a bucket
+  built before midhinge was kept whose quartiles
+  cannot be derived.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -6628,7 +6671,21 @@ make test
   that second and for a result built before per-op
   completion times were kept or whose per-op
   latencies do not line up with them. Done in
-  0.182.0.
+  0.182.0. Per-client per-second trimean latency:
+  `trimean_ms_by_client` (client indices as strings,
+  that client's (p25 + 2*p50 + p75) / 4 from the
+  per-client latencies parallel to the per-client
+  completion times) on each JSON `time_series`
+  bucket, per-client trimean columns after the
+  per-op trimean columns in the Markdown
+  latency-over-time table, and
+  `client_0_trimean_ms`-style columns after the
+  per-op trimean columns in the CSV, appended so
+  existing positions do not move; null/n/a for a
+  client that completed nothing that second and for
+  a result built before per-client completion times
+  were kept or whose per-client latencies do not
+  line up with them. Done in 0.183.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both

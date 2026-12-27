@@ -39,6 +39,7 @@ from .stats import attribute_tail, error_time_series, histogram, \
     per_client_rms_time_series, \
     per_client_spread_time_series, \
     per_client_stddev_time_series, per_client_time_series, \
+    per_client_trimean_time_series, \
     per_op_error_time_series, \
     per_op_geomean_time_series, per_op_harmonic_time_series, \
     per_op_iqr_time_series, \
@@ -2074,6 +2075,37 @@ class BenchmarkResult:
             if series is not None:
                 n = max(n, len(series))
         return per_client_rms_time_series(
+            self.times_by_client, self.latencies_by_client, n)
+
+    @property
+    def per_client_trimean_time_series(self):
+        """Per-second trimean latency (ms) per client.
+
+        One ``{"second", "trimean_ms_by_client"}`` dict per
+        second of the overall series (client keys as strings,
+        ready for JSON), so the trimeans line up with
+        :attr:`time_series` and
+        :attr:`per_client_time_series` by index — a second
+        where one client's robust centre moved while another
+        stayed put no longer reads as uniform; each client's
+        trimean is (p25 + 2*p50 + p75) / 4 over its
+        nearest-rank quartiles that second. ``None`` when
+        this result carries no per-client completion times,
+        or its per-client latencies do not line up with
+        them, so readers show n/a instead of fabricated
+        trimeans; a recorded client that completed nothing
+        in a second reads ``None`` there (a trimean over no
+        ops is undefined, not 0.000), including error-only
+        seconds past the last successful op, so the series
+        is sized to the error-extended bucket count.
+        """
+        n = len(self.time_series)
+        for series in (self.error_time_series,
+                       self.per_op_error_time_series,
+                       self.per_client_error_time_series):
+            if series is not None:
+                n = max(n, len(series))
+        return per_client_trimean_time_series(
             self.times_by_client, self.latencies_by_client, n)
 
     @property
