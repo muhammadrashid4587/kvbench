@@ -222,7 +222,7 @@ def _time_series_buckets(result):
     """Per-second buckets with that second's split counts.
 
     The overall series (second, ops,
-    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean latency)
+    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean/midhinge latency)
     plus an ``errors`` count, an ``errors_by_op`` map, an
     ``errors_by_client`` map, an ``ops_by_client`` map
     (client indices as strings), an ``ops_by_op`` map, a
@@ -488,7 +488,14 @@ def _time_series_buckets(result):
     (p25 + 2*p50 + p75) / 4 over that op's nearest-rank
     quartiles that second — and the per-client trimeans,
     which name which client's robust centre moved
-    likewise.
+    likewise — and the bucket's overall
+    ``midhinge_ms`` (that second's midhinge latency,
+    (p25 + p75) / 2 over the same samples'
+    nearest-rank quartiles; 0.0 in a second with no
+    ops, like
+    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean)
+    shows a robust centre between the quartiles apart
+    from the trimean and the arithmetic mean.
     A bucket
     built before spread was kept derives it from its max
     and min, which are the same samples; a bucket built
@@ -565,11 +572,17 @@ def _time_series_buckets(result):
     kept (including where max equals min, when all
     three are that value and the trimean is exactly
     it, including 0.0 with no ops), and reads None
-    where any quartile is unknown, not a fabricated 0.
+    where any quartile is unknown, not a fabricated 0;
+    a bucket built before midhinge was kept derives
+    it from its p25 and p75 where both were kept
+    (including where max equals min, when both are
+    that value and the midhinge is exactly it,
+    including 0.0 with no ops), and reads None where
+    either quartile is unknown, not a fabricated 0.
     Errors landing
     after the
     last successful op extend the buckets (0 ops, 0.0
-    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean)
+    mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean/midhinge)
     instead of being dropped — including a run where nothing
     succeeded, whose failure seconds still show — so the counts
     sum to the run's error total. A recorded run with no
@@ -784,7 +797,8 @@ def _time_series_buckets(result):
                       "p99_999_ms": 0.0, "iqr_ms": 0.0,
                       "mad_ms": 0.0, "geomean_ms": 0.0,
                       "harmonic_ms": 0.0, "rms_ms": 0.0,
-                      "trimean_ms": 0.0}
+                      "trimean_ms": 0.0,
+                      "midhinge_ms": 0.0}
         bucket["errors"] = (counts[i] if counts is not None
                             and i < len(counts) else None)
         bucket["errors_by_op"] = (
@@ -1373,6 +1387,20 @@ def _time_series_buckets(result):
                 and bucket.get("p50_ms") is not None
                 and bucket.get("p75_ms") is not None
                 else None)
+        # A bucket built before midhinge was kept
+        # derives it from its p25 and p75 where both
+        # are known (the backfills above make both the
+        # sample value where max equals min, so the
+        # midhinge is exactly it there, including 0.0
+        # with no ops). Where either quartile is
+        # unknown it is unknown too: None, not a
+        # fabricated 0.
+        if "midhinge_ms" not in bucket:
+            bucket["midhinge_ms"] = (
+                (bucket["p25_ms"] + bucket["p75_ms"]) / 2
+                if bucket.get("p25_ms") is not None
+                and bucket.get("p75_ms") is not None
+                else None)
         buckets.append(bucket)
     return buckets
 
@@ -1743,7 +1771,14 @@ def _result_dict(result, top_n=5):
         # (client indices as strings, that client's
         # (p25 + 2*p50 + p75) / 4 over its nearest-rank
         # quartiles, null for a client that completed
-        # nothing that second)
+        # nothing that second), and its overall
+        # per-second midhinge latency under
+        # ``midhinge_ms`` ((p25 + p75) / 2 over that
+        # second's nearest-rank quartiles, 0.0 in a
+        # second with no ops, like
+        # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean;
+        # null for a bucket built before midhinge was
+        # kept whose quartiles cannot be derived)
         # — the
         # same
         # counts the
@@ -1937,7 +1972,7 @@ def render_csv(results):
     Results with no time series (built without completion times)
     contribute no rows — unless they carry error completion times,
     in which case their failure seconds still get rows (0 ops,
-    0.000 mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean) so an
+    0.000 mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean/midhinge) so an
     all-failure run is not invisible.
     One column per operation type that ran or failed in any result
     (``set_ops``, ``get_ops``, ``incr_ops``, ``del_ops``) carries
@@ -2612,7 +2647,19 @@ def render_csv(results):
     reads ``n/a`` (not 0.000), and a result built before
     per-client completion times were kept, or whose
     per-client latencies do not line up with them, reads
-    ``n/a`` there.
+    ``n/a`` there. A ``midhinge_ms`` column, appended
+    after those so existing positions do not move,
+    carries that second's overall midhinge latency
+    ((p25 + p75) / 2 over the nearest-rank quartiles)
+    — the same value the JSON bucket carries under
+    ``midhinge_ms`` and the Markdown table's midhinge
+    column shows — so a robust centre between the
+    quartiles plots per second apart from the trimean
+    and the arithmetic mean; a second with no ops
+    reads 0.000 there, like
+    ``mean_ms``/``max_ms``/``p99_ms``/``p95_ms``/``p50_ms``/``min_ms``/``spread_ms``/``stddev_ms``/``p90_ms``/``p75_ms``/``p25_ms``/``p10_ms``/``p5_ms``/``p1_ms``/``p99_9_ms``/``p99_99_ms``/``p99_999_ms``/``iqr_ms``/``mad_ms``/``geomean_ms``/``harmonic_ms``/``rms_ms``/``trimean_ms``,
+    and a bucket built before midhinge was kept whose
+    quartiles cannot be derived reads ``n/a`` there.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
@@ -2696,7 +2743,8 @@ def render_csv(results):
                     ["trimean_ms"] +
                     [f"{op.lower()}_trimean_ms" for op in ops] +
                     [f"client_{c}_trimean_ms"
-                     for c in clients])
+                     for c in clients] +
+                    ["midhinge_ms"])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -2980,6 +3028,7 @@ def render_csv(results):
                         if by_client_trimean is not None
                         else None)
                     for c in clients]
+            row.append(_fmt_latency_ms(bucket["midhinge_ms"]))
             writer.writerow(row)
     return buf.getvalue()
 
@@ -5207,7 +5256,19 @@ def _time_series_lines(result):
     trimean over no ops is undefined, as does a result
     built before per-client completion times were kept
     (or whose per-client latencies do not line up with
-    them).
+    them). A ``midhinge (ms)`` column follows those,
+    carrying that second's overall midhinge latency
+    ((p25 + p75) / 2 over the nearest-rank quartiles)
+    from the same buckets, so a robust centre between
+    the quartiles reads per second apart from the
+    trimean and the arithmetic mean; a second with no
+    ops reads 0.000 there, like
+    Mean/Max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/IQR/MAD/geomean/harmonic/rms/trimean;
+    appended after the per-client trimean columns so
+    existing column positions do not move, and a
+    bucket built before midhinge was kept whose
+    quartiles cannot be derived reads n/a there, not
+    0.000.
     Seconds
     past
     the last successful op that hold only errors still get
@@ -5297,9 +5358,10 @@ def _time_series_lines(result):
         " trimean (ms) |" +
         "".join(f" {op} trimean (ms) |" for op in error_ops) +
         "".join(f" Client {c} trimean (ms) |"
-                for c in clients),
+                for c in clients) +
+        " midhinge (ms) |",
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (25 * len(error_ops) + 25 * len(clients) + 21),
+        " ---: |" * (25 * len(error_ops) + 25 * len(clients) + 22),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -5625,7 +5687,8 @@ def _time_series_lines(result):
                 " {} |".format(_fmt_latency_ms(
                     by_client_trimean.get(str(c))
                     if by_client_trimean is not None else None))
-                for c in clients)
+                for c in clients) +
+            " {} |".format(_fmt_latency_ms(bucket["midhinge_ms"]))
         )
     lines.append("")
     return lines
@@ -7220,7 +7283,18 @@ def render_markdown(results, workload, command_line, comparison=None,
         "them), the same trimeans the buckets carry under "
         "`trimean_ms_by_client`, so which client's "
         "robust centre moved does not read as uniform "
-        "either.",
+        "either, and the midhinge column after those "
+        "carries that second's overall midhinge "
+        "latency ((p25 + p75) / 2 over the "
+        "nearest-rank quartiles; 0.000 in a second "
+        "with no ops, like "
+        "Mean/Max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/IQR/MAD/geomean/harmonic/rms/trimean; "
+        "n/a for a bucket built before midhinge was "
+        "kept whose quartiles cannot be derived), "
+        "the same value the buckets carry under "
+        "`midhinge_ms`, so a robust centre between "
+        "the quartiles reads per second apart from "
+        "the trimean and the arithmetic mean.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",

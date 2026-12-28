@@ -468,7 +468,9 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # incr_trimean_ms, del_trimean_ms) carrying that op's
 # trimean latency in each second, and one column per
 # client (client_0_trimean_ms, ...) carrying that
-# client's trimean latency in each second
+# client's trimean latency in each second, and a
+# midhinge_ms column with that second's overall
+# midhinge latency ((p25 + p75) / 2)
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -789,7 +791,9 @@ column per op (`set_trimean_ms`, `get_trimean_ms`,
 op's trimean latency in the same second, and one
 column per client (`client_0_trimean_ms`,
 `client_1_trimean_ms`, ...) carrying that client's
-trimean latency in the same second
+trimean latency in the same second, and a
+`midhinge_ms` column with that second's overall
+midhinge latency ((p25 + p75) / 2)
 — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
@@ -2484,7 +2488,20 @@ those, carrying that client's trimean latency
 quartiles) in the second from the per-client
 latencies, so which client's robust centre moved
 does not read as uniform; a client that completed
-nothing that second reads `n/a` there, not 0.000.
+nothing that second reads `n/a` there, not 0.000. A
+`midhinge (ms)` column follows those, carrying that
+second's overall midhinge latency
+((p25 + p75) / 2 over the nearest-rank quartiles)
+from the same per-second samples, so a robust
+centre between the quartiles reads per second apart
+from the trimean and the arithmetic mean; a second
+with no ops reads 0.000 there, like the Mean, Max,
+p99, p95, p50, min, spread, stddev, p90, p75, p25,
+p10, p5, p1, p99.9, p99.99, p99.999, IQR, MAD,
+geomean, harmonic, rms and trimean columns, and a
+bucket built before midhinge was kept whose
+quartiles cannot be derived reads `n/a` there, not
+0.000.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -2754,7 +2771,15 @@ nearest-rank quartiles; null where the table reads
 `trimean_ms_by_client` (client indices as strings,
 that client's (p25 + 2*p50 + p75) / 4 over its
 nearest-rank quartiles; null where the table reads
-`n/a`).
+`n/a`) and its overall per-second midhinge latency
+under `midhinge_ms` ((p25 + p75) / 2 over the
+nearest-rank quartiles, 0.0 in a second with no
+ops, like the mean, max, p99, p95, p50, min,
+spread, stddev, p90, p75, p25, p10, p5, p1, p99.9,
+p99.99, p99.999, iqr, mad, geomean, harmonic, rms
+and trimean; null for a bucket built before
+midhinge was kept whose quartiles cannot be
+derived).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -2800,7 +2825,7 @@ per-client harmonic columns after those, and an
 after that, per-client rms columns after those, and
 a `trimean_ms` column after those, per-op trimean
 columns after that, per-client trimean columns
-after those
+after those, and a `midhinge_ms` column after those
 (see below)
 and one
 column per operation type
@@ -3592,7 +3617,19 @@ completed nothing that second reads `n/a` (not
 0.000), and a result built before per-client
 completion times were kept, or whose per-client
 latencies do not line up with them, reads `n/a`
-there.
+there. After those, a `midhinge_ms` column carries
+that second's overall midhinge latency
+((p25 + p75) / 2 over the nearest-rank quartiles)
+— the same value the JSON bucket carries under
+`midhinge_ms` and the Markdown table's midhinge
+column shows — so a robust centre between the
+quartiles plots per second apart from the trimean
+and the arithmetic mean; a second with no ops
+reads 0.000 there, and a bucket built before
+midhinge was kept whose quartiles cannot be
+derived reads `n/a` there. The column is appended
+after the per-client trimean columns so existing
+positions do not move.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -5392,18 +5429,32 @@ make test
   latencies do not line up with its per-client
   times, so which client's robust centre moved does
   not read as uniform.
-  Next: overall per-second midhinge latency —
-  `midhinge_ms` on each JSON `time_series` bucket
-  ((p25 + p75) / 2 of that second's latencies, a
-  robust centre between the quartiles apart from the
-  trimean and the arithmetic mean), a midhinge
-  column after the per-client trimean columns in
-  the Markdown table, and a `midhinge_ms` column
-  after the per-client trimean columns in the CSV,
-  appended so existing positions do not move; 0.0
-  in a second with no ops, null/n/a for a bucket
-  built before midhinge was kept whose quartiles
-  cannot be derived.
+  Done in 0.184.0: overall per-second midhinge
+  latency — `midhinge_ms` on each JSON
+  `time_series` bucket ((p25 + p75) / 2 of that
+  second's latencies, a robust centre between the
+  quartiles apart from the trimean and the
+  arithmetic mean), a midhinge column after the
+  per-client trimean columns in the Markdown
+  table, and a `midhinge_ms` column after the
+  per-client trimean columns in the CSV, appended
+  so existing positions do not move; 0.0 in a
+  second with no ops, null/n/a for a bucket built
+  before midhinge was kept whose quartiles cannot
+  be derived.
+  Next: per-op per-second midhinge latency —
+  `midhinge_ms_by_op` on each JSON `time_series`
+  bucket (that op's (p25 + p75) / 2 from the per-op
+  latencies parallel to the per-op completion
+  times), per-op midhinge columns after the overall
+  midhinge column in the Markdown table, and
+  `set_midhinge_ms`-style columns after
+  `midhinge_ms` in the CSV, appended so existing
+  positions do not move; null/n/a for an op that
+  completed nothing that second and for a result
+  whose per-op latencies do not line up with its
+  per-op times, so which op's robust centre moved
+  does not read as uniform.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -6685,7 +6736,18 @@ make test
   client that completed nothing that second and for
   a result built before per-client completion times
   were kept or whose per-client latencies do not
-  line up with them. Done in 0.183.0.
+  line up with them. Done in 0.183.0. Overall
+  per-second midhinge latency: `midhinge_ms`
+  ((p25 + p75) / 2 of that second's latencies) on
+  each JSON `time_series` bucket, a midhinge column
+  after the per-client trimean columns in the
+  Markdown latency-over-time table, and a
+  `midhinge_ms` column after the per-client trimean
+  columns in the CSV, appended so existing
+  positions do not move; 0.0 in a second with no
+  ops, null/n/a for a bucket built before midhinge
+  was kept whose quartiles cannot be derived. Done
+  in 0.184.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both
