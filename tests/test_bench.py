@@ -1067,6 +1067,30 @@ class TestDictBaseline(unittest.TestCase):
                     self.assertLessEqual(
                         trimean_bucket["trimean_ms_by_op"][op],
                         p75_bucket["p75_ms_by_op"][op])
+        # The per-op per-second midhinges line up with the
+        # counts too: an op that completed nothing that
+        # second has no midhinge, and a midhinge sits
+        # between that op's p25 and p75 that second.
+        per_op_midhinge = result.per_op_midhinge_time_series
+        self.assertEqual(len(per_op_midhinge),
+                         len(result.time_series))
+        for count_bucket, midhinge_bucket, p25_bucket, \
+                p75_bucket in zip(per_op, per_op_midhinge,
+                                  per_op_p25, per_op_p75):
+            self.assertEqual(
+                set(midhinge_bucket["midhinge_ms_by_op"]),
+                set(count_bucket["ops_by_op"]))
+            for op, count in count_bucket["ops_by_op"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        midhinge_bucket["midhinge_ms_by_op"][op])
+                else:
+                    self.assertGreaterEqual(
+                        midhinge_bucket["midhinge_ms_by_op"][op],
+                        p25_bucket["p25_ms_by_op"][op])
+                    self.assertLessEqual(
+                        midhinge_bucket["midhinge_ms_by_op"][op],
+                        p75_bucket["p75_ms_by_op"][op])
         # The per-client per-second means line up the same way:
         # weighting each client's mean by its count that second
         # reproduces the overall mean, and a client that
