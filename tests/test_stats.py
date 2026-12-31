@@ -4,7 +4,8 @@ import math
 import unittest
 
 from kvbench.stats import error_time_series, geometric_mean, \
-    harmonic_mean, midhinge, root_mean_square, trimean, \
+    harmonic_mean, midhinge, midrange, root_mean_square, \
+    trimean, \
     histogram, percentile, \
     per_client_error_time_series, \
     per_client_geomean_time_series, \
@@ -151,7 +152,8 @@ class TestTimeSeries(unittest.TestCase):
                           "harmonic_ms": 1.3333333333333333,
                           "rms_ms": 1.5811388300841898,
                           "trimean_ms": 1.25,
-                          "midhinge_ms": 1.5})
+                          "midhinge_ms": 1.5,
+                          "midrange_ms": 1.5})
         self.assertEqual(series[1],
                          {"second": 1, "ops": 0, "mean_ms": 0.0,
                           "max_ms": 0.0, "p99_ms": 0.0,
@@ -168,7 +170,8 @@ class TestTimeSeries(unittest.TestCase):
                           "harmonic_ms": 0.0,
                           "rms_ms": 0.0,
                           "trimean_ms": 0.0,
-                          "midhinge_ms": 0.0})
+                          "midhinge_ms": 0.0,
+                          "midrange_ms": 0.0})
         self.assertEqual(series[2],
                          {"second": 2, "ops": 1, "mean_ms": 4.0,
                           "max_ms": 4.0, "p99_ms": 4.0,
@@ -185,7 +188,8 @@ class TestTimeSeries(unittest.TestCase):
                           "harmonic_ms": 4.0,
                           "rms_ms": 4.0,
                           "trimean_ms": 4.0,
-                          "midhinge_ms": 4.0})
+                          "midhinge_ms": 4.0,
+                          "midrange_ms": 4.0})
 
     def test_p99_distinguishes_outlier_from_broadly_slow(self):
         # Second 0: 99 ops at 1 ms and one 100 ms outlier —
@@ -769,6 +773,41 @@ class TestTimeSeries(unittest.TestCase):
         self.assertEqual(midhinge([0.0, 4.0]), 2.0)
         with self.assertRaises(ValueError):
             midhinge([])
+
+    def test_midrange_centre_of_extremes_per_second(self):
+        # Second 0: 1, 2, 3 ms and a 100 ms outlier —
+        # midrange (1 + 100) / 2 = 50.5, above the 26.5
+        # mean and far above the 2.0 midhinge, since the
+        # outlier moves it by half its distance. Second
+        # 2: 2, 4, 6, 8 ms — midrange (2 + 8) / 2 = 5.0.
+        # The empty second 1 reads midrange 0.0, like
+        # mean/max.
+        series = time_series(
+            [1_000_000, 2_000_000, 3_000_000, 100_000_000,
+             2_000_000, 4_000_000, 6_000_000, 8_000_000],
+            [0.1, 0.2, 0.3, 0.4, 2.1, 2.2, 2.3, 2.4])
+        self.assertEqual([b["midrange_ms"] for b in series],
+                         [50.5, 0.0, 5.0])
+        for bucket in series:
+            if bucket["ops"]:
+                self.assertEqual(
+                    bucket["midrange_ms"],
+                    (bucket["min_ms"]
+                     + bucket["max_ms"]) / 2)
+                self.assertGreaterEqual(bucket["midrange_ms"],
+                                        bucket["min_ms"])
+                self.assertLessEqual(bucket["midrange_ms"],
+                                     bucket["max_ms"])
+        self.assertGreater(series[0]["midrange_ms"],
+                           series[0]["mean_ms"])
+        self.assertGreater(series[0]["midrange_ms"],
+                           series[0]["midhinge_ms"])
+        self.assertEqual(midrange([1.0, 2.0, 3.0, 100.0]),
+                         50.5)
+        self.assertEqual(midrange([4.0]), 4.0)
+        self.assertEqual(midrange([0.0, 4.0]), 2.0)
+        with self.assertRaises(ValueError):
+            midrange([])
 
     def test_empty(self):
         self.assertEqual(time_series([], []), [])

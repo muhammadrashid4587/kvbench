@@ -630,7 +630,8 @@ def build_parser():
                         "per-second midhinge latency, "
                         "per-op per-second midhinge "
                         "latency, per-client "
-                        "per-second midhinge latency) "
+                        "per-second midhinge latency, "
+                        "per-second midrange latency) "
                         "for "
                         "plotting, "
                         "e.g. timeseries.csv")

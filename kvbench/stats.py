@@ -116,6 +116,18 @@ def midhinge(values):
             + percentile(ordered, 75)) / 2
 
 
+def midrange(values):
+    """Midrange of a sequence: (min + max) / 2, so
+    the centre of the extremes reads apart from the
+    midhinge, which centres the quartiles, and from
+    the arithmetic mean, which weights every sample;
+    a single outlier moves it by half its distance.
+    Raises on empty input, like :func:`median`."""
+    if not values:
+        raise ValueError("midrange of empty data")
+    return (min(values) + max(values)) / 2
+
+
 def spread_summary(values):
     """Summarize the run-to-run spread of a sequence of values.
 
@@ -428,7 +440,8 @@ def time_series(latencies_ns, times_s):
     "geomean_ms": float,
     "harmonic_ms": float, "rms_ms": float,
     "trimean_ms": float,
-    "midhinge_ms": float}``
+    "midhinge_ms": float,
+    "midrange_ms": float}``
     dicts, one per second from 0 through the last second
     that holds a sample. The p99, p95 and p50 are that
     second's nearest-rank 99th, 95th and 50th percentiles,
@@ -505,9 +518,12 @@ def time_series(latencies_ns, times_s):
     the same samples' nearest-rank quartiles — so a
     robust centre between the quartiles reads per
     second apart from the trimean and the arithmetic
-    mean.
+    mean; ``midrange_ms`` is that second's midrange
+    latency — (min + max) / 2 over the same samples —
+    so the centre of that second's extremes reads per
+    second apart from the midhinge and the mean.
     Seconds with no ops are kept
-    (ops 0, mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean/midhinge 0.0):
+    (ops 0, mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean/midhinge/midrange 0.0):
     a stall shows up as an
     empty second
     instead of disappearing from the series.
@@ -528,7 +544,8 @@ def time_series(latencies_ns, times_s):
                 "p99_999_ms": 0.0, "iqr_ms": 0.0,
                 "mad_ms": 0.0, "geomean_ms": 0.0,
                 "harmonic_ms": 0.0, "rms_ms": 0.0,
-                "trimean_ms": 0.0, "midhinge_ms": 0.0}
+                "trimean_ms": 0.0, "midhinge_ms": 0.0,
+                "midrange_ms": 0.0}
                for s in range(last_second + 1)]
     totals_ns = [0] * (last_second + 1)
     samples_ns = [[] for _ in range(last_second + 1)]
@@ -596,6 +613,8 @@ def time_series(latencies_ns, times_s):
             bucket["trimean_ms"] = trimean(
                 [sample / 1_000_000 for sample in samples])
             bucket["midhinge_ms"] = midhinge(
+                [sample / 1_000_000 for sample in samples])
+            bucket["midrange_ms"] = midrange(
                 [sample / 1_000_000 for sample in samples])
     return buckets
 
@@ -1481,7 +1500,7 @@ def _per_op_latency_time_series(times_by_op, latencies_by_op,
 
     # Latencies for an op with no completion times cannot be
     # placed in a second; that is misalignment, not a
-    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean/midhinge.
+    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean/midhinge/midrange.
     for op, samples in latencies_by_op.items():
         if op not in ("SET", "GET", "INCR", "DEL") \
                 or not _numbers(samples) \
@@ -2847,7 +2866,7 @@ def _per_client_latency_time_series(times_by_client,
 
     # Latencies for a client with no completion times cannot be
     # placed in a second; that is misalignment, not a
-    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean/midhinge.
+    # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean/midhinge/midrange.
     for client, samples in latencies_by_client.items():
         if not _client(client) or not _numbers(samples) \
                 or any(v < 0 for v in samples) \
