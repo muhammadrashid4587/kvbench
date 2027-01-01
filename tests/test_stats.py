@@ -38,6 +38,7 @@ from kvbench.stats import error_time_series, geometric_mean, \
     per_op_mad_time_series, \
     per_op_max_time_series, \
     per_op_mean_time_series, per_op_midhinge_time_series, \
+    per_op_midrange_time_series, \
     per_op_min_time_series, \
     per_op_p50_time_series, \
     per_op_p25_time_series, \
@@ -2504,6 +2505,86 @@ class TestPerOpMidhingeTimeSeries(unittest.TestCase):
         self.assertEqual(series[4]["midhinge_ms_by_op"],
                          {"DEL": 2.0})
 
+
+
+class TestPerOpMidrangeTimeSeries(unittest.TestCase):
+    def test_known_times_and_latencies(self):
+        # SETs in second 0: 1, 2, 3 ms and a 100 ms
+        # outlier (midrange (1 + 100) / 2 = 50.5, far
+        # above the 2.0 midhinge); GETs in second 0: 2,
+        # 4, 6, 8 ms (midrange 5.0); a lone 4 ms SET in
+        # second 2 (midrange 4.0). An op that completed
+        # nothing in a second reads None, not 0.0, and
+        # each per-op midrange sits between that op's
+        # min and max.
+        times = {"SET": [0.1, 0.2, 0.3, 0.4, 2.3],
+                 "GET": [0.5, 0.6, 0.7, 0.8]}
+        latencies = {
+            "SET": [1_000_000, 2_000_000, 3_000_000,
+                    100_000_000, 4_000_000],
+            "GET": [2_000_000, 4_000_000, 6_000_000,
+                    8_000_000]}
+        series = per_op_midrange_time_series(
+            times, latencies, 3)
+        self.assertEqual(series[0]["midrange_ms_by_op"],
+                         {"SET": 50.5, "GET": 5.0})
+        self.assertEqual(series[1]["midrange_ms_by_op"],
+                         {"SET": None, "GET": None})
+        self.assertEqual(series[2]["midrange_ms_by_op"],
+                         {"SET": 4.0, "GET": None})
+        mins = per_op_min_time_series(times, latencies, 3)
+        maxs = per_op_max_time_series(times, latencies, 3)
+        for bucket, min_bucket, max_bucket in zip(
+                series, mins, maxs):
+            for op, value in \
+                    bucket["midrange_ms_by_op"].items():
+                if value is not None:
+                    self.assertGreaterEqual(
+                        value,
+                        min_bucket["min_ms_by_op"][op])
+                    self.assertLessEqual(
+                        value,
+                        max_bucket["max_ms_by_op"][op])
+        # A zero sample is a real extreme sample:
+        # [0, 4 ms] has midrange 2.0.
+        zero = per_op_midrange_time_series(
+            {"SET": [0.1, 0.2]}, {"SET": [0, 4_000_000]}, 1)
+        self.assertEqual(zero[0]["midrange_ms_by_op"],
+                         {"SET": 2.0})
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(
+            per_op_midrange_time_series({}, {}, 2),
+            [{"second": 0, "midrange_ms_by_op": {}},
+             {"second": 1, "midrange_ms_by_op": {}}])
+        self.assertEqual(
+            per_op_midrange_time_series({}, {}, 0), [])
+        self.assertEqual(
+            per_op_midrange_time_series({"SET": []}, {}, 1),
+            [{"second": 0,
+              "midrange_ms_by_op": {"SET": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        self.assertIsNone(per_op_midrange_time_series(
+            None, {"SET": [1_000_000]}, 3))
+        self.assertIsNone(per_op_midrange_time_series(
+            {"SET": [0.1]}, None, 3))
+        for latencies in ({}, {"SET": []},
+                          {"SET": [1_000_000, 2_000_000]},
+                          {"SET": [1_000_000],
+                           "GET": [1_000_000]},
+                          {"SET": [-1]}, {"BOGUS": [1]}):
+            self.assertIsNone(per_op_midrange_time_series(
+                {"SET": [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_op_midrange_time_series(
+            {"DEL": [4.1]}, {"DEL": [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["midrange_ms_by_op"],
+                         {"DEL": None})
+        self.assertEqual(series[4]["midrange_ms_by_op"],
+                         {"DEL": 2.0})
 
 class TestErrorTimeSeries(unittest.TestCase):
     def test_known_times(self):

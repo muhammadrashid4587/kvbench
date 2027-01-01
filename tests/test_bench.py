@@ -1091,6 +1091,32 @@ class TestDictBaseline(unittest.TestCase):
                     self.assertLessEqual(
                         midhinge_bucket["midhinge_ms_by_op"][op],
                         p75_bucket["p75_ms_by_op"][op])
+        # The per-op per-second midranges line up with the
+        # counts too: an op that completed nothing that
+        # second has no midrange, and a midrange sits
+        # between that op's min and max that second.
+        per_op_midrange = result.per_op_midrange_time_series
+        per_op_min = result.per_op_min_time_series
+        per_op_max = result.per_op_max_time_series
+        self.assertEqual(len(per_op_midrange),
+                         len(result.time_series))
+        for count_bucket, midrange_bucket, min_bucket, \
+                max_bucket in zip(per_op, per_op_midrange,
+                                  per_op_min, per_op_max):
+            self.assertEqual(
+                set(midrange_bucket["midrange_ms_by_op"]),
+                set(count_bucket["ops_by_op"]))
+            for op, count in count_bucket["ops_by_op"].items():
+                if count == 0:
+                    self.assertIsNone(
+                        midrange_bucket["midrange_ms_by_op"][op])
+                else:
+                    self.assertGreaterEqual(
+                        midrange_bucket["midrange_ms_by_op"][op],
+                        min_bucket["min_ms_by_op"][op])
+                    self.assertLessEqual(
+                        midrange_bucket["midrange_ms_by_op"][op],
+                        max_bucket["max_ms_by_op"][op])
         # The per-client per-second means line up the same way:
         # weighting each client's mean by its count that second
         # reproduces the overall mean, and a client that

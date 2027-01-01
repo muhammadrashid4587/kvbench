@@ -265,9 +265,9 @@ def _time_series_buckets(result):
     ``rms_ms_by_client`` map (client indices as strings),
     a ``trimean_ms_by_op`` map, a
     ``trimean_ms_by_client`` map (client indices as
-    strings), a ``midhinge_ms_by_op`` map and a
+    strings), a ``midhinge_ms_by_op`` map, a
     ``midhinge_ms_by_client`` map (client indices as
-    strings) per bucket,
+    strings) and a ``midrange_ms_by_op`` map per bucket,
     from the same recorded error completion times the CSV
     export's ``errors`` column uses, so the JSON
     ``time_series``, the Markdown latency-over-time table and
@@ -508,7 +508,10 @@ def _time_series_buckets(result):
     0.0 in a second with no ops, like
     mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean/midhinge)
     shows the centre of that second's extremes apart
-    from the midhinge and the arithmetic mean.
+    from the midhinge and the arithmetic mean, as do the
+    per-op midranges, which name which op's extremes
+    centred where — each is (min + max) / 2 over that
+    op's samples that second.
     A bucket
     built before spread was kept derives it from its max
     and min, which are the same samples; a bucket built
@@ -634,8 +637,9 @@ def _time_series_buckets(result):
     per-op harmonic split, the per-client harmonic
     split, the per-op rms split, the per-client rms
     split, the per-op trimean split, the per-client
-    trimean split, the per-op midhinge split and the
-    per-client midhinge split are judged
+    trimean split, the per-op midhinge split, the
+    per-client midhinge split and the per-op midrange
+    split are judged
     separately, so a result
     that
     kept some of those times but not others still shows the
@@ -700,6 +704,7 @@ def _time_series_buckets(result):
     per_op_midhinge = result.per_op_midhinge_time_series
     per_client_midhinge = \
         result.per_client_midhinge_time_series
+    per_op_midrange = result.per_op_midrange_time_series
     n = len(series)
     if counts is not None:
         n = max(n, len(counts))
@@ -807,6 +812,8 @@ def _time_series_buckets(result):
         n = max(n, len(per_op_midhinge))
     if per_client_midhinge is not None:
         n = max(n, len(per_client_midhinge))
+    if per_op_midrange is not None:
+        n = max(n, len(per_op_midrange))
     buckets = []
     for i in range(n):
         if i < len(series):
@@ -1244,6 +1251,14 @@ def _time_series_buckets(result):
                  ["midhinge_ms_by_client"])
             if per_client_midhinge is not None
             and i < len(per_client_midhinge) else None)
+        # An op absent from the map (it only ever failed, or
+        # another result named it) has no midrange that
+        # second; readers render that n/a, like a recorded
+        # op that completed nothing, whose entry is None.
+        bucket["midrange_ms_by_op"] = (
+            dict(per_op_midrange[i]["midrange_ms_by_op"])
+            if per_op_midrange is not None
+            and i < len(per_op_midrange) else None)
         # A bucket built before spread was kept still
         # carries that second's max and min from the same
         # samples, so its spread is exactly their
@@ -1852,7 +1867,11 @@ def _result_dict(result, top_n=5):
         # ops, like
         # mean/max/p99/p95/p50/min/spread/stddev/p90/p75/p25/p10/p5/p1/p99.9/p99.99/p99.999/iqr/mad/geomean/harmonic/rms/trimean/midhinge;
         # null for a bucket built before midrange was
-        # kept whose min/max cannot be derived)
+        # kept whose min/max cannot be derived) and its
+        # per-operation midrange latencies under
+        # ``midrange_ms_by_op`` (that op's
+        # (min + max) / 2 over its samples, null for an
+        # op that completed nothing that second)
         # — the
         # same
         # counts the
@@ -2769,6 +2788,16 @@ def render_csv(results):
     ``mean_ms``/``max_ms``/``p99_ms``/``p95_ms``/``p50_ms``/``min_ms``/``spread_ms``/``stddev_ms``/``p90_ms``/``p75_ms``/``p25_ms``/``p10_ms``/``p5_ms``/``p1_ms``/``p99_9_ms``/``p99_99_ms``/``p99_999_ms``/``iqr_ms``/``mad_ms``/``geomean_ms``/``harmonic_ms``/``rms_ms``/``trimean_ms``/``midhinge_ms``,
     and a bucket built before midrange was kept whose
     min/max cannot be derived reads ``n/a`` there.
+    After that, one column per op that ran or failed in
+    any result (``set_midrange_ms``, ``get_midrange_ms``,
+    ...) carries that op's midrange latency
+    ((min + max) / 2 over its samples) in the same
+    second, so which op's extremes centred where plots
+    too; an op that completed nothing that second reads
+    ``n/a`` (not 0.000), and a result built before
+    per-op completion times were kept — or whose per-op
+    latencies do not line up with them — reads ``n/a``
+    there.
     The output is plain CSV with a
     header, so it plots directly (e.g. in a spreadsheet or
     with matplotlib) without parsing the Markdown report.
@@ -2857,7 +2886,8 @@ def render_csv(results):
                     [f"{op.lower()}_midhinge_ms" for op in ops] +
                     [f"client_{c}_midhinge_ms"
                      for c in clients] +
-                    ["midrange_ms"])
+                    ["midrange_ms"] +
+                    [f"{op.lower()}_midrange_ms" for op in ops])
     for result in results:
         # Buckets already extended past the last successful op
         # when only errors land there, each carrying its counts.
@@ -3154,6 +3184,11 @@ def render_csv(results):
                         else None)
                     for c in clients]
             row.append(_fmt_latency_ms(bucket["midrange_ms"]))
+            by_op_midrange = bucket["midrange_ms_by_op"]
+            row += [_fmt_latency_ms(
+                        by_op_midrange.get(op)
+                        if by_op_midrange is not None else None)
+                    for op in ops]
             writer.writerow(row)
     return buf.getvalue()
 
@@ -5428,7 +5463,18 @@ def _time_series_lines(result):
     existing column positions do not move, and a
     bucket built before midrange was kept whose
     min/max cannot be derived reads n/a there, not
-    0.000.
+    0.000. One column per op that ran or failed
+    (``SET midrange (ms)``, ``GET midrange (ms)``,
+    ``INCR midrange (ms)``, ``DEL midrange (ms)``)
+    follows that, carrying that op's midrange latency
+    ((min + max) / 2 over its samples) in the second
+    from the per-op latencies, so which op's extremes
+    centred where does not read as uniform; an op that
+    completed nothing that second reads n/a there, not
+    0.000 — a midrange over no ops is undefined, as
+    does a result built before per-op completion times
+    were kept (or whose per-op latencies do not line
+    up with them).
     Seconds
     past
     the last successful op that hold only errors still get
@@ -5523,9 +5569,10 @@ def _time_series_lines(result):
         "".join(f" {op} midhinge (ms) |" for op in error_ops) +
         "".join(f" Client {c} midhinge (ms) |"
                 for c in clients) +
-        " midrange (ms) |",
+        " midrange (ms) |" +
+        "".join(f" {op} midrange (ms) |" for op in error_ops),
         "| ---: | ---: | ---: | ---: | ---: |" +
-        " ---: |" * (26 * len(error_ops) + 26 * len(clients) + 23),
+        " ---: |" * (27 * len(error_ops) + 26 * len(clients) + 23),
     ]
     for bucket in series:
         by_op = bucket["errors_by_op"]
@@ -5580,6 +5627,7 @@ def _time_series_lines(result):
         by_client_trimean = bucket["trimean_ms_by_client"]
         by_op_midhinge = bucket["midhinge_ms_by_op"]
         by_client_midhinge = bucket["midhinge_ms_by_client"]
+        by_op_midrange = bucket["midrange_ms_by_op"]
         lines.append(
             f"| {bucket['second']} | {bucket['ops']} | "
             f"{bucket['mean_ms']:.3f} | {bucket['max_ms']:.3f} | "
@@ -5865,7 +5913,12 @@ def _time_series_lines(result):
                     by_client_midhinge.get(str(c))
                     if by_client_midhinge is not None else None))
                 for c in clients) +
-            " {} |".format(_fmt_latency_ms(bucket["midrange_ms"]))
+            " {} |".format(_fmt_latency_ms(bucket["midrange_ms"])) +
+            "".join(
+                " {} |".format(_fmt_latency_ms(
+                    by_op_midrange.get(op)
+                    if by_op_midrange is not None else None))
+                for op in error_ops)
         )
     lines.append("")
     return lines
@@ -7502,7 +7555,17 @@ def render_markdown(results, workload, command_line, comparison=None,
         "the same value the buckets carry under "
         "`midrange_ms`, so the centre of that second's "
         "extremes reads per second apart from the "
-        "midhinge and the arithmetic mean.",
+        "midhinge and the arithmetic mean, and the "
+        "per-op midrange columns after that carry each "
+        "op's midrange latency that second "
+        "((min + max) / 2 over its samples; n/a for an "
+        "op that completed nothing that second, and for "
+        "a result built before per-op completion times "
+        "were kept or whose per-op latencies do not line "
+        "up with them), the same midranges the buckets "
+        "carry under `midrange_ms_by_op`, so which op's "
+        "extremes centred where does not read as "
+        "uniform.",
         "- The Per-operation stats section splits ops/sec and latency "
         "percentiles by operation (SET, GET, INCR, DEL), so a read-heavy "
         "mix shows whether reads or writes dominate the tail.",

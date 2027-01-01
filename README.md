@@ -477,7 +477,10 @@ python -m kvbench.cli --ops 20000 --clients 4 \
 # column per client (client_0_midhinge_ms, ...)
 # carrying that client's midhinge latency in each
 # second, and a midrange_ms column with that
-# second's overall midrange latency ((min + max) / 2)
+# second's overall midrange latency ((min + max) / 2),
+# and one column per op (set_midrange_ms,
+# get_midrange_ms, incr_midrange_ms, del_midrange_ms)
+# carrying that op's midrange latency in each second
 python -m kvbench.cli --ops 20000 --clients 4 --duration 10s \
     --csv timeseries.csv
 
@@ -808,7 +811,10 @@ column per client (`client_0_midhinge_ms`,
 `client_1_midhinge_ms`, ...) carrying that client's
 midhinge latency in the same second, and a
 `midrange_ms` column with that second's overall
-midrange latency ((min + max) / 2)
+midrange latency ((min + max) / 2), and one column
+per op (`set_midrange_ms`, `get_midrange_ms`,
+`incr_midrange_ms`, `del_midrange_ms`) carrying that
+op's midrange latency in the same second
 — see below),
 `--history` (record this run in the history file so later runs can
 be compared against it), `--history-file` (where the history lives,
@@ -2543,7 +2549,15 @@ spread, stddev, p90, p75, p25, p10, p5, p1, p99.9,
 p99.99, p99.999, IQR, MAD, geomean, harmonic, rms,
 trimean and midhinge columns, and a bucket built
 before midrange was kept whose min/max cannot be
-derived reads `n/a` there, not 0.000.
+derived reads `n/a` there, not 0.000. One column per
+op that ran or failed (`SET midrange (ms)` and so
+on) follows that, carrying that op's midrange
+latency ((min + max) / 2 over its samples) in the
+second from the per-op latencies, so which op's
+extremes centred where does not read as uniform; an
+op that completed nothing that second reads `n/a`
+there, not 0.000 — a midrange over no ops is
+undefined.
 A second with 0 ops marks a stall
 — the workload made no progress in that second. Errors landing
 after the last successful op (or in a run where nothing succeeded)
@@ -2558,13 +2572,14 @@ or an error-only second past the last successful op —
 reads a real 0 there, and `n/a` in its mean, max,
 p99, p95, p50, min, spread, stddev, p90, p75, p25,
 p10, p5, p1, p99.9, p99.99, p99.999, IQR, MAD,
-geomean, harmonic, rms, trimean and midhinge columns; a
+geomean, harmonic, rms, trimean, midhinge and
+midrange columns; a
 result whose per-op or per-client latencies do not
 line up with its per-op or per-client times reads
 `n/a` in that mean, max, p99, p95, p50, min, spread,
 stddev, p90, p75, p25, p10, p5, p1, p99.9, p99.99,
 p99.999, IQR, MAD, geomean, harmonic, rms,
-trimean and midhinge split too, while
+trimean, midhinge and midrange split too, while
 its counts still show).
 The JSON report carries the same series per result under
 `time_series`, each bucket carrying its count under `errors`, its
@@ -2835,7 +2850,10 @@ the mean, max, p99, p95, p50, min, spread, stddev,
 p90, p75, p25, p10, p5, p1, p99.9, p99.99, p99.999,
 iqr, mad, geomean, harmonic, rms, trimean and
 midhinge; null for a bucket built before midrange
-was kept whose min/max cannot be derived).
+was kept whose min/max cannot be derived) and its
+per-op midrange latencies under `midrange_ms_by_op`
+(that op's (min + max) / 2 over its samples; null
+where the table reads `n/a`).
 
 With `--csv PATH` the same per-second series is also written as a
 plain CSV, one row per backend per second: `backend,second,ops,
@@ -2884,7 +2902,8 @@ columns after that, per-client trimean columns
 after those, and a `midhinge_ms` column after those,
 per-op midhinge columns after that, per-client
 midhinge columns after those, and a `midrange_ms`
-column after those
+column after those, per-op midrange columns after
+that
 (see below)
 and one
 column per operation type
@@ -3726,6 +3745,19 @@ and the arithmetic mean; a second with no ops reads
 kept whose min/max cannot be derived reads `n/a`
 there. The column is appended after the per-client
 midhinge columns so existing positions do not move.
+After that, one column per op that ran or failed
+(`set_midrange_ms`, `get_midrange_ms`,
+`incr_midrange_ms`, `del_midrange_ms`) carries that
+op's midrange latency ((min + max) / 2 over its
+samples) in the same second — the same split the
+JSON buckets carry under `midrange_ms_by_op` and
+the Markdown table's per-op midrange columns show
+— so which op's extremes centred where plots too;
+an op that completed nothing that second reads
+`n/a` (not 0.000), and a result built before per-op
+completion times were kept, or whose per-op
+latencies do not line up with them, reads `n/a`
+there.
 Each row covers exactly one second, so `ops_per_sec` is the ops
 completed in that second; a row with 0 ops is a stall second. The
 file plots directly — ops/sec over time in a spreadsheet or with
@@ -5578,19 +5610,33 @@ make test
   before midrange was kept whose min/max cannot be
   derived, so the centre of that second's extremes
   reads apart from the midhinge and the mean.
-  Next: per-op per-second midrange latency —
-  `midrange_ms_by_op` on each JSON `time_series`
-  bucket (that op's (min + max) / 2 from the per-op
-  latencies parallel to the per-op completion
-  times), per-op midrange columns after the overall
-  midrange column in the Markdown table, and
-  `set_midrange_ms`-style columns after
+  Done in 0.188.0: per-op per-second midrange
+  latency — `midrange_ms_by_op` on each JSON
+  `time_series` bucket (that op's (min + max) / 2
+  from the per-op latencies parallel to the per-op
+  completion times), per-op midrange columns after
+  the overall midrange column in the Markdown table,
+  and `set_midrange_ms`-style columns after
   `midrange_ms` in the CSV, appended so existing
   positions do not move; null/n/a for an op that
   completed nothing that second and for a result
   whose per-op latencies do not line up with its
   per-op times, so which op's extremes centred
   where does not read as uniform.
+  Next: per-client per-second midrange latency —
+  `midrange_ms_by_client` on each JSON `time_series`
+  bucket (client indices as strings, that client's
+  (min + max) / 2 from the per-client latencies
+  parallel to the per-client completion times),
+  per-client midrange columns after the per-op
+  midrange columns in the Markdown table, and
+  `client_0_midrange_ms`-style columns after the
+  per-op midrange columns in the CSV, appended so
+  existing positions do not move; null/n/a for a
+  client that completed nothing that second and for
+  a result whose per-client latencies do not line up
+  with its per-client times, so which client's
+  extremes centred where does not read as uniform.
 - `--compare-file-json PATH`: with `--compare-file`, also
   write the comparison as a standalone JSON file — the exact
   dict `compare_results` returns (the same one the run's JSON
@@ -6921,7 +6967,20 @@ make test
   positions do not move; 0.0 in a second with no
   ops, null/n/a for a bucket built before midrange
   was kept whose min/max cannot be derived. Done
-  in 0.187.0.
+  in 0.187.0. Per-op per-second midrange latency:
+  `midrange_ms_by_op` (that op's (min + max) / 2
+  from the per-op latencies parallel to the per-op
+  completion times) on each JSON `time_series`
+  bucket, per-op midrange columns after the overall
+  midrange column in the Markdown
+  latency-over-time table, and
+  `set_midrange_ms`-style columns after
+  `midrange_ms` in the CSV, appended so existing
+  positions do not move; null/n/a for an op that
+  completed nothing that second and for a result
+  built before per-op completion times were kept or
+  whose per-op latencies do not line up with them.
+  Done in 0.188.0.
 - ~~Tail-latency attribution: when p99 is high, break the slowest
   ops down by operation type, by client, by hot vs cold keys and
   by second, and name the factor that dominates the tail in both
