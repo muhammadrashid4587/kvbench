@@ -15,6 +15,7 @@ from kvbench.stats import error_time_series, geometric_mean, \
     per_client_max_time_series, \
     per_client_mean_time_series, \
     per_client_midhinge_time_series, \
+    per_client_midrange_time_series, \
     per_client_min_time_series, \
     per_client_p50_time_series, \
     per_client_p25_time_series, \
@@ -4522,6 +4523,87 @@ class TestPerClientMidhingeTimeSeries(unittest.TestCase):
         self.assertEqual(series[0]["midhinge_ms_by_client"],
                          {"1": None})
         self.assertEqual(series[4]["midhinge_ms_by_client"],
+                         {"1": 2.0})
+
+
+class TestPerClientMidrangeTimeSeries(unittest.TestCase):
+    def test_known_times_and_latencies(self):
+        # Client 0 in second 0: 1, 2, 3 ms and a 100 ms
+        # outlier (midrange (1 + 100) / 2 = 50.5, far
+        # above the 2.0 midhinge); client 1 in second 0:
+        # 2, 4, 6, 8 ms (midrange 5.0); a lone 4 ms
+        # client-0 op in second 2 (midrange 4.0). A
+        # client that completed nothing in a second reads
+        # None, not 0.0 (keys as strings for JSON), and
+        # each per-client midrange sits between that
+        # client's min and max.
+        times = {0: [0.1, 0.2, 0.3, 0.4, 2.3],
+                 1: [0.5, 0.6, 0.7, 0.8]}
+        latencies = {
+            0: [1_000_000, 2_000_000, 3_000_000,
+                100_000_000, 4_000_000],
+            1: [2_000_000, 4_000_000, 6_000_000,
+                8_000_000]}
+        series = per_client_midrange_time_series(
+            times, latencies, 3)
+        self.assertEqual(series[0]["midrange_ms_by_client"],
+                         {"0": 50.5, "1": 5.0})
+        self.assertEqual(series[1]["midrange_ms_by_client"],
+                         {"0": None, "1": None})
+        self.assertEqual(series[2]["midrange_ms_by_client"],
+                         {"0": 4.0, "1": None})
+        mins = per_client_min_time_series(times, latencies, 3)
+        maxs = per_client_max_time_series(times, latencies, 3)
+        for bucket, min_bucket, max_bucket in zip(
+                series, mins, maxs):
+            for client, value in \
+                    bucket["midrange_ms_by_client"].items():
+                if value is not None:
+                    self.assertGreaterEqual(
+                        value,
+                        min_bucket["min_ms_by_client"][client])
+                    self.assertLessEqual(
+                        value,
+                        max_bucket["max_ms_by_client"][client])
+        # A zero sample is a real extreme sample:
+        # [0, 4 ms] has midrange 2.0.
+        zero = per_client_midrange_time_series(
+            {0: [0.1, 0.2]}, {0: [0, 4_000_000]}, 1)
+        self.assertEqual(zero[0]["midrange_ms_by_client"],
+                         {"0": 2.0})
+
+    def test_recorded_no_ops_reads_empty_or_none(self):
+        self.assertEqual(
+            per_client_midrange_time_series({}, {}, 2),
+            [{"second": 0, "midrange_ms_by_client": {}},
+             {"second": 1, "midrange_ms_by_client": {}}])
+        self.assertEqual(
+            per_client_midrange_time_series({}, {}, 0), [])
+        self.assertEqual(
+            per_client_midrange_time_series({0: []}, {}, 1),
+            [{"second": 0,
+              "midrange_ms_by_client": {"0": None}}])
+
+    def test_unknown_or_misaligned_reads_none(self):
+        self.assertIsNone(per_client_midrange_time_series(
+            None, {0: [1_000_000]}, 3))
+        self.assertIsNone(per_client_midrange_time_series(
+            {0: [0.1]}, None, 3))
+        for latencies in ({}, {0: []},
+                          {0: [1_000_000, 2_000_000]},
+                          {0: [1_000_000], 1: [1_000_000]},
+                          {0: [-1]}, {-1: [1]}):
+            self.assertIsNone(
+                per_client_midrange_time_series(
+                    {0: [0.1]}, latencies, 2), latencies)
+
+    def test_extends_past_given_seconds(self):
+        series = per_client_midrange_time_series(
+            {1: [4.1]}, {1: [2_000_000]}, 2)
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]["midrange_ms_by_client"],
+                         {"1": None})
+        self.assertEqual(series[4]["midrange_ms_by_client"],
                          {"1": 2.0})
 
 
